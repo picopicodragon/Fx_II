@@ -1,0 +1,93 @@
+# Fx_II | USDJPY AI-assisted MT4 demo forward test
+
+**Status: prototype for forward testing only. Live orders are forbidden in both Python and MQL4.** This software is not a claim of profitable or dependable autonomous investing. Test extensively and compare each operation with the MT4 terminal.
+
+## Quick start (Windows 11)
+
+Prerequisites: Windows 11, Python 3.12 (with `py` launcher), Rakuten Securities MT4 desktop terminal installed, **RakutenSecurities-Demo** account logged in, USDJPY data available, OpenAI API key created with billing enabled. **Do not put the API key into repository files.**
+
+Open PowerShell in your existing local repository, e.g.:
+
+```powershell
+Set-Location 'C:\Users\Suzuki\Documents\ChatGPT\Fx_II'
+git pull origin main
+[Environment]::SetEnvironmentVariable('OPENAI_API_KEY', 'YOUR_API_KEY', 'User')
+# Close and reopen PowerShell so the new user environment variable is visible.
+.\scripts\setup.ps1
+.\scripts\start.ps1
+```
+
+If you have already set `OPENAI_API_KEY` as a Windows user environment variable, **skip** the SetEnvironmentVariable line. The API key must never be pasted into chat, committed, or entered into the local UI. `setup.ps1` installs a virtual environment and copies the `.mq4` EA source to detected MT4 terminals.
+
+**One-time MT4 action (cannot be performed from GitHub/cloud):** MT4 → File → Open Data Folder → `MQL4\Experts` → open `Fx_II_Bridge.mq4` in MetaEditor → **F7 Compile** → restart Navigator → drag `Fx_II_Bridge` onto **one USDJPY chart** while logged in to **demo**. In the EA Common tab, allow algorithmic trading, and enable AutoTrading in MT4 (green). Check Experts and Journal tabs for diagnostics. Under Options → Charts, ensure sufficient chart bars and let H1/H4/D1 histories load. The EA will refuse a real account, another symbol, or missing local bridge token.
+
+Once Python, MT4 and EA are running, open **http://127.0.0.1:8765/** in a browser on the same PC. The status should read `楽天MT4 DEMO 接続中`. Running Python without MT4 allows the UI to display, but **no orders or AI decisions** will run until the market data and accounts are validated. During weekends, public holidays, or when MT4 is closed, automatic entries do not run.
+
+Optional login startup: `.\scripts\register-startup.ps1` (remove with `unregister-startup.ps1`). Windows must be awake and logged in, MT4 must remain running, and the user environment variable must be accessible. The scheduled task starts the Python service, **not MT4**; configure MT4 startup separately if required.
+
+## Architecture
+
+```text
+Fed / BoJ / Google News RSS  ----> Python news ingestion ---┐
+                                                               ├> OpenAI Responses API (JSON schema)
+Rakuten MT4 demo <-> Fx_II_Bridge.mq4 <-> FILE_COMMON CSV <-> Python indicator engine
+                  ^                                        |   risk checks + SQLite budget
+                  |                                        v
+          OrderSend/OrderClose <---- idempotent signed command queue
+                                                               ^
+                                       127.0.0.1:8765 dashboard
+```
+
+The MQL4 EA exports only **closed** H1/H4/D1 bars, quotes and orders. Python calculates EMA20, EMA50, RSI14, ATR14. Four technical analyses run at **01:10, 07:10, 13:10, 19:10 JST**. A news analysis runs **once per JST business day after 08:30** while the system is online. If the PC is off, missed technical slots are skipped, not replayed. At launch after 08:30, an outstanding daily fundamental check is performed on the first scheduler cycle. News includes timely headlines from approved official and aggregation RSS feeds; failing feeds or fewer than two fresh items prevents fundamental updates. Any feed or API failure blocks entries, not auto-fills guesses.
+
+All model responses must adhere to a strict schema. Model confidence must exceed the default 0.72 threshold; H1 and H4 trends must confirm the model signal; the most recent fundamental opinion (under 30h) must not contradict it. **Only deterministic code calculates risk, lot size, stop-loss and take-profit.** Initial stop = max(1.8 × H1 ATR, broker stop level + spread buffer); take profit = max(2.7 × ATR, 1.3 times stop distance). Swap long/short information is shown separately, including swap type; **positive carry is not assumed**, and broker swap can change at any time. Trades can remain open across days unless stop, profit target or manual close acts. This project does not yet implement a dedicated portfolio-level carry optimizer, news release blackout calendar, trailing stop, or auto-reversal of open trades.
+
+## Risk controls and assumptions
+
+| Control | Default | Enforcement |
+| --- | ---: | --- |
+| Account type | Demo only | Python + EA |
+| Pair | USDJPY | Python + EA |
+| Max planned loss per trade | 1% equity | Python sizing; EA hard cap 5% |
+| User-configurable single trade cap | 5% equity maximum | Python validation; EA never above 5% |
+| Daily equity loss for new entries | 3% | Python |
+| Drawdown for new entries | 8% from recorded high | Python |
+| Max spread | 2.5 pips | Python; EA hard cap 3.0 pips |
+| Open Fx_II positions | 1 | Python + EA |
+| Cooldown after filled entry | 180 minutes | Python |
+| Stop-loss / take-profit | Both required | Python + EA |
+| New-order kill switch | Dashboard auto-trade OFF | Python |
+
+**Important**: Stop orders and a 5% risk calculation do **not** mathematically cap realized losses. FX gaps, execution price slippage, platform disconnection, stop-level changes, swaps, commissions, currency conversion, and broker-side failures can exceed planned loss. The drawdown and daily limits block new entries but do not liquidate existing positions. For a demo, this is acceptable for observation; it is not production-grade risk protection.
+
+## API budget (default ¥3,000 / JST calendar month)
+
+`gpt-4.1-mini` (approved rates: input **$0.40** / 1M tokens, output **$1.60** / 1M tokens). The Python app reserves **¥15 for each request before sending**, debits at least that reserve even if a request fails, uses a conservative USD/JPY conversion floor **180** and an additional **1.5×** cost factor. It refuses API calls once its own ledger would cross the configured monthly cap. The local account-specific ledger is at `%LOCALAPPDATA%\Fx_II\fxii.sqlite3`; the application never calls OpenAI search tools. Manual analysis uses the same budget.
+
+This is a **local-estimate and local-request ceiling, not an enforceable OpenAI billing ceiling**: costs from other applications sharing `OPENAI_API_KEY`, changes in OpenAI pricing, taxes, exchange rate, uncaptured billable activity and account-wide charges cannot be observed. For a true account-level cap, configure billing/alerts or project limits in the OpenAI Platform independently and reconcile invoices. Prices and exchange margins must be reviewed if the model/pricing changes.
+
+## Configuration and data
+
+- `%LOCALAPPDATA%\Fx_II\config.json` settings (strict validated schema)
+- `%LOCALAPPDATA%\Fx_II\fxii.sqlite3` events, decisions, usage reservations, commands
+- `%LOCALAPPDATA%\Fx_II\ui_token.txt` local UI token
+- `%APPDATA%\MetaQuotes\Terminal\Common\Files\Fx_II\` bridge token, snapshots and command/ack CSV
+- API key is **read only** from the Windows user environment variable `OPENAI_API_KEY`, never from the UI/config or git
+
+No bridge secret, token or trade execution data is included in Git. The dashboard listens only on 127.0.0.1:8765, rejects foreign Host/Origin and requires a local token on API calls; no inbound internet port or firewall rule is required. If you access the desktop remotely, use an authenticated Windows remote desktop session, not router port forwarding.
+
+**Manual operations:** BUY and SELL require explicit browser confirmation and pass the same risk checks. CLOSE requires the existing Fx_II ticket and confirmation; it cannot close somebody else's EA trades. An unacknowledged command blocks further orders until MT4 terminal orders/history are verified and the operator explicitly clears the pending command in the UI. The EA **consumes command IDs before OrderSend** to prevent accidental duplicates on a crash; that may intentionally leave a valid order unexecuted instead of executing it twice. The application does not auto-resubmit uncertain orders. Do not attach the EA twice or run multiple independent Fx_II instances against the same bridge folder.
+
+## Testing & forward-test acceptance
+
+Run unit tests using `python -m pytest -q` after `pip install -r requirements-dev.txt`. GitHub CI runs offline tests on Windows. Trading cannot be fully verified in CI because Rakuten MT4 and the demo credentials are not provided.
+
+Before enabling automatic orders, check these **on the target Windows machine**: (1) EA compiles without error, (2) both account and symbol show Demo/USDJPY, (3) state and closed candles update during market hours, (4) no orders occur with AutoTrading off or stale quotes, (5) manual BUY creates no more than one position with broker-side SL+TP, (6) manual CLOSE reconciles, (7) UI `auto_trade: false` blocks new automatic entries, (8) 15+ consecutive days of unattended demo uptime and every trade's stop/risk/commission/slippage are reviewed. The last step is not asserted complete by this repository.
+
+## Trusted references
+
+- [楽天証券 MT4 / demo EA](https://www.rakuten-sec.co.jp/web/fx/mt4/)
+- [MQL4 FILE_COMMON](https://docs.mql4.com/files/fileopen)
+- [MQL4 demo account verification](https://docs.mql4.com/account/accountinfointeger)
+- [OpenAI GPT-4.1 mini model / prices](https://developers.openai.com/api/docs/models/gpt-4.1-mini)
+- [OpenAI Responses API structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs)
