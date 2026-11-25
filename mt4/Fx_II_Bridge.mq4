@@ -3,7 +3,7 @@
 //| Executes at most once per persisted command id.                  |
 //+------------------------------------------------------------------+
 #property strict
-#property version "0.10"
+#property version "001.011"
 #property description "Fx_II demo-only file bridge. Attach to USDJPY on Rakuten MT4 demo."
 
 input int MagicNumber = 260112;
@@ -16,6 +16,17 @@ string ROOT="Fx_II\\";
 string gvar="";
 string secret="";
 datetime lastBars=0;
+uint lastQuoteTick=0;
+bool quoteSeen=false;
+
+// MT4 TimeCurrent() stops advancing when quotes stop. Track real elapsed
+// time since a USDJPY tick independently of the broker/server clock.
+int QuoteAgeSeconds()
+{
+   if(!quoteSeen || !IsConnected())return(2147483647);
+   uint elapsed=GetTickCount()-lastQuoteTick;
+   return((int)(elapsed/1000));
+}
 
 int OnInit()
 {
@@ -40,7 +51,7 @@ int OnInit()
    return(INIT_SUCCEEDED);
 }
 void OnDeinit(const int reason){EventKillTimer();}
-void OnTick(){} // All I/O is timer-driven.
+void OnTick(){lastQuoteTick=GetTickCount();quoteSeen=true;} // I/O is timer-driven.
 void OnTimer()
 {
    if(!IsDemo() || Symbol()!="USDJPY")return;
@@ -54,7 +65,7 @@ void WriteState()
    int f=FileOpen(ROOT+"state.csv",FILE_WRITE|FILE_CSV|FILE_COMMON|FILE_ANSI,'|');
    if(f==INVALID_HANDLE)return;
    FileWrite(f,
-      IntegerToString((int)TimeTradeServer()), IntegerToString(AccountNumber()), "1", AccountServer(),Symbol(),
+      IntegerToString((int)TimeCurrent()), IntegerToString(AccountNumber()), "1", AccountServer(),Symbol(),
       IntegerToString(Digits), DoubleToString(Point,8), DoubleToString(Bid,Digits),DoubleToString(Ask,Digits),
       DoubleToString(MarketInfo(Symbol(),MODE_TICKVALUE),8),DoubleToString(MarketInfo(Symbol(),MODE_TICKSIZE),6),
       DoubleToString(MarketInfo(Symbol(),MODE_LOTSTEP),5),DoubleToString(MarketInfo(Symbol(),MODE_MINLOT),5),
@@ -62,7 +73,7 @@ void WriteState()
       DoubleToString(MarketInfo(Symbol(),MODE_SWAPLONG),5),DoubleToString(MarketInfo(Symbol(),MODE_SWAPSHORT),5),
       IntegerToString((int)MarketInfo(Symbol(),MODE_SWAPTYPE)), DoubleToString(AccountBalance(),2),
       DoubleToString(AccountEquity(),2),DoubleToString(AccountFreeMargin(),2),IsTradeAllowed()?"1":"0",
-      IntegerToString((int)MathMax(0,TimeTradeServer()-MarketInfo(Symbol(),MODE_TIME))),IntegerToString(MagicNumber),AccountCurrency());
+      IntegerToString(QuoteAgeSeconds()),IntegerToString(MagicNumber),AccountCurrency());
    FileClose(f);
 }
 void WritePositions()
@@ -94,7 +105,7 @@ void WriteHistory()
    {
       if(!OrderSelect(i,SELECT_BY_POS,MODE_HISTORY))continue;
       if(OrderMagicNumber()!=MagicNumber || OrderSymbol()!=Symbol())continue;
-      if(OrderType()!=OP_BUY && OrderType()!=OP_SELL || OrderCloseTime()<=0)continue;
+      if((OrderType()!=OP_BUY && OrderType()!=OP_SELL) || OrderCloseTime()<=0)continue;
       FileWrite(f,IntegerToString(OrderTicket()),OrderType()==OP_BUY?"BUY":"SELL",
          DoubleToString(OrderLots(),5),DoubleToString(OrderOpenPrice(),Digits),
          DoubleToString(OrderClosePrice(),Digits),DoubleToString(OrderProfit(),2),
@@ -179,8 +190,7 @@ void ReceiveCommand()
    RefreshRates();
    double pip=(Digits==2 || Digits==3)?0.01:0.0001;
    if((Ask-Bid)/pip>AbsoluteMaxSpreadPips){Ack(cmd,false,"SPREAD_LIMIT",0);return;}
-   datetime qt=(datetime)MarketInfo(Symbol(),MODE_TIME);
-   if(TimeTradeServer()-qt>120){Ack(cmd,false,"STALE_QUOTE",0);return;}
+   if(QuoteAgeSeconds()>120){Ack(cmd,false,"STALE_QUOTE",0);return;}
    double price=action=="BUY"?Ask:Bid;
    int type=action=="BUY"?OP_BUY:OP_SELL;
    double minDistance=(MarketInfo(Symbol(),MODE_STOPLEVEL)+2)*Point;
