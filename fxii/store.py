@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS slots (slot TEXT PRIMARY KEY, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL, reserve_jpy REAL NOT NULL, actual_jpy REAL, input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, result TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS trades (ticket INTEGER PRIMARY KEY, side TEXT NOT NULL, lots REAL NOT NULL, open_price REAL NOT NULL, close_price REAL NOT NULL, pnl REAL NOT NULL, swap REAL NOT NULL, commission REAL NOT NULL, net REAL NOT NULL, open_time INTEGER NOT NULL, close_time INTEGER NOT NULL);
 '''
 
 
@@ -115,6 +116,26 @@ class Store:
         with self.connect() as db:
             db.execute('UPDATE commands SET status=?, result=? WHERE id=? AND status="pending"',
                        ('done' if success else 'rejected', result[:1000], id))
+
+    def import_trades(self, trades):
+        with self.connect() as db:
+            inserted=0
+            for t in trades:
+                if not 0 < t['lots'] <= 100 or t['close_time']<=t['open_time'] or t['ticket']<=0:
+                    continue
+                net=t['pnl']+t['swap']+t['commission']
+                cursor=db.execute('INSERT OR IGNORE INTO trades(ticket,side,lots,open_price,close_price,pnl,swap,commission,net,open_time,close_time) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                    (t['ticket'],t['side'],t['lots'],t['open_price'],t['close_price'],t['pnl'],t['swap'],t['commission'],net,t['open_time'],t['close_time']))
+                inserted+=cursor.rowcount
+            return inserted
+
+    def trades(self,limit=40):
+        with self.connect() as db:
+            results=[dict(x) for x in db.execute('SELECT * FROM trades ORDER BY close_time DESC LIMIT ?', (limit,))]
+            r=db.execute('SELECT COUNT(*) AS total,COALESCE(SUM(net),0) AS net,COALESCE(SUM(swap),0) AS swap,COALESCE(SUM(CASE WHEN net>0 THEN 1 ELSE 0 END),0) AS wins FROM trades').fetchone()
+            perf=dict(r)
+            perf['win_rate_pct']=round(100*perf['wins']/perf['total'],1) if perf['total'] else 0
+            return results,perf
 
     def commands(self, limit=40):
         with self.connect() as db:

@@ -25,6 +25,7 @@ class Engine:
         self.lock=threading.RLock()
         self.stop_event=threading.Event()
         self.thread=None
+        self.last_history_sync=0
 
     def start(self):
         if self.thread and self.thread.is_alive():return
@@ -41,6 +42,10 @@ class Engine:
             try:
                 with self.lock:
                     self.poll_ack()
+                    if time.time()-self.last_history_sync>=50:
+                        new=self.store.import_trades(self.bridge.history())
+                        if new:self.store.event('INFO','history',f'Imported {new} closed MT4 positions')
+                        self.last_history_sync=time.time()
                     self._schedule()
             except Exception as ex:
                 logger.exception('Engine loop')
@@ -179,8 +184,9 @@ class Engine:
         if s is None and error is None:error='MT4 EA has not published a snapshot'
         now=datetime.now(JST)
         budget=load_settings().monthly_api_budget_jpy
+        trades,performance=self.store.trades(40)
         return dict(as_of=now.isoformat(),settings=load_settings().model_dump(),
-                    mt4=s,positions=positions,bridge_error=error,
+                    mt4=s,positions=positions,closed_trades=trades,performance=performance,bridge_error=error,
                     pending=self.store.pending(),api_budget_jpy=budget,
                     api_estimated_spend_jpy=round(self.store.month_spent(now.strftime('%Y-%m')),2),
                     recent_decisions=self.store.decisions(20),recent_events=self.store.events(60),

@@ -36,7 +36,7 @@ int OnInit()
    gvar="FXII_"+IntegerToString(AccountNumber())+"_"+IntegerToString(MagicNumber)+"_LAST";
    EventSetTimer(MathMax(1,PollSeconds));
    Print("Fx_II bridge initialized. Demo only / USDJPY / account ",AccountNumber());
-   WriteState(); WritePositions(); ExportBars();
+   WriteState(); WritePositions(); WriteHistory(); ExportBars();
    return(INIT_SUCCEEDED);
 }
 void OnDeinit(const int reason){EventKillTimer();}
@@ -45,7 +45,7 @@ void OnTimer()
 {
    if(!IsDemo() || Symbol()!="USDJPY")return;
    WriteState();WritePositions();
-   if(TimeLocal()-lastBars>=60){ExportBars();lastBars=TimeLocal();}
+   if(TimeLocal()-lastBars>=60){ExportBars();WriteHistory();lastBars=TimeLocal();}
    ReceiveCommand();
 }
 void WriteState()
@@ -79,6 +79,29 @@ void WritePositions()
          DoubleToString(OrderStopLoss(),Digits),DoubleToString(OrderTakeProfit(),Digits),
          DoubleToString(OrderSwap(),2),DoubleToString(OrderProfit()+OrderCommission(),2),
          IntegerToString((int)OrderOpenTime()),IntegerToString(MagicNumber),OrderSymbol());
+   }
+   FileClose(f);
+}
+void WriteHistory()
+{
+   // MT4 exposes the history interval selected in the Account History tab.
+   // Python stores each closed trade permanently on its first observation.
+   int f=FileOpen(ROOT+"history.csv",FILE_WRITE|FILE_CSV|FILE_COMMON|FILE_ANSI,'|');
+   if(f==INVALID_HANDLE)return;
+   int n=OrdersHistoryTotal();
+   int count=0;
+   for(int i=n-1;i>=0 && count<500;i--)
+   {
+      if(!OrderSelect(i,SELECT_BY_POS,MODE_HISTORY))continue;
+      if(OrderMagicNumber()!=MagicNumber || OrderSymbol()!=Symbol())continue;
+      if(OrderType()!=OP_BUY && OrderType()!=OP_SELL || OrderCloseTime()<=0)continue;
+      FileWrite(f,IntegerToString(OrderTicket()),OrderType()==OP_BUY?"BUY":"SELL",
+         DoubleToString(OrderLots(),5),DoubleToString(OrderOpenPrice(),Digits),
+         DoubleToString(OrderClosePrice(),Digits),DoubleToString(OrderProfit(),2),
+         DoubleToString(OrderSwap(),2),DoubleToString(OrderCommission(),2),
+         IntegerToString((int)OrderOpenTime()),IntegerToString((int)OrderCloseTime()),
+         IntegerToString(MagicNumber),OrderSymbol());
+      count++;
    }
    FileClose(f);
 }

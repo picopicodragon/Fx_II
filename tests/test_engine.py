@@ -126,3 +126,16 @@ def test_bars_reject_partial_data(system):
     _,bridge,_=system
     (bridge.path/'bars_H1.csv').write_text('missing|fields\n')
     with pytest.raises(ValueError):bridge.bars('H1')
+
+
+def test_closed_trade_journal_and_performance(system):
+    store,bridge,_=system
+    import time
+    at=int(time.time())
+    (bridge.path/'history.csv').write_text(f'713|BUY|0.25|149.2|149.7|12500|350|-70|{at-600}|{at-60}|260112|USDJPY\n')
+    count=store.import_trades(bridge.history())
+    assert count==1
+    assert store.import_trades(bridge.history())==0
+    trades,performance=store.trades()
+    assert len(trades)==1 and performance['total']==1
+    assert performance['net']==12780 and performance['win_rate_pct']==100

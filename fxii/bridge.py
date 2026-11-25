@@ -54,6 +54,20 @@ class Bridge:
             out.append(dict(ticket=int(ticket), side=side, lots=float(lots), price=float(price),sl=float(sl),tp=float(tp),swap=float(swap),pnl=float(pnl), opened=int(opened),magic=int(magic),symbol=symbol))
         return [p for p in out if p['magic']==260112 and p['symbol']=='USDJPY']
 
+    def history(self):
+        p=self.path / 'history.csv'
+        if not p.exists() or time.time()-p.stat().st_mtime>180:return []
+        out=[]
+        for row in rows(p):
+            if not row:continue
+            if len(row)!=12:raise ValueError('Incomplete MT4 history export')
+            ticket,side,lots,opened_at,closed_at,pnl,swap,commission,open_time,close_time,magic,symbol=row
+            if int(magic)!=260112 or symbol!='USDJPY' or side not in ('BUY','SELL'):continue
+            out.append(dict(ticket=int(ticket),side=side,lots=float(lots),open_price=float(opened_at),
+                            close_price=float(closed_at),pnl=float(pnl),swap=float(swap),commission=float(commission),
+                            open_time=int(open_time),close_time=int(close_time)))
+        return out
+
     def bars(self, timeframe):
         if timeframe not in ('H1','H4','D1'): raise ValueError('bad timeframe')
         path = self.path / f'bars_{timeframe}.csv'
