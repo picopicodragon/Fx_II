@@ -1,0 +1,103 @@
+"""Loopback-only dashboard with per-install CSRF token and strict local origin checks."""
+from __future__ import annotations
+import secrets
+from pathlib import Path
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from .config import bootstrap, home
+from .engine import Engine
+
+app=FastAPI(title='Fx_II Demo Forward Test',docs_url=None,redoc_url=None,openapi_url=None)
+engine=Engine()
+static=Path(__file__).parent/'static'
+app.mount('/static',StaticFiles(directory=static),name='static')
+
+
+@app.middleware('http')
+async def local_guard(request:Request,call_next):
+    host=request.headers.get('host','')
+    origin=request.headers.get('origin','')
+    if host not in ('127.0.0.1:8765','localhost:8765') or (origin and origin not in ('http://127.0.0.1:8765','http://localhost:8765')):
+        return JSONResponse(status_code=403,content={'detail':'Localhost origin only'})
+    response=await call_next(request)
+    response.headers['Cache-Control']='no-store'
+    response.headers['X-Content-Type-Options']='nosniff'
+    response.headers['X-Frame-Options']='DENY'
+    response.headers['Referrer-Policy']='no-referrer'
+    response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    return response
+
+
+def auth(x_fxii_token:str|None=Header(default=None)):
+    token=(home()/'ui_token.txt').read_text(encoding='ascii').strip()
+    if not x_fxii_token or not secrets.compare_digest(token,x_fxii_token):
+        raise HTTPException(status_code=401,detail='Invalid local UI token')
+
+
+@app.get('/')
+def index():return FileResponse(static/'index.html')
+
+
+@app.get('/api/bootstrap')
+def ui_bootstrap(request:Request):
+    # Browser same-origin policy prevents other websites reading this token.
+    if request.headers.get('sec-fetch-site') not in (None,'none','same-origin'):
+        raise HTTPException(403,'Same-origin only')
+    return {'token':(home()/'ui_token.txt').read_text(encoding='ascii').strip()}
+
+
+@app.get('/api/status',dependencies=[Depends(auth)])
+def status():return engine.status()
+
+
+class Manual(BaseModel):
+    kind:str
+    ticket:int=0
+    confirmation:str=Field(max_length=80)
+
+
+class Analyze(BaseModel):
+    kind:str
+
+
+@app.post('/api/manual',dependencies=[Depends(auth)])
+def manual(cmd:Manual):
+    try:return {'command_id':engine.manual(cmd.kind,cmd.ticket,cmd.confirmation)}
+    except (ValueError,RuntimeError) as exc:raise HTTPException(409,str(exc)) from exc
+
+
+@app.post('/api/analyze',dependencies=[Depends(auth)])
+def analyze_now(cmd:Analyze):
+    try:return engine.run_analysis(cmd.kind,place_order=False)
+    except (ValueError,RuntimeError) as exc:raise HTTPException(409,str(exc)) from exc
+
+
+@app.post('/api/settings',dependencies=[Depends(auth)])
+def settings(patch:dict):
+    try:return engine.update_settings(patch).model_dump()
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
+@app.post('/api/resolve',dependencies=[Depends(auth)])
+def resolve(body:dict):
+    # Never assume a missing ACK means the trade did not execute.
+    if body.get('confirmation')!='I VERIFIED MT4 HISTORY':raise HTTPException(400,'Verify MT4 orders/history first')
+    with engine.lock:
+        pending=engine.store.pending()
+        if not pending:raise HTTPException(404,'No pending command')
+        engine.store.finish_command(pending['id'],'Operator reconciled order in MT4',False)
+        engine.store.event('WARN','command',f"Operator manually resolved {pending['id']} after MT4 history verification")
+        return {'resolved':pending['id']}
+
+
+@app.on_event('startup')
+def startup():
+    bootstrap()
+    engine.store.event('INFO','system','Fx_II local dashboard started (demo mode only)')
+    engine.start()
+
+
+@app.on_event('shutdown')
+def shutdown():engine.stop()

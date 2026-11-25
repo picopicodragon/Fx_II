@@ -1,0 +1,185 @@
+"""Scheduled analysis, risk-gated single-command execution and state reconciliation."""
+from __future__ import annotations
+import json
+import logging
+import threading
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from .ai import analyze, BudgetExceeded
+from .bridge import Bridge
+from .config import load_settings, save_settings, Settings
+from .indicators import features
+from .news import fetch
+from .risk import RiskRejected, controls, size_and_stops, validate_quote
+from .store import Store
+
+logger=logging.getLogger(__name__)
+JST=ZoneInfo('Asia/Tokyo')
+
+
+class Engine:
+    def __init__(self, store=None, bridge=None):
+        self.store=store or Store()
+        self.bridge=bridge or Bridge()
+        self.lock=threading.RLock()
+        self.stop_event=threading.Event()
+        self.thread=None
+
+    def start(self):
+        if self.thread and self.thread.is_alive():return
+        self.stop_event.clear()
+        self.thread=threading.Thread(target=self._loop,name='fxii-engine',daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.stop_event.set()
+        if self.thread:self.thread.join(timeout=8)
+
+    def _loop(self):
+        while not self.stop_event.is_set():
+            try:
+                with self.lock:
+                    self.poll_ack()
+                    self._schedule()
+            except Exception as ex:
+                logger.exception('Engine loop')
+                self.store.event('ERROR','loop',f'{type(ex).__name__}: {ex}')
+            self.stop_event.wait(10)
+
+    def _schedule(self):
+        now=datetime.now(JST); hm=now.strftime('%H:%M'); date=now.strftime('%Y-%m-%d')
+        settings=load_settings()
+        # No scheduled API calls on weekends. Quotes still self-check before orders.
+        if now.weekday()>=5:return
+        # Run the daily fundamental briefing at first opportunity, but only once a day.
+        # This handles a machine started after the scheduled hour without forcing an extra call.
+        key=f'fundamental:{date}'
+        if hm>=settings.fundamental_times_jst[0] and self.store.take_slot(key):
+            self._safe_analysis('fundamental',place_order=False)
+        for slot in settings.technical_times_jst:
+            if hm==slot and self.store.take_slot(f'technical:{date}:{slot}'):
+                self._safe_analysis('technical',place_order=True)
+
+    def poll_ack(self):
+        pending=self.store.pending()
+        if not pending:return
+        ack=self.bridge.ack()
+        if ack and ack['id']==pending['id']:
+            self.store.finish_command(pending['id'],f"{ack['code']} ticket={ack['ticket']}",ack['ok'])
+            self.store.event('INFO' if ack['ok'] else 'WARN','execution',f"Command {pending['id']}: {ack['code']}, ticket={ack['ticket']}")
+            if ack['ok'] and pending['kind'] in ('BUY','SELL'):
+                self.store.set('last_trade_at',str(time.time()))
+        elif time.time()-pending['at']>90:
+            # The order may have filled despite missing ACK. Never resend automatically.
+            if self.store.get('pending_warning') != str(pending['id']):
+                self.store.event('ERROR','execution',f"Command {pending['id']} has no ACK. New commands blocked; inspect MT4 history, then resolve manually.")
+                self.store.set('pending_warning',str(pending['id']))
+
+    def _safe_analysis(self,kind,place_order=False):
+        try:return self.run_analysis(kind,place_order)
+        except Exception as ex:
+            self.store.event('WARN','analysis',f'{kind} skipped: {type(ex).__name__}: {ex}')
+            return None
+
+    def run_analysis(self,kind,place_order=False,client=None):
+        if kind not in ('technical','fundamental'):raise ValueError('Unknown analysis kind')
+        with self.lock:
+            settings=load_settings()
+            s=self.bridge.snapshot()
+            validate_quote(s,settings)
+            if kind=='technical':
+                data=features(self.bridge.bars('H1'),self.bridge.bars('H4'),self.bridge.bars('D1'))
+                # All candles must be relatively recent; no using an old chart export.
+                if s['epoch']-data['H1']['latest_closed']>3*3600:raise RiskRejected('Hourly candle is stale')
+                evidence=dict(indicators=data,bid=s['bid'],ask=s['ask'],spread_pips=s['spread_pips'],
+                              swap_long=s['swap_long'],swap_short=s['swap_short'],swap_type=s['swap_type'])
+            else:
+                articles,errors=fetch(settings.rss_urls)
+                self.store.set('news_cache',json.dumps(articles,ensure_ascii=False))
+                if errors:self.store.event('WARN','news','; '.join(errors)[:1000])
+                if len(articles)<2:raise RiskRejected('Less than two fresh RSS items; fundamental remains unavailable')
+                evidence=dict(as_of=datetime.now(JST).isoformat(),headlines=articles[:14],
+                              note='News titles and excerpts are not verified full articles',
+                              bid=s['bid'],ask=s['ask'],swap_long=s['swap_long'],swap_short=s['swap_short'],swap_type=s['swap_type'])
+            result=analyze(self.store,settings,kind,evidence,s['bid'],client=client)
+            metadata={'evidence':evidence if kind=='technical' else {'count':len(evidence['headlines'])},'risk_flags':result['risk_flags']}
+            self.store.put_decision(kind,result['signal'],result['confidence'],result['reason'],metadata)
+            self.store.event('INFO','analysis',f"{kind}: {result['signal']} confidence={result['confidence']:.2f} {result['reason'][:140]}")
+            if kind=='technical' and place_order:self._maybe_order(s,settings,data,result)
+            return result
+
+    def _maybe_order(self,s,settings,data,result):
+        signal=result['signal']
+        if signal=='HOLD' or result['confidence']<settings.min_confidence:
+            self.store.event('INFO','gate','No entry: low confidence or HOLD');return
+        if data['trend'] != ('UP' if signal=='BUY' else 'DOWN'):
+            self.store.event('INFO','gate','No entry: H1/H4 trend does not confirm signal');return
+        fund=self.store.latest_decision('fundamental')
+        if not fund or time.time()-fund['at']>30*3600:
+            self.store.event('WARN','gate','No entry: daily fundamental opinion missing/stale');return
+        if fund['signal'] not in ('HOLD',signal):
+            self.store.event('INFO','gate','No entry: fundamental opinion contradicts technical');return
+        try:
+            positions=self.bridge.positions()
+            controls(self.store,s,settings,positions)
+            order=size_and_stops(s,data['H1']['atr14'],signal,settings)
+            self._queue(signal,order)
+        except (RiskRejected,RuntimeError,ValueError) as ex:
+            self.store.event('INFO','gate',f'No entry: {ex}')
+
+    def _queue(self,kind,payload):
+        id=self.store.command(kind,payload)
+        try:self.bridge.write_command(id,kind,payload)
+        except Exception as ex:
+            # Never retry after a potentially partial write; require operator inspection.
+            self.store.event('ERROR','bridge',f'Command {id} write uncertain: {ex}')
+            raise
+        self.store.event('INFO','command',f'Queued {kind} order id={id}')
+        return id
+
+    def manual(self,kind,ticket=0,confirmation=''):
+        with self.lock:
+            settings=load_settings()
+            s=self.bridge.snapshot()
+            validate_quote(s,settings)
+            positions=self.bridge.positions()
+            if kind=='CLOSE':
+                target=next((p for p in positions if p['ticket']==ticket),None)
+                if not target or confirmation != f'CLOSE {ticket}':raise RiskRejected('Invalid close confirmation or FXII ticket')
+                return self._queue('CLOSE',{'account':s['account'],'ticket':ticket,'risk_pct':0})
+            if kind not in ('BUY','SELL') or confirmation!=kind:raise RiskRejected('Type BUY or SELL to confirm')
+            controls(self.store,s,settings,positions,manual=True)
+            data=features(self.bridge.bars('H1'),self.bridge.bars('H4'),self.bridge.bars('D1'))
+            if s['epoch']-data['H1']['latest_closed']>3*3600:raise RiskRejected('Stale technical chart data')
+            order=size_and_stops(s,data['H1']['atr14'],kind,settings)
+            return self._queue(kind,order)
+
+    def update_settings(self,patch:dict):
+        writable={'auto_trade','monthly_api_budget_jpy','risk_per_trade_pct','max_risk_per_trade_pct',
+                  'daily_loss_limit_pct','max_drawdown_pct','max_spread_pips','min_confidence',
+                  'stop_atr_multiplier','take_atr_multiplier','min_reward_risk',
+                  'min_minutes_between_trades','technical_times_jst','fundamental_times_jst'}
+        if not patch or not set(patch).issubset(writable):raise ValueError('Unknown or protected setting')
+        with self.lock:
+            current=load_settings()
+            data=current.model_dump();data.update(patch)
+            updated=Settings.model_validate(data)
+            save_settings(updated)
+            self.store.event('INFO','settings',f"Settings changed: {','.join(patch)}")
+            return updated
+
+    def status(self):
+        s=None;positions=[];error=None
+        try:s=self.bridge.snapshot();positions=self.bridge.positions()
+        except Exception as ex:error=str(ex)
+        if s is None and error is None:error='MT4 EA has not published a snapshot'
+        now=datetime.now(JST)
+        budget=load_settings().monthly_api_budget_jpy
+        return dict(as_of=now.isoformat(),settings=load_settings().model_dump(),
+                    mt4=s,positions=positions,bridge_error=error,
+                    pending=self.store.pending(),api_budget_jpy=budget,
+                    api_estimated_spend_jpy=round(self.store.month_spent(now.strftime('%Y-%m')),2),
+                    recent_decisions=self.store.decisions(20),recent_events=self.store.events(60),
+                    recent_commands=self.store.commands(30),
+                    news=json.loads(self.store.get('news_cache','[]')))

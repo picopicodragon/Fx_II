@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.ex4
+.env
+*.sqlite*
+config.json
+ui_token.txt
+token.txt
+*.tmp
+*.log
+.DS_Store
+.vscode/
+.idea/

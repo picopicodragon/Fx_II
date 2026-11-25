@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fxii"
+version = "0.1.0"
+description = "USDJPY-only demo MT4 AI-assisted forward trading test"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+include = ["fxii*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

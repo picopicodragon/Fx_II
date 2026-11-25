@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fx_II | USDJPY Forward Test</title><link rel="stylesheet" href="/static/style.css"></head>
+<body><div class="shell"><header><div class="brand"><span class="mark">Ⅱ</span><div><h1>Fx_II <small>USDJPY / DEMO</small></h1><p>AI-assisted FX forward testing console</p></div></div><div class="right"><span id="connection" class="pill">MT4 未接続</span><span id="clock"></span></div></header>
+<div class="notice">実際の売買判断と執行は実験段階です。<b>デモ口座のみ</b>に限定しています。損切りは最大損失を保証しません。</div>
+<main><section class="topstats">
+<article class="stat"><span>証拠金維持 / 有効証拠金</span><strong id="equity">...</strong><small id="balance">残高: --</small></article>
+<article class="stat"><span>現在の USDJPY</span><strong id="quote">...</strong><small id="spread">Spread: --</small></article>
+<article class="stat"><span>OpenAI API推定使用額 (月)</span><strong id="spend">...</strong><small id="budget">上限: --</small></article>
+<article class="stat"><span>稼働モード</span><strong id="automode">...</strong><small id="swaps">Swap L/S: --</small></article>
+</section>
+<div class="columns"><div class="stack">
+<section class="panel"><div class="panelhead"><h2>売買判断</h2><div class="tools"><button id="techNow" class="secondary">テクニカル分析</button><button id="fundNow" class="secondary">ニュース分析</button></div></div><div class="signalgrid"><div><div class="muted">Technical</div><div id="technical" class="signal">未実施</div><p id="technicalReason"></p></div><div><div class="muted">Fundamental</div><div id="fundamental" class="signal">未実施</div><p id="fundamentalReason"></p></div></div><p class="footnote">テクニカル1日4回、ニュース分析1日1回（日本時間）。手動分析は売買注文を出しません。</p></section>
+<section class="panel"><div class="panelhead"><h2>Fx_II ポジション</h2><span class="muted">Magic 260112</span></div><div class="tablewrap"><table><thead><tr><th>Ticket</th><th>方向</th><th>Lot</th><th>建値</th><th>SL / TP</th><th>含み損益</th><th>操作</th></tr></thead><tbody id="positions"><tr><td colspan="7">MT4接続待ち</td></tr></tbody></table></div></section>
+<section class="panel"><div class="panelhead"><h2>最新ニュース</h2><span class="muted">RSS / 72時間以内</span></div><div id="news" class="news"><p class="muted">ニュース分析後に更新されます。</p></div></section>
+</div><div class="stack">
+<section class="panel"><div class="panelhead"><h2>緊急操作と手動注文</h2></div><div class="control"><span>自動新規注文</span><button id="toggleAuto" class="warning">読み込み中</button></div><p class="footnote">停止しても保有ポジションのSL/TPはブローカー側に残ります。</p><div class="manual"><button id="buyBtn" class="buy">手動 BUY</button><button id="sellBtn" class="sell">手動 SELL</button></div><p class="footnote">手動注文も証拠金・スプレッド・損失上限・保有数の制限対象です。注文時に確認します。</p><div id="pending" class="pending" hidden></div><button id="resolve" class="secondary hidden">MT4履歴確認済みとして未応答を解除</button></section>
+<section class="panel"><div class="panelhead"><h2>設定</h2><span class="muted">ローカル保存</span></div><form id="settingsForm" class="settings">
+<label>API月間予算 (円)<input type="number" id="monthly_api_budget_jpy" min="100" max="100000" step="100"></label>
+<label>1取引リスク (%)<input type="number" id="risk_per_trade_pct" min="0.01" max="5" step="0.1"></label>
+<label>スプレッド上限 (pips)<input type="number" id="max_spread_pips" min="0.1" max="10" step="0.1"></label>
+<label>AI信頼度閾値<input type="number" id="min_confidence" min="0.5" max="0.95" step="0.01"></label>
+<label>1日損失停止 (%)<input type="number" id="daily_loss_limit_pct" min="0.1" max="5" step="0.1"></label>
+<label>最大ドローダウン停止 (%)<input type="number" id="max_drawdown_pct" min="0.1" max="30" step="0.1"></label>
+<button type="submit">設定を保存</button></form><p class="footnote">安全上の固定条件: デモ口座 / USDJPY / 1ポジション / 損切り必須。その他の設定はローカルconfig.jsonを確認してください。</p></section>
+<section class="panel"><div class="panelhead"><h2>最近のイベント</h2></div><div class="log" id="events">読み込み中...</div></section>
+</div></div></main><footer>Fx_II v0.1.0 · localhost only · APIキーはブラウザに送信されません</footer></div><div id="toast" role="status" aria-live="polite"></div><script src="/static/app.js"></script></body></html>
