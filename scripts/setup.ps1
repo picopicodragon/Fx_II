@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-if ([Environment]::OSVersion.Version.Major -lt 10) { throw 'Fx_II requires Windows 11.' }
+if ([Environment]::OSVersion.Version.Build -lt 22000) { throw 'Fx_II requires Windows 11 (build 22000 or newer).' }
 Write-Host '[Fx_II] Preparing a Windows 11 Python environment...' -ForegroundColor Cyan
 $python = $null
 foreach ($cmd in @('py', 'python')) {

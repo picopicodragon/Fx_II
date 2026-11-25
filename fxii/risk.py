@@ -8,10 +8,10 @@ from .config import Settings
 class RiskRejected(ValueError):pass
 
 
-def validate_quote(s,settings:Settings):
+def validate_quote(s,settings:Settings,require_tradable=True):
     if not s or not s['demo'] or s['symbol']!='USDJPY':raise RiskRejected('MT4 demo USDJPY is not connected')
     if s['age_seconds']>35 or s['quote_age_seconds']>120:raise RiskRejected('MT4 state or market quote is stale')
-    if not s['trade_allowed']:raise RiskRejected('EA automated trading not enabled')
+    if require_tradable and not s['trade_allowed']:raise RiskRejected('EA automated trading not enabled')
     if s['spread_pips']>settings.max_spread_pips:raise RiskRejected('Spread too wide')
     if s['equity']<=0 or s['free_margin']<=0:raise RiskRejected('Invalid equity or free margin')
 

@@ -52,6 +52,9 @@ class Engine:
         settings=load_settings()
         # No scheduled API calls on weekends. Quotes still self-check before orders.
         if now.weekday()>=5:return
+        # Do not consume an analysis slot before MT4 has a fresh demo quote.
+        try:validate_quote(self.bridge.snapshot(),settings,require_tradable=False)
+        except (RiskRejected,ValueError,OSError):return
         # Run the daily fundamental briefing at first opportunity, but only once a day.
         # This handles a machine started after the scheduled hour without forcing an extra call.
         key=f'fundamental:{date}'
@@ -87,7 +90,7 @@ class Engine:
         with self.lock:
             settings=load_settings()
             s=self.bridge.snapshot()
-            validate_quote(s,settings)
+            validate_quote(s,settings,require_tradable=False)
             if kind=='technical':
                 data=features(self.bridge.bars('H1'),self.bridge.bars('H4'),self.bridge.bars('D1'))
                 # All candles must be relatively recent; no using an old chart export.

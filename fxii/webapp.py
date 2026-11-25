@@ -1,6 +1,7 @@
 """Loopback-only dashboard with per-install CSRF token and strict local origin checks."""
 from __future__ import annotations
 import secrets
+from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -9,7 +10,15 @@ from pydantic import BaseModel, Field
 from .config import bootstrap, home
 from .engine import Engine
 
-app=FastAPI(title='Fx_II Demo Forward Test',docs_url=None,redoc_url=None,openapi_url=None)
+@asynccontextmanager
+async def lifespan(application):
+    bootstrap()
+    engine.store.event('INFO','system','Fx_II local dashboard started (demo mode only)')
+    engine.start()
+    try:yield
+    finally:engine.stop()
+
+app=FastAPI(title='Fx_II Demo Forward Test',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 engine=Engine()
 static=Path(__file__).parent/'static'
 app.mount('/static',StaticFiles(directory=static),name='static')
@@ -92,12 +101,3 @@ def resolve(body:dict):
         return {'resolved':pending['id']}
 
 
-@app.on_event('startup')
-def startup():
-    bootstrap()
-    engine.store.event('INFO','system','Fx_II local dashboard started (demo mode only)')
-    engine.start()
-
-
-@app.on_event('shutdown')
-def shutdown():engine.stop()

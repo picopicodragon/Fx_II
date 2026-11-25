@@ -54,6 +54,7 @@ All model responses must adhere to a strict schema. Model confidence must exceed
 | Drawdown for new entries | 8% from recorded high | Python |
 | Max spread | 2.5 pips | Python; EA hard cap 3.0 pips |
 | Open Fx_II positions | 1 | Python + EA |
+| Available margin after entry | At least 50% of equity | EA |
 | Cooldown after filled entry | 180 minutes | Python |
 | Stop-loss / take-profit | Both required | Python + EA |
 | New-order kill switch | Dashboard auto-trade OFF | Python |

@@ -168,7 +168,8 @@ void ReceiveCommand()
    double actualRisk=100.0*lossPerLot*lots/AccountEquity();
    if(AccountEquity()<=0 || actualRisk>AbsoluteMaxRiskPercent || actualRisk>claimedRisk+0.05)
    {Ack(cmd,false,"RISK_LIMIT",0);return;}
-   if(AccountFreeMarginCheck(Symbol(),type,lots)<=0){Ack(cmd,false,"NO_MARGIN",0);return;}
+   double projectedFreeMargin=AccountFreeMarginCheck(Symbol(),type,lots);
+   if(projectedFreeMargin < AccountEquity()*0.50){Ack(cmd,false,"NO_MARGIN_BUFFER",0);return;}
    ResetLastError();
    int ticket=OrderSend(Symbol(),type,lots,price,SlippagePoints,NormalizeDouble(sl,Digits),NormalizeDouble(tp,Digits),
       "FXII#"+IntegerToString(cmd),MagicNumber,0,type==OP_BUY?clrMediumSeaGreen:clrTomato);
