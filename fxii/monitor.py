@@ -57,7 +57,7 @@ def carry(s):
         else:
             margin=s.get('margin_currency')
             if margin=='JPY':buy=long; sell=short
-            elif margin=='USD':
+            elif margin==s['symbol'][:3]:
                 bid=finite(s,'bid',True); ask=finite(s,'ask',True)
                 if ask<bid:return reject('Invalid conversion quote')
                 buy=long*(bid if long>=0 else ask); sell=short*(bid if short>=0 else ask)

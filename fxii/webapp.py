@@ -61,6 +61,12 @@ def ui_bootstrap(request:Request):
 def status():return engine.status()
 
 
+@app.get('/api/portfolio',dependencies=[Depends(auth)])
+def portfolio():
+    from .portfolio import overview
+    return overview(engine.bridge)
+
+
 @app.get('/api/research',dependencies=[Depends(auth)])
 def research(days:int=1):
     from .monitor import FRAMES,metrics,indicator_series,carry,states

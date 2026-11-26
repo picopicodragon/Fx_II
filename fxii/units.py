@@ -7,15 +7,19 @@ def finite(s,key,positive=False):
         raise ValueError('Invalid or missing '+key)
     return v
 
+SYMBOLS=('USDJPY','MXNJPY','AUDJPY')
+
 def contract(s):
-    if s.get('symbol')!='USDJPY' or s.get('currency')!='JPY':
-        raise ValueError('Only USDJPY with JPY account is supported')
+    if s.get('symbol') not in SYMBOLS or s.get('currency')!='JPY':
+        raise ValueError('Only approved JPY pairs with JPY account are supported')
     size=finite(s,'contract_size',True)
     point=finite(s,'point',True)
     tick=finite(s,'tick_price_size',True)
     tv=finite(s,'tick_value',True)
-    if not math.isclose(size,100000,rel_tol=1e-8) or not math.isclose(point,.001,rel_tol=1e-8):
+    if s['symbol']=='USDJPY' and (not math.isclose(size,100000,rel_tol=1e-8) or not math.isclose(point,.001,rel_tol=1e-8)):
         raise ValueError('Unexpected Rakuten USDJPY contract or point')
+    if s['symbol']!='USDJPY' and (not 1000<=size<=1000000 or not math.isclose(point,.001,rel_tol=1e-8)):
+        raise ValueError('Unexpected JPY contract or point; inspect broker specification')
     if tick<point or not math.isclose(tick/point,round(tick/point),rel_tol=1e-7):
         raise ValueError('Invalid price tick size')
     if not math.isclose(tv,tick*size,rel_tol=.01,abs_tol=.01):

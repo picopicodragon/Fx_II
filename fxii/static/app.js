@@ -39,3 +39,14 @@ el('settingsForm').addEventListener('focusin',()=>editing=true);
 el('settingsForm').onsubmit=e=>{e.preventDefault();let patch={};for(let id of ['monthly_api_budget_jpy','risk_per_trade_pct','max_spread_pips','min_confidence','daily_loss_limit_pct','max_drawdown_pct','monitor_seconds','ai_cooldown_minutes','swing_days'])patch[id]=Number(el(id).value);patch.auto_manage_positions=el('auto_manage_positions').checked;editing=false;submit('settings',patch)};
 el('resolve').onclick=()=>{if(confirm('MT4の「取引」と「口座履歴」で該当注文の約定有無を照合しましたか？')&&prompt('解除する場合 I VERIFIED MT4 HISTORY と入力してください')==='I VERIFIED MT4 HISTORY')submit('resolve',{confirmation:'I VERIFIED MT4 HISTORY'})};
 initialize();
+
+async function refreshPortfolio(){
+ try{
+  const p=await api('portfolio');
+  el('portfolioView').innerHTML=p.pairs.map(x=>{
+   const q=x.quote||{},c=x.carry||{},h=x.frames.H1||{};
+   return '<div class="entry"><b>'+esc(x.symbol)+'</b> '+(x.ready?'観測正常':'確認待ち')+' ｜ Bid/Ask '+num(q.bid,3)+' / '+num(q.ask,3)+' ｜ Spread '+num(q.spread_pips)+' pips<br>契約 '+num(q.contract_size,0)+' ｜ Tick Value '+num(q.tick_value)+' ｜ 予定リスク '+num(x.risk_pct_plan,1)+'%（未適用）<br>Swap 1Lot/日 BUY '+num(c.buy_per_lot_day)+' / SELL '+num(c.sell_per_lot_day)+' 円 ｜ H1 RSI '+num(h.rsi)+' ｜ 足 '+Object.keys(x.frames).length+'/5<br>'+esc(x.error||'')+'</div>';
+  }).join('');
+ }catch(e){el('portfolioView').textContent='観測取得エラー: '+e.message}
+}
+setInterval(()=>{if(token)refreshPortfolio()},15000);
