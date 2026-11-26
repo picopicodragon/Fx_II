@@ -15,7 +15,7 @@ function render(s){current=s;el('clock').textContent=new Date().toLocaleString('
  el('automode').textContent=s.settings.auto_trade?'自動注文 ON':'自動注文 停止';el('automode').style.color=s.settings.auto_trade?'#47d6b3':'#f9c876';
  el('swaps').textContent=m?'Swap 生値 L/S: '+num(m.swap_long)+' / '+num(m.swap_short)+' (type '+m.swap_type+')':'Demo only';
  el('toggleAuto').textContent='観測モード：注文不可';for(const id of ['toggleAuto','buyBtn','sellBtn','auto_manage_positions'])el(id).disabled=true;
- signal('technical','technical');signal('fundamental','fundamental');
+ const selected=el('pairSelect').value;signal(selected==='USDJPY'?'technical':'technical:'+selected,'technical');signal(selected==='USDJPY'?'fundamental':'fundamental:'+selected,'fundamental');
  el('positions').innerHTML=(s.positions||[]).length?s.positions.map(p=>`<tr><td>${p.ticket}</td><td>${esc(p.side)}</td><td>${num(p.lots,2)}</td><td>${num(p.price,3)}</td><td>${num(p.sl,3)} / ${num(p.tp,3)}</td><td>${num(p.pnl+p.swap)}</td><td><button class="secondary close" data-ticket="${p.ticket}">決済</button></td></tr>`).join(''):'<tr><td colspan="7">Fx_II の保有ポジションはありません</td></tr>';
  const perf=s.performance||{};
  el('performance').textContent='決済 '+(perf.total||0)+'件 · 勝率 '+num(perf.win_rate_pct||0,1)+'% · 実現純損益 '+num(perf.net||0)+' · 累計Swap '+num(perf.swap||0);

@@ -48,8 +48,9 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
     budget=settings.monthly_api_budget_jpy
     id=store.reserve(kind,reservation,budget,month,partitioned=True)
     if id is None:raise BudgetExceeded('Monthly API budget would be exceeded')
-    input_text=json.dumps({'analysis_type':kind,'allowed_actions':list(actions),'position_context':evidence.get('positions') if kind=='technical' else None,'data':evidence},ensure_ascii=False,default=str)[:settings.max_input_chars]
+    input_text=json.dumps({'analysis_type':kind,'allowed_actions':list(actions),'position_context':evidence.get('positions') if kind=='technical' else None,'data':evidence},ensure_ascii=False,default=str)
     try:
+        if len(input_text)>settings.max_input_chars:raise ValueError('Analysis input exceeds size limit; refusing truncated JSON')
         if client is None:
             from openai import OpenAI
             client=OpenAI(timeout=25,max_retries=0)

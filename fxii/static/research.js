@@ -75,4 +75,4 @@ el('tabs').addEventListener('click',e=>{const tab=e.target.dataset.tab;if(!tab)r
 el('pricechart').addEventListener('pointermove',e=>{const c=el('pricechart'),r=c.getBoundingClientRect();hover={x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height};drawResearch()});
 el('pricechart').addEventListener('pointerleave',()=>{hover=null;drawResearch()});
 
-el('pairSelect').onchange=refreshResearch;
+el('pairSelect').onchange=()=>{refreshResearch();refresh();};

@@ -6,7 +6,7 @@ from .config import load_settings
 from .portfolio import Observer,inspect,RISK_PCT
 from .units import SYMBOLS
 from .monitor import states,transitions,live_state
-from .fundamental import observe,plan,attempted,review_reasons,POLL,MAX_AGE,EVENT_AGE
+from .fundamental import observe,plan,attempted,review_reasons,POLL,MAX_AGE,EVENT_AGE,load as old_fundamental
 from .news import fetch
 from .ai import analyze
 from .multi_ai import analyze_fundamentals
@@ -33,6 +33,11 @@ class MultiEngine(Engine):
         s=super().status()
         s['settings'].update(auto_trade=False,auto_manage_positions=False)
         s['observation_only']=True
+        state=get_state(self.store)
+        if not s.get('mt4') or state.get('account')!=s['mt4']['account'] or state.get('server')!=s['mt4']['server']:
+            s['recent_decisions']=[]
+        else:
+            s['recent_decisions']=[d for d in s['recent_decisions'] if json.loads(d['metadata']).get('mode')=='observation' and json.loads(d['metadata']).get('account')==s['mt4']['account']]
         return s
     def collect(self):
         try:s=self.bridge.snapshot()
@@ -48,6 +53,10 @@ class MultiEngine(Engine):
         # Account samples written once, not once per pair.
         if 'positions' in pairs['USDJPY']:self.store.record_sample(primary,pairs['USDJPY']['positions'])
         state=get_state(self.store)
+        if not state:
+            prior=old_fundamental(self.store)
+            # Honor same-day existing event count and cooldown, but require a new three-pair batch.
+            state={k:prior[k] for k in ('last_attempt','event_day','event_count','seen','initialized') if k in prior}
         if state.get('account')!=primary['account'] or state.get('server')!=primary['server']:
             # Preserve call limits on account change but reset analysis baselines.
             state={k:v for k,v in state.items() if k in ('slot','last_attempt','event_day','event_count','last_poll','seen','initialized')}
@@ -92,6 +101,9 @@ class MultiEngine(Engine):
         state=get_state(self.store)
         if state.get('account')!=primary['account'] or state.get('server')!=primary['server']:return
         for symbol in SYMBOLS:
+            # Recheck every pair after previous network call.
+            primary,pairs=self.collect()
+            if not primary or state.get('account')!=primary['account'] or state.get('server')!=primary['server']:return
             p=pairs[symbol];x=state.get('pairs',{}).get(symbol,{})
             pending=x.get('pending',[])
             fund=x.get('fundamental')
@@ -99,9 +111,9 @@ class MultiEngine(Engine):
             if not p['ready'] or not fund or now-fund['at']>MAX_AGE or not pending or now-pending[0]['at']<settings.event_batch_seconds or now-x.get('last_technical',0)<settings.ai_cooldown_minutes*60:continue
             x['last_technical']=now;save_state(self.store,state)
             try:
-                self.technical_pair(primary,p,symbol,pending,fund)
+                result=self.technical_pair(primary,p,symbol,pending,fund)
             except Exception as ex:self.store.event('WARN','multi_technical',symbol+': '+str(ex));continue
-            x['last_triggers']=pending;x['pending']=[]
+            x['last_triggers']=pending;x['pending']=[];x['technical']=dict(signal=result['signal'],confidence=result['confidence'],at=time.time())
             save_state(self.store,state)
     def fundamental_batch(self,primary,pairs,state,reason,client=None):
         now=time.time();settings=load_settings()
@@ -153,4 +165,7 @@ class MultiEngine(Engine):
             x=state.get('pairs',{}).get(symbol,{})
             fund=x.get('fundamental')
             if not fund or time.time()-fund['at']>MAX_AGE:raise ValueError('Fresh pair fundamental required')
-            return self.technical_pair(primary,pairs[symbol],symbol,[],fund,client)
+            result=self.technical_pair(primary,pairs[symbol],symbol,[],fund,client)
+            x['technical']=dict(signal=result['signal'],confidence=result['confidence'],at=time.time())
+            x['last_technical']=time.time();save_state(self.store,state)
+            return result

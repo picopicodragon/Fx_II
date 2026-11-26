@@ -68,11 +68,14 @@ def portfolio():
     out=overview(engine.bridge)
     state=get_state(engine.store)
     out['monitor']={k:v for k,v in state.items() if k not in ('seen','pairs')}
+    try:primary=engine.bridge.snapshot()
+    except (ValueError,OSError):primary=None
+    if not primary or state.get('account')!=primary['account'] or state.get('server')!=primary['server']:state={}
     for p in out['pairs']:
         s=p['symbol'];x=state.get('pairs',{}).get(s,{})
         p['fundamental']=x.get('fundamental');p['review_reasons']=x.get('review_reasons',[])
         p['pending_triggers']=x.get('pending',[])
-        p['technical']=engine.store.latest_decision(decision_key('technical',s))
+        p['technical']=x.get('technical')
     return out
 
 
@@ -83,7 +86,8 @@ def research(days:int=1,symbol:str='USDJPY'):
     from .config import load_settings
     from datetime import datetime
     import json,time
-    from .fundamental import load as load_fundamental
+    state=get_state(engine.store)
+    pair_state=state.get('pairs',{}).get(symbol,{})
     if symbol not in ('USDJPY','MXNJPY','AUDJPY'):raise HTTPException(422,'Invalid symbol')
     chart_bridge=engine.bridges()[symbol]
     if days not in (0,1,7,30,90):raise HTTPException(422,'Invalid range')
@@ -100,7 +104,7 @@ def research(days:int=1,symbol:str='USDJPY'):
     now=datetime.now(JST)
     settings=load_settings()
     offset=engine.bridge.clock_offset(s['account']) if s else None
-    return {'clock_offset':offset,'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),'budget_breakdown':engine.store.budget_breakdown(now.strftime('%Y-%m'),settings.monthly_api_budget_jpy),'next_fundamental':next_fundamental(time.time()),'fundamental_monitor':{k:v for k,v in load_fundamental(engine.store).items() if k!='seen'},'swap_view':swap_view(carry(s),settings.swing_days) if s else {'verified':False},'pending_triggers':json.loads(engine.store.get('monitor_pending','[]')),'last_triggers':json.loads(engine.store.get('monitor_trigger','[]')),'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers() if symbol=='USDJPY' else [],'positions':positions if symbol=='USDJPY' else [],'adjustments':engine.store.adjustments(s['account']) if s else []}
+    return {'clock_offset':offset,'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),'budget_breakdown':engine.store.budget_breakdown(now.strftime('%Y-%m'),settings.monthly_api_budget_jpy),'next_fundamental':next_fundamental(time.time()),'fundamental_monitor':dict({k:v for k,v in state.items() if k not in ('seen','pairs')},last_review_reasons=pair_state.get('review_reasons',[])),'swap_view':swap_view(carry(chart_bridge.snapshot()),settings.swing_days) if symbol=='USDJPY' and s else {'verified':False},'pending_triggers':pair_state.get('pending',[]),'last_triggers':pair_state.get('last_triggers',[]),'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers() if symbol=='USDJPY' else [],'positions':positions if symbol=='USDJPY' else [],'adjustments':engine.store.adjustments(s['account']) if s else []}
 
 class Manual(BaseModel):
     kind:str
