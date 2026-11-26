@@ -68,6 +68,7 @@ def research(days:int=1):
     from .config import load_settings
     from datetime import datetime
     import json,time
+    from .fundamental import load as load_fundamental
     if days not in (0,1,7,30,90):raise HTTPException(422,'Invalid range')
     charts={}
     for tf in FRAMES:
@@ -82,7 +83,7 @@ def research(days:int=1):
     now=datetime.now(JST)
     settings=load_settings()
     offset=engine.bridge.clock_offset(s['account']) if s else None
-    return {'clock_offset':offset,'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),'next_fundamental':next_fundamental(time.time()),'swap_view':swap_view(carry(s),settings.swing_days) if s else {'verified':False},'pending_triggers':json.loads(engine.store.get('monitor_pending','[]')),'last_triggers':json.loads(engine.store.get('monitor_trigger','[]')),'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers(),'positions':positions,'adjustments':engine.store.adjustments(s['account']) if s else []}
+    return {'clock_offset':offset,'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),'next_fundamental':next_fundamental(time.time()),'fundamental_monitor':{k:v for k,v in load_fundamental(engine.store).items() if k!='seen'},'swap_view':swap_view(carry(s),settings.swing_days) if s else {'verified':False},'pending_triggers':json.loads(engine.store.get('monitor_pending','[]')),'last_triggers':json.loads(engine.store.get('monitor_trigger','[]')),'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers(),'positions':positions,'adjustments':engine.store.adjustments(s['account']) if s else []}
 
 class Manual(BaseModel):
     kind:str

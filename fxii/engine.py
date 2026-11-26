@@ -12,6 +12,7 @@ from .config import load_settings, save_settings, Settings
 from .indicators import features
 from .monitor import metrics,states,transitions,carry,FRAMES,live_state,trailing_stop
 from .news import fetch
+from . import fundamental as fs
 from .risk import RiskRejected, controls, size_and_stops, validate_quote
 from .store import Store
 
@@ -64,11 +65,8 @@ class Engine:
         try:validate_quote(self.bridge.snapshot(),settings,require_tradable=False)
         except (RiskRejected,ValueError,OSError):return
         s=self.bridge.snapshot()
-        bucket=int(time.time()//21600)
         self.store.record_sample(s,self.bridge.positions())
-        # Latest six-hour bucket only; no burst of catch-up requests.
-        if self.store.take_slot(f'fundamental:v3:{bucket}'):
-            self._safe_analysis('fundamental',place_order=False)
+        self._fundamental_schedule(settings)
         old=json.loads(self.store.get('monitor_states','{}'))
         pending=json.loads(self.store.get('monitor_pending','[]'))
         current=dict(old)
@@ -101,12 +99,52 @@ class Engine:
         self.store.set('monitor_pending',json.dumps(pending))
         if pending and time.time()-pending[0]['at']>=settings.event_batch_seconds and time.time()-float(self.store.get('monitor_last_ai','0'))>=settings.ai_cooldown_minutes*60:
             fund=self.store.latest_decision('fundamental')
-            if not fund or time.time()-fund['at']>8*3600:return
+            if not fund or time.time()-fund['at']>fs.MAX_AGE:return
             self.store.set('monitor_last_ai',str(time.time()))
             self.store.set('monitor_trigger',json.dumps(pending))
             self.store.event('INFO','trigger','AI trigger: '+', '.join(f"{e['frame']} {e['indicator']} {e['before']}→{e['after']}" for e in pending)[:1100])
             self.store.set('monitor_pending','[]')
             self._safe_analysis('technical',place_order=True)
+
+    def _fundamental_schedule(self,settings):
+        now=time.time()
+        state=fs.load(self.store)
+        if now-state.get('last_poll',0)>=fs.POLL:
+            state['last_poll']=now
+            fs.save(self.store,state)
+            articles,errors=fetch(settings.rss_urls)
+            state=fs.observe(state,articles,time.time())
+            state['feed_errors']=errors
+            if articles:
+                state['last_feed_success']=time.time()
+                self.store.set('news_cache',json.dumps(articles,ensure_ascii=False))
+            fs.save(self.store,state)
+            if errors:self.store.event('WARN','news','; '.join(errors)[:1000])
+        now=time.time()
+        reason=fs.plan(state,now)
+        if not reason:return
+        # A failed/partial fetch never fabricates fresh data.
+        if now-state.get('last_feed_success',0)>fs.POLL*2:return
+        articles=json.loads(self.store.get('news_cache','[]'))
+        pending=[a for a in state.get('pending',{}).values() if 0<=now-a['at']<=fs.EVENT_AGE]
+        if len(articles)<2:return
+        state=fs.attempted(state,now,reason)
+        state['last_reason']=reason
+        fs.save(self.store,state)
+        self.store.event('INFO','fundamental',reason+' analysis: '+str(len(pending))+' important headlines')
+        try:
+            self.run_analysis('fundamental',place_order=False,news_context=(articles,pending,reason))
+        except Exception as ex:
+            self.store.event('WARN','analysis',f'fundamental skipped: {type(ex).__name__}: {ex}')
+            return
+        state['pending']={}
+        state['last_success']=time.time()
+        state['last_events']=pending
+        fs.save(self.store,state)
+        # Re-evaluate technical context through existing batch/cooldown, never directly trade.
+        events=json.loads(self.store.get('monitor_pending','[]'))
+        events.append(dict(frame='NEWS',indicator='fundamental',before='PREVIOUS',after=reason.upper(),at=time.time()))
+        self.store.set('monitor_pending',json.dumps(events[-30:]))
 
     def poll_ack(self):
         pending=self.store.pending()
@@ -129,7 +167,7 @@ class Engine:
             self.store.event('WARN','analysis',f'{kind} skipped: {type(ex).__name__}: {ex}')
             return None
 
-    def run_analysis(self,kind,place_order=False,client=None):
+    def run_analysis(self,kind,place_order=False,client=None,news_context=None):
         if kind not in ('technical','fundamental'):raise ValueError('Unknown analysis kind')
         with self.lock:
             settings=load_settings()
@@ -145,11 +183,19 @@ class Engine:
                               triggers=json.loads(self.store.get('monitor_trigger','[]')),
                               short_frames={tf:metrics(b) for tf in ('M5','M15') if len(b:=self.bridge.bars(tf))>=65})
             else:
-                articles,errors=fetch(settings.rss_urls)
-                self.store.set('news_cache',json.dumps(articles,ensure_ascii=False))
-                if errors:self.store.event('WARN','news','; '.join(errors)[:1000])
+                if news_context is None:
+                    articles,errors=fetch(settings.rss_urls)
+                    if articles:self.store.set('news_cache',json.dumps(articles,ensure_ascii=False))
+                    if errors:self.store.event('WARN','news','; '.join(errors)[:1000])
+                    pending=[];reason='manual'
+                else:
+                    articles,pending,reason=news_context
+                # Prioritize event headlines; deduplicate before the input limit.
+                unique={}
+                for a in pending+articles:unique.setdefault(fs.title_key(a),a)
+                articles=list(unique.values())
                 if len(articles)<2:raise RiskRejected('Less than two fresh RSS items; fundamental remains unavailable')
-                evidence=dict(as_of=datetime.now(JST).isoformat(),headlines=articles[:14],
+                evidence=dict(as_of=datetime.now(JST).isoformat(),analysis_reason=reason,important_news=pending[:8],headlines=articles[:14],
                               note='News titles and excerpts are not verified full articles',
                               bid=s['bid'],ask=s['ask'],carry=carry(s))
             actions=allowed_actions(kind,evidence.get('positions'))
@@ -184,8 +230,10 @@ class Engine:
         if data['trend'] != ('UP' if signal=='BUY' else 'DOWN'):
             self.store.event('INFO','gate','No entry: H1/H4 trend does not confirm signal');return
         fund=self.store.latest_decision('fundamental')
-        if not fund or time.time()-fund['at']>8*3600:
-            self.store.event('WARN','gate','No entry: daily fundamental opinion missing/stale');return
+        if not fund or time.time()-fund['at']>fs.MAX_AGE:
+            self.store.event('WARN','gate','No entry: fundamental opinion missing/stale');return
+        if any(0<=time.time()-a['at']<=fs.EVENT_AGE for a in fs.load(self.store).get('pending',{}).values()):
+            self.store.event('WARN','gate','No entry: important news awaiting fundamental review');return
         try:fund_conversion=json.loads(fund['metadata']).get('evidence',{}).get('carry',{}).get('conversion_version')
         except (ValueError,TypeError,AttributeError):fund_conversion=None
         if fund_conversion!=2:

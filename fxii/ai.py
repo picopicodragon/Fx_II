@@ -46,7 +46,7 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
     month=datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y-%m')
     reservation=settings.api_request_reservation_jpy
     budget=settings.monthly_api_budget_jpy
-    if kind=='technical':budget=max(0,budget-min(budget*0.35,15*4*31))
+    if kind=='technical':budget=max(0,budget-min(budget*0.50,settings.api_request_reservation_jpy*16*31))
     id=store.reserve(kind,reservation,budget,month)
     if id is None:raise BudgetExceeded('Monthly API budget would be exceeded')
     input_text=json.dumps({'analysis_type':kind,'allowed_actions':list(actions),'position_context':evidence.get('positions') if kind=='technical' else None,'data':evidence},ensure_ascii=False,default=str)[:settings.max_input_chars]

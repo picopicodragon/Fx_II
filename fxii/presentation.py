@@ -1,5 +1,6 @@
 """Read-only dashboard calculations; no trading decisions."""
 import calendar
+from .fundamental import next_slot
 from datetime import datetime
 from zoneinfo import ZoneInfo
 JST=ZoneInfo('Asia/Tokyo')
@@ -11,7 +12,7 @@ def budget_view(rows,now):
     return {'daily':rows,'month_end_estimate':round(used/elapsed*days,2),'elapsed_days':elapsed}
 
 def next_fundamental(now):
-    return (int(now//21600)+1)*21600
+    return next_slot(now)
 
 def swap_view(carry,days):
     if not carry.get('verified'):return carry

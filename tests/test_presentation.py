@@ -8,7 +8,7 @@ def test_budget_projection():
 def test_clock_and_schedule():
     assert broker_offset(100000+7200-3,100000)==7200
     assert broker_offset(100000+1234,100000) is None
-    assert next_fundamental(21601)==43200
+    assert next_fundamental(21601)==25200
 
 def test_swap_view():
     assert swap_view({'verified':False},7)=={'verified':False}
