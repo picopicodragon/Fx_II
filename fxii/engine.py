@@ -6,7 +6,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from .ai import analyze, BudgetExceeded
+from .ai import analyze, BudgetExceeded, allowed_actions
 from .bridge import Bridge
 from .config import load_settings, save_settings, Settings
 from .indicators import features
@@ -152,19 +152,31 @@ class Engine:
                 evidence=dict(as_of=datetime.now(JST).isoformat(),headlines=articles[:14],
                               note='News titles and excerpts are not verified full articles',
                               bid=s['bid'],ask=s['ask'],carry=carry(s))
+            actions=allowed_actions(kind,evidence.get('positions'))
             result=analyze(self.store,settings,kind,evidence,s['bid'],client=client)
-            metadata={'evidence':evidence,'risk_flags':result['risk_flags'],'usage':result.get('usage',{})}
+            metadata={'evidence':evidence,'allowed_actions':list(actions),'risk_flags':result['risk_flags'],'usage':result.get('usage',{})}
             self.store.put_decision(kind,result['signal'],result['confidence'],result['reason'],metadata)
             self.store.event('INFO','analysis',f"{kind}: {result['signal']} confidence={result['confidence']:.2f} {result['reason'][:140]}")
-            if kind=='technical' and place_order:self._maybe_order(self.bridge.snapshot(),settings,data,result)
+            if kind=='technical' and place_order:self._maybe_order(self.bridge.snapshot(),settings,data,result,expected_account=s['account'],expected_positions=evidence['positions'])
             return result
 
-    def _maybe_order(self,s,settings,data,result):
+    def _maybe_order(self,s,settings,data,result,*,expected_account=None,expected_positions=None):
         signal=result['signal']
+        try:
+            validate_quote(s,settings,require_tradable=False)
+            positions=self.bridge.positions()
+            if expected_account!=s['account'] or expected_positions is None:raise RiskRejected('Missing or changed analysis account')
+            def identity(ps):return sorted((p['ticket'],p['side'],p['lots']) for p in ps)
+            if identity(positions)!=identity(expected_positions):raise RiskRejected('Position changed during AI analysis')
+            if signal not in allowed_actions('technical',positions):raise RiskRejected('Action incompatible with current positions')
+            if self.store.pending():raise RiskRejected('Prior order pending')
+        except (ValueError,RuntimeError,OSError,KeyError,TypeError) as ex:
+            self.store.event('WARN','gate',f'No action: {ex}');return
+        if signal=='KEEP':
+            self.store.event('INFO','gate','Keep existing position; no order');return
         if signal=='CLOSE':
             if settings.auto_manage_positions and settings.auto_trade and result['confidence']>=settings.min_confidence:
                 validate_quote(s,settings)
-                positions=self.bridge.positions()
                 if len(positions)==1:self._queue('CLOSE',{'account':s['account'],'ticket':positions[0]['ticket']})
             return
         if signal in ('HOLD','KEEP') or result['confidence']<settings.min_confidence:
@@ -181,7 +193,6 @@ class Engine:
         if fund['signal'] not in ('HOLD',signal):
             self.store.event('INFO','gate','No entry: fundamental opinion contradicts technical');return
         try:
-            positions=self.bridge.positions()
             controls(self.store,s,settings,positions)
             c=carry(s)
             if not c['verified']:raise RiskRejected('Unverified swap conversion')

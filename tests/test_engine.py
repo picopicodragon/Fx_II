@@ -105,7 +105,7 @@ class FakeClient:
 
 def test_structured_response_api_and_budget(system):
     store,bridge,_=system
-    x=analyze(store,Settings(), 'technical',{'data':'safe'},150,client=FakeClient())
+    x=analyze(store,Settings(), 'technical',{'data':'safe','positions':[]},150,client=FakeClient())
     assert x['signal']=='HOLD' and x['confidence']==.81
     from datetime import datetime
     from zoneinfo import ZoneInfo
