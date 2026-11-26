@@ -86,7 +86,7 @@ class Bridge:
         return (self.path / 'token.txt').read_text(encoding='ascii').strip()
 
     def write_command(self, command_id:int, kind:str, payload:dict):
-        if kind not in ('BUY','SELL','CLOSE'):raise ValueError('invalid command')
+        if kind not in ('BUY','SELL','CLOSE','MODIFY'):raise ValueError('invalid command')
         account=int(payload['account']); lots=float(payload.get('lots',0)); ticket=int(payload.get('ticket',0))
         sl=float(payload.get('sl',0)); tp=float(payload.get('tp',0)); risk=float(payload.get('risk_pct',0))
         if not all(math.isfinite(x) for x in (lots,sl,tp,risk)):raise ValueError('invalid numbers')

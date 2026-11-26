@@ -10,7 +10,7 @@ from .ai import analyze, BudgetExceeded
 from .bridge import Bridge
 from .config import load_settings, save_settings, Settings
 from .indicators import features
-from .monitor import metrics,states,transitions,carry,FRAMES
+from .monitor import metrics,states,transitions,carry,FRAMES,live_state,trailing_stop
 from .news import fetch
 from .risk import RiskRejected, controls, size_and_stops, validate_quote
 from .store import Store
@@ -69,13 +69,18 @@ class Engine:
             self._safe_analysis('fundamental',place_order=False)
         old=json.loads(self.store.get('monitor_states','{}'))
         pending=json.loads(self.store.get('monitor_pending','[]'))
-        current={}
+        current=dict(old)
         for tf,seconds in FRAMES.items():
             bars=self.bridge.bars(tf)
             if len(bars)<65: continue
             if tf!='D1' and s['epoch']-bars[-1]['t']>3*seconds: continue
             m=metrics(bars); state=states(m,old.get(tf,{}))
             current[tf]=state
+            if tf=='M5':
+                price=(s['bid']+s['ask'])/2
+                live=live_state(price,m['close'],m,settings.rapid_move_pct)
+                for e in transitions(old.get('LIVE',{}),live):pending.append(dict(frame='LIVE',at=time.time(),**e))
+                current['LIVE']=live
             for e in transitions(old.get(tf,{}),state):
                 pending.append(dict(frame=tf,at=time.time(),**e))
         cv=carry(s)
@@ -84,6 +89,12 @@ class Engine:
             for e in transitions(old.get('carry',{}),current['carry']):
                 pending.append(dict(frame='SWAP',at=time.time(),**e))
         self.store.set('monitor_states',json.dumps(current))
+        if settings.auto_manage_positions and settings.auto_trade and not self.store.pending():
+            for p in self.bridge.positions():
+                b=self.bridge.bars('H1')
+                if len(b)>=65 and s['epoch']-b[-1]['t']<=10800:
+                    target=trailing_stop(s,p,metrics(b)['atr'],settings.trailing_atr)
+                    if target is not None:self._queue('MODIFY',{'account':s['account'],'ticket':p['ticket'],'sl':target,'tp':p['tp']})
         pending=[e for e in pending if time.time()-e['at']<3600][-30:]
         self.store.set('monitor_pending',json.dumps(pending))
         if pending and time.time()-pending[0]['at']>=settings.event_batch_seconds and time.time()-float(self.store.get('monitor_last_ai','0'))>=settings.ai_cooldown_minutes*60:
@@ -139,7 +150,7 @@ class Engine:
                               note='News titles and excerpts are not verified full articles',
                               bid=s['bid'],ask=s['ask'],swap_long=s['swap_long'],swap_short=s['swap_short'],swap_type=s['swap_type'])
             result=analyze(self.store,settings,kind,evidence,s['bid'],client=client)
-            metadata={'evidence':evidence if kind=='technical' else evidence,'risk_flags':result['risk_flags']}
+            metadata={'evidence':evidence,'risk_flags':result['risk_flags'],'usage':result.get('usage',{})}
             self.store.put_decision(kind,result['signal'],result['confidence'],result['reason'],metadata)
             self.store.event('INFO','analysis',f"{kind}: {result['signal']} confidence={result['confidence']:.2f} {result['reason'][:140]}")
             if kind=='technical' and place_order:self._maybe_order(self.bridge.snapshot(),settings,data,result)
@@ -147,7 +158,13 @@ class Engine:
 
     def _maybe_order(self,s,settings,data,result):
         signal=result['signal']
-        if signal=='HOLD' or result['confidence']<settings.min_confidence:
+        if signal=='CLOSE':
+            if settings.auto_manage_positions and settings.auto_trade and result['confidence']>=settings.min_confidence:
+                validate_quote(s,settings)
+                positions=self.bridge.positions()
+                if len(positions)==1:self._queue('CLOSE',{'account':s['account'],'ticket':positions[0]['ticket']})
+            return
+        if signal in ('HOLD','KEEP') or result['confidence']<settings.min_confidence:
             self.store.event('INFO','gate','No entry: low confidence or HOLD');return
         if data['trend'] != ('UP' if signal=='BUY' else 'DOWN'):
             self.store.event('INFO','gate','No entry: H1/H4 trend does not confirm signal');return
@@ -200,7 +217,7 @@ class Engine:
         writable={'auto_trade','monthly_api_budget_jpy','risk_per_trade_pct','max_risk_per_trade_pct',
                   'daily_loss_limit_pct','max_drawdown_pct','max_spread_pips','min_confidence',
                   'stop_atr_multiplier','take_atr_multiplier','min_reward_risk',
-                  'min_minutes_between_trades','technical_times_jst','fundamental_times_jst','monitor_seconds','ai_cooldown_minutes','event_batch_seconds','swing_days'}
+                  'min_minutes_between_trades','technical_times_jst','fundamental_times_jst','monitor_seconds','ai_cooldown_minutes','event_batch_seconds','swing_days','auto_manage_positions','trailing_atr','rapid_move_pct'}
         if not patch or not set(patch).issubset(writable):raise ValueError('Unknown or protected setting')
         with self.lock:
             current=load_settings()

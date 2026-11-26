@@ -109,7 +109,7 @@ def test_structured_response_api_and_budget(system):
     assert x['signal']=='HOLD' and x['confidence']==.81
     from datetime import datetime
     from zoneinfo import ZoneInfo
-    assert store.month_spent(datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y-%m'))==15
+    assert store.month_spent(datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y-%m'))==pytest.approx((1200*.4+80*1.6)/1_000_000*180*1.5)
 
 
 def test_safe_settings_update(system):

@@ -38,6 +38,23 @@ def transitions(old,new):
 def carry(s):
     # Only point-based MT4 swap can be converted using broker tick value/size.
     # Do not guess cash units, future rollover multipliers or broker ledger treatment.
+    if s['swap_type']==3 and s['currency']=='JPY':
+        return {'verified':True,'currency':'JPY','buy_per_lot_day':s['swap_long'],'sell_per_lot_day':s['swap_short']}
     if s['swap_type']!=0 or min(s['tick_size'],s['tick_value'])<=0:
         return {'verified':False,'reason':'Unsupported swap unit; no automated new entry'}
     return {'verified':True,'currency':s['currency'],'buy_per_lot_day':s['swap_long']/s['tick_size']*s['tick_value'],'sell_per_lot_day':s['swap_short']/s['tick_size']*s['tick_value']}
+
+def live_state(price,anchor,m,threshold):
+    change=100*(price/anchor-1) if anchor>0 else 0
+    return {'rapid':'HIGH' if change>=threshold else 'LOW' if change<=-threshold else 'MID',
+            'breakout':'HIGH' if price>m['resistance'] else 'LOW' if price<m['support'] else 'MID'}
+
+def trailing_stop(s,p,atr,multiplier):
+    # Only tighten an existing protective stop. Never increase risk.
+    distance=max(atr*multiplier,(s['stop_level']+5)*s['point'])
+    buy=p['side']=='BUY'
+    target=round(s['bid']-distance if buy else s['ask']+distance,s['digits'])
+    if p['sl']<=0:return None
+    if buy and target>max(p['sl'],p['price']) and target<s['bid']:return target
+    if not buy and target<min(p['sl'],p['price']) and target>s['ask']:return target
+    return None

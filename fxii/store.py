@@ -147,6 +147,16 @@ class Store:
             perf['win_rate_pct']=round(100*perf['wins']/perf['total'],1) if perf['total'] else 0
             return results,perf
 
+    def realized_series(self):
+        with self.connect() as db:
+            rows=db.execute('SELECT close_time,pnl,swap,commission,net FROM trades ORDER BY close_time,ticket')
+            totals=dict(pnl=0,swap=0,commission=0,net=0)
+            out=[]
+            for r in rows:
+                for k in totals:totals[k]+=r[k]
+                out.append(dict(at=r['close_time'],**totals))
+            return out
+
     def commands(self, limit=40):
         with self.connect() as db:
             return [dict(x) for x in db.execute('SELECT * FROM commands ORDER BY id DESC LIMIT ?', (limit,))]

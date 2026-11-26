@@ -71,7 +71,7 @@ def research():
             charts[tf]={'bars':bars,'metrics':metrics(bars) if len(bars)>=65 else None}
         except (ValueError,OSError):charts[tf]={'bars':[],'metrics':None}
     s=engine.bridge.snapshot()
-    return {'charts':charts,'samples':engine.store.samples(s['account']) if s else [],'decisions':engine.store.decisions(1000)}
+    return {'charts':charts,'samples':engine.store.samples(s['account']) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series()}
 
 class Manual(BaseModel):
     kind:str

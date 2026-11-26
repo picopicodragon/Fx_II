@@ -24,7 +24,7 @@ function render(s){current=s;el('clock').textContent=new Date().toLocaleString('
  el('events').innerHTML=(s.recent_events||[]).map(n=>`<div class="entry"><span>${stamp(n.at)}</span><b>${esc(n.level)} · ${esc(n.message)}</b></div>`).join('');
  el('pending').hidden=!s.pending;el('resolve').classList.toggle('hidden',!s.pending);
  if(s.pending)el('pending').textContent='未応答の注文 #'+s.pending.id+' ('+s.pending.kind+'). MT4の履歴を確認するまで、新規注文は停止します。';
- if(!editing){for(let id of ['monthly_api_budget_jpy','risk_per_trade_pct','max_spread_pips','min_confidence','daily_loss_limit_pct','max_drawdown_pct'])el(id).value=s.settings[id]}
+ if(!editing){for(let id of ['monthly_api_budget_jpy','risk_per_trade_pct','max_spread_pips','min_confidence','daily_loss_limit_pct','max_drawdown_pct','monitor_seconds','ai_cooldown_minutes','swing_days'])el(id).value=s.settings[id];el('auto_manage_positions').checked=s.settings.auto_manage_positions}
 }
 async function refresh(){try{render(await api('status'))}catch(e){notice('状態取得エラー: '+e.message)}}
 async function submit(path,body){try{let r=await api(path,'POST',body);notice('完了: '+JSON.stringify(r).slice(0,250));await refresh()}catch(e){notice('処理できませんでした: '+e.message)}}
@@ -36,6 +36,6 @@ el('positions').addEventListener('click',e=>{if(!e.target.classList.contains('cl
 el('techNow').onclick=()=>{if(confirm('OpenAI APIを使って追加のテクニカル判断を実施します。注文は出しません。'))submit('analyze',{kind:'technical'})};
 el('fundNow').onclick=()=>{if(confirm('ニュースを取得してOpenAI APIで追加の判断を行います。注文は出しません。'))submit('analyze',{kind:'fundamental'})};
 el('settingsForm').addEventListener('focusin',()=>editing=true);
-el('settingsForm').onsubmit=e=>{e.preventDefault();let patch={};for(let id of ['monthly_api_budget_jpy','risk_per_trade_pct','max_spread_pips','min_confidence','daily_loss_limit_pct','max_drawdown_pct'])patch[id]=Number(el(id).value);editing=false;submit('settings',patch)};
+el('settingsForm').onsubmit=e=>{e.preventDefault();let patch={};for(let id of ['monthly_api_budget_jpy','risk_per_trade_pct','max_spread_pips','min_confidence','daily_loss_limit_pct','max_drawdown_pct','monitor_seconds','ai_cooldown_minutes','swing_days'])patch[id]=Number(el(id).value);patch.auto_manage_positions=el('auto_manage_positions').checked;editing=false;submit('settings',patch)};
 el('resolve').onclick=()=>{if(confirm('MT4の「取引」と「口座履歴」で該当注文の約定有無を照合しましたか？')&&prompt('解除する場合 I VERIFIED MT4 HISTORY と入力してください')==='I VERIFIED MT4 HISTORY')submit('resolve',{confirmation:'I VERIFIED MT4 HISTORY'})};
 initialize();

@@ -39,6 +39,9 @@ class Settings(BaseModel):
     monitor_seconds: int = Field(default=5, ge=5, le=300)
     ai_cooldown_minutes: int = Field(default=15, ge=5, le=1440)
     event_batch_seconds: int = Field(default=30, ge=5, le=300)
+    auto_manage_positions: bool = False
+    trailing_atr: float = Field(default=2.0, ge=1, le=5)
+    rapid_move_pct: float = Field(default=0.15, gt=0, le=2)
     swing_days: int = Field(default=7, ge=1, le=30)
     # Approved price list is deliberately fixed. Unrecognized model costs are prohibited.
     model: str = "gpt-4.1-mini"

@@ -3,7 +3,7 @@
 //| Executes at most once per persisted command id.                  |
 //+------------------------------------------------------------------+
 #property strict
-#property version "001.020"
+#property version "001.021"
 #property description "Fx_II demo-only file bridge. Attach to USDJPY on Rakuten MT4 demo."
 
 input int MagicNumber = 260112;
@@ -160,7 +160,24 @@ void ReceiveCommand()
    int expires=(int)StrToInteger(expiresstr);
    if(TimeGMT()>expires || expires-TimeGMT()>120){Ack(cmd,false,"EXPIRED",0);return;}
    if(!IsDemo() || !IsConnected() || !IsTradeAllowed()){Ack(cmd,false,"NOT_TRADABLE",0);return;}
-   if(action!="BUY" && action!="SELL" && action!="CLOSE"){Ack(cmd,false,"BAD_ACTION",0);return;}
+   if(action!="BUY" && action!="SELL" && action!="CLOSE" && action!="MODIFY"){Ack(cmd,false,"BAD_ACTION",0);return;}
+   if(action=="MODIFY")
+   {
+      int ticket=(int)StrToInteger(ticketstr);
+      if(!OrderSelect(ticket,SELECT_BY_TICKET) || OrderCloseTime()!=0 || OrderMagicNumber()!=MagicNumber || OrderSymbol()!=Symbol())
+      {Ack(cmd,false,"INVALID_TICKET",0);return;}
+      RefreshRates();
+      double target=NormalizeDouble(StrToDouble(slstr),Digits);
+      double distance=(MarketInfo(Symbol(),MODE_STOPLEVEL)+2)*Point;
+      bool buy=OrderType()==OP_BUY;
+      if((!buy && OrderType()!=OP_SELL) || OrderStopLoss()<=0 || target<=0 ||
+         (buy && (target<=OrderStopLoss() || target<=OrderOpenPrice() || target>=Bid-distance)) ||
+         (!buy && (target>=OrderStopLoss() || target>=OrderOpenPrice() || target<=Ask+distance)))
+      {Ack(cmd,false,"NOT_TIGHTER",ticket);return;}
+      ResetLastError();
+      bool ok=OrderModify(ticket,OrderOpenPrice(),target,OrderTakeProfit(),0,clrGoldenrod);
+      Ack(cmd,ok,ok?"MODIFIED":"MODIFY_"+IntegerToString(GetLastError()),ticket);return;
+   }
    if(action=="CLOSE")
    {
       int ticket=(int)StrToInteger(ticketstr);
