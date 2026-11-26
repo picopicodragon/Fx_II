@@ -14,7 +14,7 @@ function render(s){current=s;el('clock').textContent=new Date().toLocaleString('
  el('spend').textContent='¥'+num(s.api_estimated_spend_jpy);el('budget').textContent='当アプリ推計値 / 上限 ¥'+num(s.api_budget_jpy,0);
  el('automode').textContent=s.settings.auto_trade?'自動注文 ON':'自動注文 停止';el('automode').style.color=s.settings.auto_trade?'#47d6b3':'#f9c876';
  el('swaps').textContent=m?'Swap 生値 L/S: '+num(m.swap_long)+' / '+num(m.swap_short)+' (type '+m.swap_type+')':'Demo only';
- el('toggleAuto').textContent=s.settings.auto_trade?'自動注文を停止':'自動注文を再開';
+ el('toggleAuto').textContent='観測モード：注文不可';for(const id of ['toggleAuto','buyBtn','sellBtn','auto_manage_positions'])el(id).disabled=true;
  signal('technical','technical');signal('fundamental','fundamental');
  el('positions').innerHTML=(s.positions||[]).length?s.positions.map(p=>`<tr><td>${p.ticket}</td><td>${esc(p.side)}</td><td>${num(p.lots,2)}</td><td>${num(p.price,3)}</td><td>${num(p.sl,3)} / ${num(p.tp,3)}</td><td>${num(p.pnl+p.swap)}</td><td><button class="secondary close" data-ticket="${p.ticket}">決済</button></td></tr>`).join(''):'<tr><td colspan="7">Fx_II の保有ポジションはありません</td></tr>';
  const perf=s.performance||{};
@@ -33,7 +33,7 @@ el('toggleAuto').onclick=()=>{if(!current)return;let next=!current.settings.auto
 el('buyBtn').onclick=()=>{if(confirm('USDJPYを成行BUYで新規注文します。損切りとロットはシステムが計算します。続行しますか？'))submit('manual',{kind:'BUY',confirmation:'BUY'})};
 el('sellBtn').onclick=()=>{if(confirm('USDJPYを成行SELLで新規注文します。損切りとロットはシステムが計算します。続行しますか？'))submit('manual',{kind:'SELL',confirmation:'SELL'})};
 el('positions').addEventListener('click',e=>{if(!e.target.classList.contains('close'))return;const ticket=Number(e.target.dataset.ticket);if(confirm('Fx_II ticket '+ticket+' を成行決済しますか？'))submit('manual',{kind:'CLOSE',ticket,confirmation:'CLOSE '+ticket})});
-el('techNow').onclick=()=>{if(confirm('OpenAI APIを使って追加のテクニカル判断を実施します。注文は出しません。'))submit('analyze',{kind:'technical'})};
+el('techNow').onclick=()=>{if(confirm('OpenAI APIを使って追加のテクニカル判断を実施します。注文は出しません。'))submit('analyze',{kind:'technical',symbol:el('pairSelect').value})};
 el('fundNow').onclick=()=>{if(confirm('ニュースを取得してOpenAI APIで追加の判断を行います。注文は出しません。'))submit('analyze',{kind:'fundamental'})};
 el('settingsForm').addEventListener('focusin',()=>editing=true);
 el('settingsForm').onsubmit=e=>{e.preventDefault();let patch={};for(let id of ['monthly_api_budget_jpy','risk_per_trade_pct','max_spread_pips','min_confidence','daily_loss_limit_pct','max_drawdown_pct','monitor_seconds','ai_cooldown_minutes','swing_days'])patch[id]=Number(el(id).value);patch.auto_manage_positions=el('auto_manage_positions').checked;editing=false;submit('settings',patch)};
@@ -45,7 +45,7 @@ async function refreshPortfolio(){
   const p=await api('portfolio');
   el('portfolioView').innerHTML=p.pairs.map(x=>{
    const q=x.quote||{},c=x.carry||{},h=x.frames.H1||{};
-   return '<div class="entry"><b>'+esc(x.symbol)+'</b> '+(x.ready?'観測正常':'確認待ち')+' ｜ Bid/Ask '+num(q.bid,3)+' / '+num(q.ask,3)+' ｜ Spread '+num(q.spread_pips)+' pips<br>契約 '+num(q.contract_size,0)+' ｜ Tick Value '+num(q.tick_value)+' ｜ 予定リスク '+num(x.risk_pct_plan,1)+'%（未適用）<br>Swap 1Lot/日 BUY '+num(c.buy_per_lot_day)+' / SELL '+num(c.sell_per_lot_day)+' 円 ｜ H1 RSI '+num(h.rsi)+' ｜ 足 '+Object.keys(x.frames).length+'/5<br>'+esc(x.error||'')+'</div>';
+   return '<div class="entry"><b>'+esc(x.symbol)+'</b> '+(x.ready?'観測正常':'確認待ち')+' ｜ Bid/Ask '+num(q.bid,3)+' / '+num(q.ask,3)+' ｜ Spread '+num(q.spread_pips)+' pips<br>契約 '+num(q.contract_size,0)+' ｜ Tick Value '+num(q.tick_value)+' ｜ 予定リスク '+num(x.risk_pct_plan,1)+'%（未適用）<br>Swap 1Lot/日 BUY '+num(c.buy_per_lot_day)+' / SELL '+num(c.sell_per_lot_day)+' 円 ｜ H1 RSI '+num(h.rsi)+' ｜ 足 '+Object.keys(x.frames).length+'/5<br>Fund '+esc(x.fundamental?x.fundamental.signal+' '+Math.round(x.fundamental.confidence*100)+'%':'未分析')+' ｜ Tech '+esc(x.technical?x.technical.signal+' '+Math.round(x.technical.confidence*100)+'%':'未分析')+' ｜ 再評価 '+esc((x.review_reasons||[]).join(' / '))+' ｜ 待機 '+(x.pending_triggers||[]).length+'<br>'+esc(x.error||'')+'</div>';
   }).join('');
  }catch(e){el('portfolioView').textContent='観測取得エラー: '+e.message}
 }

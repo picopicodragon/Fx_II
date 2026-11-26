@@ -27,6 +27,19 @@ class Observer(Bridge):
         s['quote_age_seconds']=s['quote_epoch']+s['age_seconds']
         s['spread_pips']=(s['ask']-s['bid'])/.01
         return s
+    def positions(self):
+        p=self.path/'positions.csv'
+        if not p.exists() or time.time()-p.stat().st_mtime>40:raise ValueError('Observer position feed missing/stale')
+        result=[]
+        for r in rows(p):
+            if not r:continue
+            if len(r)!=11:raise ValueError('Incomplete observer position')
+            ticket,side,lots,price,sl,tp,swap,pnl,opened,magic,symbol=r
+            if symbol!=self.symbol or int(magic)!=260112 or side not in ('BUY','SELL'):raise ValueError('Unexpected observer position')
+            q=dict(ticket=int(ticket),side=side,lots=float(lots),price=float(price),sl=float(sl),tp=float(tp),swap=float(swap),pnl=float(pnl),opened=int(opened),magic=int(magic),symbol=symbol)
+            if q['ticket']<=0 or q['lots']<=0 or not all(math.isfinite(q[k]) for k in ('lots','price','sl','tp','swap','pnl')):raise ValueError('Invalid observer position')
+            result.append(q)
+        return result
     def write_command(self,*a,**kw):raise RuntimeError('Read-only observer')
     def token(self):raise RuntimeError('Read-only observer')
     def ack(self):return None
@@ -46,6 +59,7 @@ def inspect(bridge,account=None,server=None):
             b=bridge.bars(tf)
             if len(b)>=65 and 0<=s['epoch']-b[-1]['t']<=3*seconds:
                 out['frames'][tf]=metrics(b)
+        out['positions']=bridge.positions()
         out['ready']=out['carry']['verified'] and len(out['frames'])==len(FRAMES)
         if not out['ready']:out['error']='Waiting for complete candles / verified swap units'
     except (ValueError,OSError,KeyError,TypeError,OverflowError) as ex:out['error']=str(ex)

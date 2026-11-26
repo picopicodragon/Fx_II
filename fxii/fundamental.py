@@ -14,6 +14,7 @@ EVENT_AGE=7200
 EVENT_LIMIT=8
 JST=ZoneInfo('Asia/Tokyo')
 RULES=(
+ ('mexico_australia',r'\b(?:banxico|bank of mexico|rba|reserve bank of australia|mexico|mexican|australia|australian|china|chinese)\b.{0,100}\b(?:rate|policy|inflation|cpi|gdp|jobs|tariff|trade|decision|stimulus)\b|(?:メキシコ|豪州|豪中銀|中国).{0,40}(?:金利|政策|物価|雇用|関税|景気|GDP)'),
  ('policy',r'\b(?:fed|federal reserve|fomc|boj|bank of japan)\b.{0,100}\b(?:rate|decision|statement|policy|hike|cut)\b|日銀.{0,40}(?:金利|利上げ|利下げ|政策|決定)|(?:FRB|FOMC).{0,40}(?:金利|利上げ|利下げ|政策)'),
  ('intervention',r'\b(?:yen|japan|currency|fx)\b.{0,80}\bintervention\b|\bintervention\b.{0,80}\b(?:yen|japan|currency|fx)\b|為替介入|円買い介入'),
  ('macro',r'\b(?:us|u\.s\.|united states|japan|japanese|american)\b.{0,100}\b(?:cpi|inflation|payrolls|jobs report|pce|gdp|unemployment)\b|\b(?:nonfarm payrolls|non-farm payrolls)\b|(?:米国|米|日本).{0,20}(?:雇用統計|消費者物価|CPI|PCE|GDP)'),

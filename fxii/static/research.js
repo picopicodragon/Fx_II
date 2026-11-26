@@ -61,9 +61,9 @@ function drawResearch(){if(!researchData)return;const d=researchData,all=d.chart
  el('triggerView').innerHTML='<b>集約待ち</b>'+events(d.pending_triggers||[])+'<b>直近AI要求のトリガー</b>'+events(d.last_triggers||[]);
  const q=el('decisionFilter').value.toLowerCase(),oldOpen=new Set([...el('decisionHistory').querySelectorAll('details[open]')].map(x=>x.dataset.id));
  const names={BUY:'買い',SELL:'売り',HOLD:'見送り',KEEP:'保有継続',CLOSE:'決済'};
- el('decisionHistory').innerHTML=d.decisions.filter(x=>JSON.stringify(x).toLowerCase().includes(q)).map(x=>{let m={};try{m=JSON.parse(x.metadata)}catch{}const u=m.usage||{};return '<details data-id="'+Number(x.id)+'" '+(oldOpen.has(String(x.id))?'open':'')+'><summary>'+esc(fullJst(x.at)+' '+(x.kind==='technical'?'テクニカル':'ファンダメンタル')+' '+(names[x.signal]||x.signal)+' ('+x.signal+') '+Math.round(x.confidence*100)+'%')+'</summary><h3>判断理由</h3><p>'+esc(x.explanation)+'</p><h3>判断のきっかけ</h3>'+events(m.evidence?.triggers||[])+'<p>API推定費用：'+esc(u.estimated_jpy==null?'記録なし':'¥'+num(u.estimated_jpy))+'</p><p>リスク要因：'+esc((m.risk_flags||[]).join(' / ')||'記録なし')+'</p><details><summary>元の分析データ</summary><pre>'+esc(JSON.stringify(m,null,2))+'</pre></details></details>'}).join('');
+ el('decisionHistory').innerHTML=d.decisions.filter(x=>JSON.stringify(x).toLowerCase().includes(q)).map(x=>{let m={};try{m=JSON.parse(x.metadata)}catch{}const u=m.usage||{};return '<details data-id="'+Number(x.id)+'" '+(oldOpen.has(String(x.id))?'open':'')+'><summary>'+esc(fullJst(x.at)+' '+(x.kind.startsWith('technical')?'テクニカル':'ファンダメンタル')+' '+esc(m.symbol||'USDJPY')+' '+(names[x.signal]||x.signal)+' ('+x.signal+') '+Math.round(x.confidence*100)+'%')+'</summary><h3>判断理由</h3><p>'+esc(x.explanation)+'</p><h3>判断のきっかけ</h3>'+events(m.evidence?.triggers||[])+'<p>API推定費用：'+esc(u.estimated_jpy==null?'記録なし':'¥'+num(u.estimated_jpy))+'</p><p>リスク要因：'+esc((m.risk_flags||[]).join(' / ')||'記録なし')+'</p><details><summary>元の分析データ</summary><pre>'+esc(JSON.stringify(m,null,2))+'</pre></details></details>'}).join('');
 }
-async function refreshResearch(){if(!token)return;try{researchData=await api('research?days='+encodeURIComponent(el('assetRange').value));drawResearch()}catch(e){el('indicatorMap').textContent='データ取得エラー: '+e.message}}
+async function refreshResearch(){if(!token)return;try{researchData=await api('research?days='+encodeURIComponent(el('assetRange').value)+'&symbol='+encodeURIComponent(el('pairSelect').value));drawResearch()}catch(e){el('indicatorMap').textContent='データ取得エラー: '+e.message}}
 el('frame').onchange=drawResearch;el('decisionFilter').oninput=drawResearch;setInterval(refreshResearch,15000);setTimeout(refreshResearch,1000);
 
 for(const id of ['showEma','showBB','showLevels','showMACD','showRSI','showATR','showADX','chartCount'])el(id).onchange=drawResearch;
@@ -74,3 +74,5 @@ el('tabs').addEventListener('click',e=>{const tab=e.target.dataset.tab;if(!tab)r
 
 el('pricechart').addEventListener('pointermove',e=>{const c=el('pricechart'),r=c.getBoundingClientRect();hover={x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height};drawResearch()});
 el('pricechart').addEventListener('pointerleave',()=>{hover=null;drawResearch()});
+
+el('pairSelect').onchange=refreshResearch;

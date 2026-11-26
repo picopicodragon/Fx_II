@@ -16,7 +16,7 @@ def test_local_dashboard_guard_and_settings(system):
         assert j['mt4']['demo']==1 and j['settings']['symbol']=='USDJPY'
         assert client.post('/api/settings',headers=headers,json={'demo_only':False}).status_code==422
         assert client.post('/api/settings',headers=headers,json={'auto_trade':False}).status_code==200
-        assert client.post('/api/manual',headers=headers,json={'kind':'BUY','confirmation':'BUY'}).status_code==200
+        assert client.post('/api/manual',headers=headers,json={'kind':'BUY','confirmation':'BUY'}).status_code==409
         assert client.post('/api/manual',headers=headers,json={'kind':'SELL','confirmation':'SELL'}).status_code==409
         assert client.get('/api/bootstrap',headers={'Origin':'https://attacker.com'}).status_code==403
         assert client.get('/api/bootstrap',headers={'Host':'evil.com'}).status_code==403

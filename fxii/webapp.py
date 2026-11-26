@@ -8,7 +8,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .config import bootstrap, home
-from .engine import Engine
+from .multi_engine import MultiEngine, get_state, decision_key
+from .portfolio import Observer
 
 @asynccontextmanager
 async def lifespan(application):
@@ -19,7 +20,7 @@ async def lifespan(application):
     finally:engine.stop()
 
 app=FastAPI(title='Fx_II Demo Forward Test',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
-engine=Engine()
+engine=MultiEngine()
 static=Path(__file__).parent/'static'
 app.mount('/static',StaticFiles(directory=static),name='static')
 
@@ -64,22 +65,32 @@ def status():return engine.status()
 @app.get('/api/portfolio',dependencies=[Depends(auth)])
 def portfolio():
     from .portfolio import overview
-    return overview(engine.bridge)
+    out=overview(engine.bridge)
+    state=get_state(engine.store)
+    out['monitor']={k:v for k,v in state.items() if k not in ('seen','pairs')}
+    for p in out['pairs']:
+        s=p['symbol'];x=state.get('pairs',{}).get(s,{})
+        p['fundamental']=x.get('fundamental');p['review_reasons']=x.get('review_reasons',[])
+        p['pending_triggers']=x.get('pending',[])
+        p['technical']=engine.store.latest_decision(decision_key('technical',s))
+    return out
 
 
 @app.get('/api/research',dependencies=[Depends(auth)])
-def research(days:int=1):
+def research(days:int=1,symbol:str='USDJPY'):
     from .monitor import FRAMES,metrics,indicator_series,carry,states
     from .presentation import budget_view,next_fundamental,swap_view,JST
     from .config import load_settings
     from datetime import datetime
     import json,time
     from .fundamental import load as load_fundamental
+    if symbol not in ('USDJPY','MXNJPY','AUDJPY'):raise HTTPException(422,'Invalid symbol')
+    chart_bridge=engine.bridges()[symbol]
     if days not in (0,1,7,30,90):raise HTTPException(422,'Invalid range')
     charts={}
     for tf in FRAMES:
         try:
-            bars=engine.bridge.bars(tf)
+            bars=chart_bridge.bars(tf)
             charts[tf]={'bars':bars,'metrics':metrics(bars) if len(bars)>=65 else None,'series':indicator_series(bars),'states':states(metrics(bars)) if len(bars)>=65 else {}}
         except (ValueError,OSError):charts[tf]={'bars':[],'metrics':None}
     try:s=engine.bridge.snapshot()
@@ -89,7 +100,7 @@ def research(days:int=1):
     now=datetime.now(JST)
     settings=load_settings()
     offset=engine.bridge.clock_offset(s['account']) if s else None
-    return {'clock_offset':offset,'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),'budget_breakdown':engine.store.budget_breakdown(now.strftime('%Y-%m'),settings.monthly_api_budget_jpy),'next_fundamental':next_fundamental(time.time()),'fundamental_monitor':{k:v for k,v in load_fundamental(engine.store).items() if k!='seen'},'swap_view':swap_view(carry(s),settings.swing_days) if s else {'verified':False},'pending_triggers':json.loads(engine.store.get('monitor_pending','[]')),'last_triggers':json.loads(engine.store.get('monitor_trigger','[]')),'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers(),'positions':positions,'adjustments':engine.store.adjustments(s['account']) if s else []}
+    return {'clock_offset':offset,'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),'budget_breakdown':engine.store.budget_breakdown(now.strftime('%Y-%m'),settings.monthly_api_budget_jpy),'next_fundamental':next_fundamental(time.time()),'fundamental_monitor':{k:v for k,v in load_fundamental(engine.store).items() if k!='seen'},'swap_view':swap_view(carry(s),settings.swing_days) if s else {'verified':False},'pending_triggers':json.loads(engine.store.get('monitor_pending','[]')),'last_triggers':json.loads(engine.store.get('monitor_trigger','[]')),'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers() if symbol=='USDJPY' else [],'positions':positions if symbol=='USDJPY' else [],'adjustments':engine.store.adjustments(s['account']) if s else []}
 
 class Manual(BaseModel):
     kind:str
@@ -99,6 +110,7 @@ class Manual(BaseModel):
 
 class Analyze(BaseModel):
     kind:str
+    symbol:str='USDJPY'
 
 
 @app.post('/api/manual',dependencies=[Depends(auth)])
@@ -109,7 +121,7 @@ def manual(cmd:Manual):
 
 @app.post('/api/analyze',dependencies=[Depends(auth)])
 def analyze_now(cmd:Analyze):
-    try:return engine.run_analysis(cmd.kind,place_order=False)
+    try:return engine.run_analysis(cmd.kind,place_order=False,symbol=cmd.symbol)
     except (ValueError,RuntimeError) as exc:raise HTTPException(409,str(exc)) from exc
 
 

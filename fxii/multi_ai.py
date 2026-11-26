@@ -1,0 +1,41 @@
+"""Shared fundamental request; one ledger reservation for three independent decisions."""
+import copy,json,math,os
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from .ai import SCHEMA,SYSTEM,BudgetExceeded
+from .units import SYMBOLS
+
+def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
+    schema=copy.deepcopy(SCHEMA)
+    schema['properties']['signal']['enum']=['BUY','SELL','HOLD']
+    batch={'type':'object','additionalProperties':False,'required':list(SYMBOLS),'properties':{s:schema for s in SYMBOLS}}
+    payload=dict(evidence)
+    # Keep complete JSON; drop lowest-priority headlines before reserving.
+    payload['headlines']=list(payload.get('headlines',[]))
+    while True:
+        data=json.dumps(payload,ensure_ascii=False,default=str)
+        if len(data)<=settings.max_input_chars:break
+        if not payload['headlines']:raise ValueError('Fundamental evidence exceeds input limit')
+        payload['headlines'].pop()
+    if not os.environ.get('OPENAI_API_KEY') and client is None:raise RuntimeError('OPENAI_API_KEY not configured')
+    reserve=settings.api_request_reservation_jpy
+    ident=store.reserve('fundamental',reserve,settings.monthly_api_budget_jpy,datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y-%m'),partitioned=True)
+    if ident is None:raise BudgetExceeded('Monthly fundamental budget would be exceeded')
+    try:
+        if client is None:
+            from openai import OpenAI
+            client=OpenAI(timeout=25,max_retries=0)
+        response=client.responses.create(model=settings.model,instructions=SYSTEM+' Produce an independent fundamental decision for every requested symbol. Consider Banxico for MXN, RBA and China for AUD, Fed for USD and BOJ for all. HOLD where symbol-specific evidence is insufficient. Return only the three requested objects.',input=data,temperature=.1,max_output_tokens=1200,store=False,text={'format':{'type':'json_schema','name':'fxii_three_fundamentals','strict':True,'schema':batch}})
+        if response.status!='completed':raise ValueError('Incomplete batch response')
+        result=json.loads(response.output_text)
+        if set(result)!=set(SYMBOLS):raise ValueError('Unexpected batch symbols')
+        for s,v in result.items():
+            if set(v)!=set(schema['required']) or v['signal'] not in ('BUY','SELL','HOLD') or type(v['confidence']) not in (int,float) or not math.isfinite(v['confidence']) or not 0<=v['confidence']<=1 or not isinstance(v['reason'],str) or not isinstance(v['risk_flags'],list) or not all(isinstance(x,str) for x in v['risk_flags']):raise ValueError('Invalid batch decision '+s)
+        u=response.usage
+        ti=int(u.input_tokens) if u else 0;to=int(u.output_tokens) if u else 0
+        yen=(ti*settings.api_price_input_usd_per_m+to*settings.api_price_output_usd_per_m)/1e6*max(settings.fx_conversion_floor_usd_jpy,usd_bid)*settings.api_cost_safety_factor if u else reserve
+        store.settle(ident,yen,ti,to,'completed')
+        return result,dict(estimated_jpy=yen,input_tokens=ti,output_tokens=to,ledger_id=ident,shared=True),payload
+    except Exception:
+        store.settle(ident,reserve,0,0,'unknown')
+        raise
