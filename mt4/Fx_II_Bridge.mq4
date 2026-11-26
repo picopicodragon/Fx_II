@@ -3,7 +3,7 @@
 //| Executes at most once per persisted command id.                  |
 //+------------------------------------------------------------------+
 #property strict
-#property version "001.021"
+#property version "1.022"
 #property description "Fx_II demo-only file bridge. Attach to USDJPY on Rakuten MT4 demo."
 
 input int MagicNumber = 260112;
@@ -47,7 +47,7 @@ int OnInit()
    gvar="FXII_"+IntegerToString(AccountNumber())+"_"+IntegerToString(MagicNumber)+"_LAST";
    EventSetTimer(MathMax(1,PollSeconds));
    Print("Fx_II bridge initialized. Demo only / USDJPY / account ",AccountNumber());
-   WriteState(); WritePositions(); WriteHistory(); ExportBars();
+   WriteState(); WritePositions(); WriteHistory(); WriteAdjustments(); ExportBars();
    return(INIT_SUCCEEDED);
 }
 void OnDeinit(const int reason){EventKillTimer();}
@@ -56,7 +56,7 @@ void OnTimer()
 {
    if(!IsDemo() || Symbol()!="USDJPY")return;
    WriteState();WritePositions();
-   if(TimeLocal()-lastBars>=60){ExportBars();WriteHistory();lastBars=TimeLocal();}
+   if(TimeLocal()-lastBars>=60){ExportBars();WriteHistory();WriteAdjustments();lastBars=TimeLocal();}
    ReceiveCommand();
 }
 void WriteState()
@@ -113,6 +113,21 @@ void WriteHistory()
          IntegerToString((int)OrderOpenTime()),IntegerToString((int)OrderCloseTime()),
          IntegerToString(MagicNumber),OrderSymbol());
       count++;
+   }
+   FileClose(f);
+}
+void WriteAdjustments()
+{
+   int f=FileOpen(ROOT+"balance_adjustments.csv",FILE_WRITE|FILE_CSV|FILE_COMMON|FILE_ANSI,'|');
+   if(f==INVALID_HANDLE)return;
+   for(int i=OrdersHistoryTotal()-1;i>=0;i--)
+   {
+      if(!OrderSelect(i,SELECT_BY_POS,MODE_HISTORY))continue;
+      int kind=OrderType();
+      if(kind!=6 && kind!=7)continue;
+      string comment=OrderComment();
+      StringReplace(comment,"|"," ");StringReplace(comment,"\r"," ");StringReplace(comment,"\n"," ");
+      FileWrite(f,AccountNumber(),OrderTicket(),(int)OrderCloseTime(),DoubleToString(OrderProfit(),2),kind,comment);
    }
    FileClose(f);
 }

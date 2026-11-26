@@ -7,3 +7,5 @@
 .metricline{font-size:13px;color:#d4e2f1;margin-bottom:14px;line-height:1.8}
 
 .research{margin-bottom:18px}.research canvas{width:100%;height:auto;background:#10192a;border-radius:7px}.research h2{font-size:15px}.research pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}.research details{padding:8px;border-bottom:1px solid var(--line)}.research select,.research input{background:#10192a;color:var(--ink);padding:8px;border:1px solid var(--line)}
+
+[hidden]{display:none!important}.tabs{margin:0 0 18px}.tabs button[aria-pressed=true]{outline:2px solid var(--blue)}

@@ -9,6 +9,7 @@ from .config import home
 SCHEMA = '''
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS samples (account INTEGER NOT NULL, at INTEGER NOT NULL, balance REAL, equity REAL, free_margin REAL, buy REAL, sell REAL, floating REAL, swap REAL, PRIMARY KEY(account,at));
+CREATE TABLE IF NOT EXISTS balance_adjustments (account INTEGER NOT NULL,ticket INTEGER NOT NULL,at INTEGER NOT NULL,amount REAL NOT NULL,comment TEXT NOT NULL,kind INTEGER NOT NULL,PRIMARY KEY(account,ticket));
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, level TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL, signal TEXT NOT NULL, confidence REAL NOT NULL, explanation TEXT NOT NULL, metadata TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slots (slot TEXT PRIMARY KEY, at REAL NOT NULL);
@@ -48,6 +49,26 @@ class Store:
         at=int(time.time()//60)*60
         with self.connect() as db:
             db.execute('INSERT OR IGNORE INTO samples VALUES(?,?,?,?,?,?,?,?,?)',(s['account'],at,s['balance'],s['equity'],s['free_margin'],sum(p['lots'] for p in positions if p['side']=='BUY'),sum(p['lots'] for p in positions if p['side']=='SELL'),sum(p['pnl'] for p in positions),sum(p['swap'] for p in positions)))
+
+    def import_adjustments(self,account,rows):
+        with self.connect() as db:
+            for r in rows:
+                db.execute('INSERT OR IGNORE INTO balance_adjustments VALUES(?,?,?,?,?,?)',(account,r['ticket'],r['at'],r['amount'],r['comment'],r['kind']))
+
+    def adjustments(self,account):
+        with self.connect() as db:
+            return [dict(r) for r in db.execute('SELECT * FROM balance_adjustments WHERE account=? ORDER BY at DESC LIMIT 1000',(account,))]
+
+    def sample_range(self,account,days=1):
+        # Preserve raw samples; for long periods return latest observed sample per bucket.
+        width=60 if days==1 else 300 if days==7 else 1800 if days==30 else 3600 if days==90 else 86400
+        since=int(time.time())-days*86400 if days else 0
+        with self.connect() as db:
+            return [dict(r) for r in db.execute('SELECT s.* FROM samples s JOIN (SELECT MAX(at) AS at FROM samples WHERE account=? AND at>=? GROUP BY at/?) q ON s.at=q.at WHERE s.account=? ORDER BY s.at',(account,since,width,account))]
+
+    def trade_markers(self):
+        with self.connect() as db:
+            return [dict(r) for r in db.execute('SELECT ticket,side,open_time,close_time,open_price,close_price FROM trades ORDER BY close_time DESC LIMIT 1000')]
 
     def samples(self,account,limit=1440):
         with self.connect() as db:

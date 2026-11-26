@@ -62,16 +62,20 @@ def status():return engine.status()
 
 
 @app.get('/api/research',dependencies=[Depends(auth)])
-def research():
-    from .monitor import FRAMES,metrics
+def research(days:int=1):
+    from .monitor import FRAMES,metrics,indicator_series
+    if days not in (0,1,7,30,90):raise HTTPException(422,'Invalid range')
     charts={}
     for tf in FRAMES:
         try:
             bars=engine.bridge.bars(tf)
-            charts[tf]={'bars':bars,'metrics':metrics(bars) if len(bars)>=65 else None}
+            charts[tf]={'bars':bars,'metrics':metrics(bars) if len(bars)>=65 else None,'series':indicator_series(bars)}
         except (ValueError,OSError):charts[tf]={'bars':[],'metrics':None}
-    s=engine.bridge.snapshot()
-    return {'charts':charts,'samples':engine.store.samples(s['account']) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series()}
+    try:s=engine.bridge.snapshot()
+    except (ValueError,OSError):s=None
+    try:positions=engine.bridge.positions() if s else []
+    except (ValueError,OSError):positions=[]
+    return {'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers(),'positions':positions,'adjustments':engine.store.adjustments(s['account']) if s else []}
 
 class Manual(BaseModel):
     kind:str

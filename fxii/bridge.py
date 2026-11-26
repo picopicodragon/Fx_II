@@ -68,6 +68,19 @@ class Bridge:
                             open_time=int(open_time),close_time=int(close_time)))
         return out
 
+    def adjustments(self,account):
+        p=self.path/'balance_adjustments.csv'
+        if not p.exists() or time.time()-p.stat().st_mtime>180:return []
+        out=[]
+        for r in rows(p):
+            if not r:continue
+            if len(r)!=6:raise ValueError('Incomplete balance adjustment')
+            acc,ticket,at,amount,kind,comment=r
+            amount=float(amount)
+            if int(acc)!=account or not math.isfinite(amount) or int(kind) not in (6,7):continue
+            out.append(dict(ticket=int(ticket),at=int(at),amount=amount,kind=int(kind),comment=comment[:300]))
+        return out
+
     def bars(self, timeframe):
         if timeframe not in ('M5','M15','H1','H4','D1'): raise ValueError('bad timeframe')
         path = self.path / f'bars_{timeframe}.csv'

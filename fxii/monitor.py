@@ -22,7 +22,7 @@ def metrics(bars):
         return out
     dx=[100*abs(p-n)/(p+n) if p+n else 0 for p,n,t in zip(smooth(plus),smooth(minus),smooth(tr))]
     adx=smooth(dx)[-1]/14
-    return dict(t=bars[-1]['t'],close=c[-1],ema20=ema(c,20),ema50=ema(c,50),rsi=rsi(c),macd=m[-1],macd_signal=ema(m,9),bb_upper=mid+2*sd,bb_lower=mid-2*sd,atr=atr(bars),atr_ratio=atr(bars)/max(atr(bars[:-10]),1e-9),adx=adx,support=min(b['l'] for b in bars[-21:-1]),resistance=max(b['h'] for b in bars[-21:-1]),change_pct=100*(c[-1]/c[-2]-1))
+    return dict(t=bars[-1]['t'],close=c[-1],ema20=ema(c,20),ema50=ema(c,50),rsi=rsi(c),macd=m[-1],macd_signal=ema(m,9),bb_middle=mid,bb_upper=mid+2*sd,bb_lower=mid-2*sd,atr=atr(bars),atr_ratio=atr(bars)/max(atr(bars[:-10]),1e-9),adx=adx,support=min(b['l'] for b in bars[-21:-1]),resistance=max(b['h'] for b in bars[-21:-1]),change_pct=100*(c[-1]/c[-2]-1))
 
 def states(m,previous=None):
     p=previous or {}
@@ -38,6 +38,14 @@ def transitions(old,new):
 def carry(s):
     # Only point-based MT4 swap can be converted using broker tick value/size.
     # Do not guess cash units, future rollover multipliers or broker ledger treatment.
+    if s['swap_type']==1 and s['currency']=='JPY' and s['symbol']=='USDJPY':
+        # Type 1 is base-currency cash (USD for USDJPY); use conservative side of quote.
+        def convert(v):return v*(s['bid'] if v>=0 else s['ask'])
+        return {'verified':True,'currency':'JPY','buy_per_lot_day':convert(s['swap_long']),'sell_per_lot_day':convert(s['swap_short'])}
+    if s['swap_type']==2:
+        # Annual-interest convention is broker-specific (contract size/day basis).
+        # Never infer a daily cash value from an annual rate without broker verification.
+        return {'verified':False,'reason':'Annual-interest swap requires verified broker day basis and contract size'}
     if s['swap_type']==3 and s['currency']=='JPY':
         return {'verified':True,'currency':'JPY','buy_per_lot_day':s['swap_long'],'sell_per_lot_day':s['swap_short']}
     if s['swap_type']!=0 or min(s['tick_size'],s['tick_value'])<=0:
@@ -58,3 +66,7 @@ def trailing_stop(s,p,atr,multiplier):
     if buy and target>max(p['sl'],p['price']) and target<s['bid']:return target
     if not buy and target<min(p['sl'],p['price']) and target>s['ask']:return target
     return None
+
+def indicator_series(bars):
+    """Use identical engine calculation and warm-up for every plotted observation."""
+    return [metrics(bars[:i]) if i>=65 else None for i in range(1,len(bars)+1)]

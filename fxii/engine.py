@@ -46,6 +46,8 @@ class Engine:
                     if time.time()-self.last_history_sync>=50:
                         new=self.store.import_trades(self.bridge.history())
                         if new:self.store.event('INFO','history',f'Imported {new} closed MT4 positions')
+                        snapshot=self.bridge.snapshot()
+                        if snapshot:self.store.import_adjustments(snapshot['account'],self.bridge.adjustments(snapshot['account']))
                         self.last_history_sync=time.time()
                     self._schedule()
             except Exception as ex:
