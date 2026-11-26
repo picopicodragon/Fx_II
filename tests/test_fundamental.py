@@ -31,8 +31,8 @@ def test_event_cooldown_and_daily_limit():
     assert f.plan(s,NOW+900)=='event'
     s=f.attempted(s,NOW+900,'event')
     assert s['event_count']==1
-    assert f.plan(dict(s,event_count=4),NOW+1800) is None
-    assert f.plan(dict(s,event_count=4),NOW+7200)=='periodic'
+    assert f.plan(dict(s,event_count=8),NOW+1800) is None
+    assert f.plan(dict(s,event_count=8),NOW+7200)=='periodic'
 
 def test_weekend():
     assert f.plan({},datetime(2026,11,28,12,tzinfo=f.JST).timestamp()) is None
@@ -45,7 +45,7 @@ def test_scheduler_integrated(system,monkeypatch):
     articles=[article('Fed rate decision'),article('USDJPY market update')]
     monkeypatch.setattr(mod,'fetch',lambda urls:(articles,[]))
     calls=[]
-    monkeypatch.setattr(e,'run_analysis',lambda *a,**kw:calls.append(kw))
+    monkeypatch.setattr(e,'run_analysis',lambda *a,**kw:(calls.append(kw) or dict(signal='HOLD',confidence=.7,risk_flags=[])))
     e._fundamental_schedule(Settings())
     e._fundamental_schedule(Settings())
     assert len(calls)==1

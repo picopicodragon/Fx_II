@@ -9,9 +9,9 @@ from zoneinfo import ZoneInfo
 PERIOD=7200
 POLL=300
 COOLDOWN=900
-MAX_AGE=10800
+MAX_AGE=7200
 EVENT_AGE=7200
-EVENT_LIMIT=4
+EVENT_LIMIT=8
 JST=ZoneInfo('Asia/Tokyo')
 RULES=(
  ('policy',r'\b(?:fed|federal reserve|fomc|boj|bank of japan)\b.{0,100}\b(?:rate|decision|statement|policy|hike|cut)\b|日銀.{0,40}(?:金利|利上げ|利下げ|政策|決定)|(?:FRB|FOMC).{0,40}(?:金利|利上げ|利下げ|政策)'),
@@ -70,3 +70,18 @@ def load(store):
 
 def save(store,state):
     store.set('fundamental_v4',json.dumps(state,ensure_ascii=False))
+
+def review_reasons(previous,current,reason,pending,now):
+    reasons=[]
+    if reason=='event' or pending:reasons.append('IMPORTANT_NEWS')
+    if not previous or now-previous.get('at',0)>MAX_AGE:
+        reasons.append('FIRST_OR_STALE')
+        return reasons
+    if previous.get('signal')!=current['signal']:reasons.append('DIRECTION')
+    if abs(float(previous['confidence'])-float(current['confidence']))>=.10-1e-9:
+        reasons.append('CONFIDENCE')
+    def flags(x):
+        return {unicodedata.normalize('NFKC',str(v)).strip().casefold() for v in x if str(v).strip()}
+    if flags(previous.get('risk_flags',[]))!=flags(current.get('risk_flags',[])):
+        reasons.append('RISK_FLAGS')
+    return reasons

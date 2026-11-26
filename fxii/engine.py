@@ -133,18 +133,28 @@ class Engine:
         fs.save(self.store,state)
         self.store.event('INFO','fundamental',reason+' analysis: '+str(len(pending))+' important headlines')
         try:
-            self.run_analysis('fundamental',place_order=False,news_context=(articles,pending,reason))
+            result=self.run_analysis('fundamental',place_order=False,news_context=(articles,pending,reason))
         except Exception as ex:
             self.store.event('WARN','analysis',f'fundamental skipped: {type(ex).__name__}: {ex}')
             return
         state['pending']={}
         state['last_success']=time.time()
         state['last_events']=pending
+        current={k:result[k] for k in ('signal','confidence','risk_flags')}
+        current['at']=time.time()
+        anchor=state.get('review_anchor')
+        reasons=fs.review_reasons(anchor,current,reason,pending,time.time())
+        state['last_review_reasons']=reasons
+        if reasons:
+            events=json.loads(self.store.get('monitor_pending','[]'))
+            events.append(dict(frame='NEWS',indicator='fundamental',before=(anchor or {}).get('signal','NONE'),after=current['signal']+' '+','.join(reasons),at=time.time()))
+            self.store.set('monitor_pending',json.dumps(events[-30:]))
+            state['review_anchor']=current
+            self.store.event('INFO','fundamental','Technical review queued: '+','.join(reasons))
+        else:
+            state['review_anchor']=dict(anchor,at=time.time())
+            self.store.event('INFO','fundamental','Technical review skipped: no material change')
         fs.save(self.store,state)
-        # Re-evaluate technical context through existing batch/cooldown, never directly trade.
-        events=json.loads(self.store.get('monitor_pending','[]'))
-        events.append(dict(frame='NEWS',indicator='fundamental',before='PREVIOUS',after=reason.upper(),at=time.time()))
-        self.store.set('monitor_pending',json.dumps(events[-30:]))
 
     def poll_ack(self):
         pending=self.store.pending()

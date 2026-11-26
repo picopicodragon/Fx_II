@@ -117,13 +117,26 @@ class Store:
             row = db.execute('SELECT COALESCE(SUM(COALESCE(actual_jpy,reserve_jpy)),0) as total FROM ledger WHERE strftime("%Y-%m", at, "unixepoch", "+9 hours")=?', (month_prefix,)).fetchone()
             return float(row['total'])
 
-    def reserve(self, kind, amount, budget, month_prefix):
+    def budget_breakdown(self,month_prefix,budget):
+        from .budget import allocation
+        with self.connect() as db:
+            spent=self._spend_by_kind(db,month_prefix)
+        return allocation(budget,spent)
+
+    @staticmethod
+    def _spend_by_kind(db,month_prefix):
+        return {r[0]:float(r[1]) for r in db.execute("SELECT kind,SUM(COALESCE(actual_jpy,reserve_jpy)) FROM ledger WHERE strftime('%Y-%m',at,'unixepoch','+9 hours')=? GROUP BY kind",(month_prefix,))}
+
+    def reserve(self, kind, amount, budget, month_prefix, *, partitioned=False):
         # BEGIN IMMEDIATE makes the check + reservation atomic across processes.
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             used = float(db.execute('SELECT COALESCE(SUM(COALESCE(actual_jpy,reserve_jpy)),0) FROM ledger WHERE strftime("%Y-%m",at,"unixepoch","+9 hours")=?', (month_prefix,)).fetchone()[0])
             if used + amount > budget:
                 return None
+            if partitioned:
+                from .budget import permitted
+                if not permitted(kind,amount,budget,self._spend_by_kind(db,month_prefix)):return None
             return db.execute('INSERT INTO ledger(at,kind,reserve_jpy,status) VALUES(?,?,?,?)', (time.time(), kind, amount, 'reserved')).lastrowid
 
     def settle(self, id, cost, input_tokens, output_tokens, status):
