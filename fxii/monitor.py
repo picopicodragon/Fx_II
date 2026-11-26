@@ -36,21 +36,38 @@ def transitions(old,new):
     return [dict(indicator=k,before=old[k],after=v) for k,v in new.items() if k in old and old[k]!=v]
 
 def carry(s):
-    # Only point-based MT4 swap can be converted using broker tick value/size.
-    # Do not guess cash units, future rollover multipliers or broker ledger treatment.
-    if s['swap_type']==1 and s['currency']=='JPY' and s['symbol']=='USDJPY':
-        # Type 1 is base-currency cash (USD for USDJPY); use conservative side of quote.
-        def convert(v):return v*(s['bid'] if v>=0 else s['ask'])
-        return {'verified':True,'currency':'JPY','buy_per_lot_day':convert(s['swap_long']),'sell_per_lot_day':convert(s['swap_short'])}
-    if s['swap_type']==2:
-        # Annual-interest convention is broker-specific (contract size/day basis).
-        # Never infer a daily cash value from an annual rate without broker verification.
-        return {'verified':False,'reason':'Annual-interest swap requires verified broker day basis and contract size'}
-    if s['swap_type']==3 and s['currency']=='JPY':
-        return {'verified':True,'currency':'JPY','buy_per_lot_day':s['swap_long'],'sell_per_lot_day':s['swap_short']}
-    if s['swap_type']!=0 or min(s['tick_size'],s['tick_value'])<=0:
-        return {'verified':False,'reason':'Unsupported swap unit; no automated new entry'}
-    return {'verified':True,'currency':s['currency'],'buy_per_lot_day':s['swap_long']/s['tick_size']*s['tick_value'],'sell_per_lot_day':s['swap_short']/s['tick_size']*s['tick_value']}
+    """Convert supported daily swap units; incomplete or invalid feeds fail closed."""
+    def reject(reason):
+        return {'verified':False,'reason':reason}
+    def number(key,positive=False):
+        v=s.get(key)
+        if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or (positive and v<=0):
+            raise ValueError(key)
+        return v
+    if not isinstance(s,dict):return reject('Missing swap snapshot')
+    kind=s.get('swap_type')
+    currency=s.get('currency')
+    if isinstance(kind,bool) or kind not in (0,1,2,3):return reject('Unsupported swap unit')
+    if kind==2:return reject('Annual-interest swap requires verified broker day basis and contract size')
+    if not isinstance(currency,str) or not currency:return reject('Missing account currency')
+    try:
+        long=number('swap_long'); short=number('swap_short')
+        if kind==0:
+            factor=number('tick_value',True)/number('tick_size',True)
+            buy=long*factor; sell=short*factor
+        elif kind==1:
+            if currency!='JPY' or s.get('symbol')!='USDJPY':return reject('Unsupported base currency conversion')
+            bid=number('bid',True); ask=number('ask',True)
+            if ask<bid:return reject('Invalid conversion quote')
+            buy=long*(bid if long>=0 else ask)
+            sell=short*(bid if short>=0 else ask)
+        else:
+            if currency!='JPY':return reject('Unsupported margin currency conversion')
+            buy=long; sell=short
+        if not all(math.isfinite(v) for v in (buy,sell)):return reject('Nonfinite converted swap')
+        return {'verified':True,'currency':currency,'buy_per_lot_day':buy,'sell_per_lot_day':sell}
+    except (ValueError,TypeError,OverflowError,ZeroDivisionError):
+        return reject('Missing or invalid swap conversion data')
 
 def live_state(price,anchor,m,threshold):
     change=100*(price/anchor-1) if anchor>0 else 0
