@@ -10,6 +10,7 @@ from .ai import analyze, BudgetExceeded
 from .bridge import Bridge
 from .config import load_settings, save_settings, Settings
 from .indicators import features
+from .monitor import metrics,states,transitions,carry,FRAMES
 from .news import fetch
 from .risk import RiskRejected, controls, size_and_stops, validate_quote
 from .store import Store
@@ -50,7 +51,7 @@ class Engine:
             except Exception as ex:
                 logger.exception('Engine loop')
                 self.store.event('ERROR','loop',f'{type(ex).__name__}: {ex}')
-            self.stop_event.wait(10)
+            self.stop_event.wait(load_settings().monitor_seconds)
 
     def _schedule(self):
         now=datetime.now(JST); hm=now.strftime('%H:%M'); date=now.strftime('%Y-%m-%d')
@@ -60,14 +61,38 @@ class Engine:
         # Do not consume an analysis slot before MT4 has a fresh demo quote.
         try:validate_quote(self.bridge.snapshot(),settings,require_tradable=False)
         except (RiskRejected,ValueError,OSError):return
-        # Run the daily fundamental briefing at first opportunity, but only once a day.
-        # This handles a machine started after the scheduled hour without forcing an extra call.
-        key=f'fundamental:{date}'
-        if hm>=settings.fundamental_times_jst[0] and self.store.take_slot(key):
+        s=self.bridge.snapshot()
+        bucket=int(time.time()//21600)
+        self.store.record_sample(s,self.bridge.positions())
+        # Latest six-hour bucket only; no burst of catch-up requests.
+        if self.store.take_slot(f'fundamental:v2:{bucket}'):
             self._safe_analysis('fundamental',place_order=False)
-        for slot in settings.technical_times_jst:
-            if hm==slot and self.store.take_slot(f'technical:{date}:{slot}'):
-                self._safe_analysis('technical',place_order=True)
+        old=json.loads(self.store.get('monitor_states','{}'))
+        pending=json.loads(self.store.get('monitor_pending','[]'))
+        current={}
+        for tf,seconds in FRAMES.items():
+            bars=self.bridge.bars(tf)
+            if len(bars)<65: continue
+            if tf!='D1' and s['epoch']-bars[-1]['t']>3*seconds: continue
+            m=metrics(bars); state=states(m,old.get(tf,{}))
+            current[tf]=state
+            for e in transitions(old.get(tf,{}),state):
+                pending.append(dict(frame=tf,at=time.time(),**e))
+        cv=carry(s)
+        if cv['verified']:
+            current['carry']={k:('PLUS' if cv[k]>0 else 'MINUS' if cv[k]<0 else 'ZERO') for k in ('buy_per_lot_day','sell_per_lot_day')}
+            for e in transitions(old.get('carry',{}),current['carry']):
+                pending.append(dict(frame='SWAP',at=time.time(),**e))
+        self.store.set('monitor_states',json.dumps(current))
+        pending=[e for e in pending if time.time()-e['at']<3600][-30:]
+        self.store.set('monitor_pending',json.dumps(pending))
+        if pending and time.time()-pending[0]['at']>=settings.event_batch_seconds and time.time()-float(self.store.get('monitor_last_ai','0'))>=settings.ai_cooldown_minutes*60:
+            fund=self.store.latest_decision('fundamental')
+            if not fund or time.time()-fund['at']>8*3600:return
+            self.store.set('monitor_last_ai',str(time.time()))
+            self.store.set('monitor_trigger',json.dumps(pending))
+            self.store.set('monitor_pending','[]')
+            self._safe_analysis('technical',place_order=True)
 
     def poll_ack(self):
         pending=self.store.pending()
@@ -101,7 +126,10 @@ class Engine:
                 # All candles must be relatively recent; no using an old chart export.
                 if s['epoch']-data['H1']['latest_closed']>3*3600:raise RiskRejected('Hourly candle is stale')
                 evidence=dict(indicators=data,bid=s['bid'],ask=s['ask'],spread_pips=s['spread_pips'],
-                              swap_long=s['swap_long'],swap_short=s['swap_short'],swap_type=s['swap_type'])
+                              swap_long=s['swap_long'],swap_short=s['swap_short'],swap_type=s['swap_type'],carry=carry(s),swing_days=settings.swing_days,
+                              fundamental=self.store.latest_decision('fundamental'),positions=self.bridge.positions(),
+                              triggers=json.loads(self.store.get('monitor_trigger','[]')),
+                              short_frames={tf:metrics(b) for tf in ('M5','M15') if len(b:=self.bridge.bars(tf))>=65})
             else:
                 articles,errors=fetch(settings.rss_urls)
                 self.store.set('news_cache',json.dumps(articles,ensure_ascii=False))
@@ -111,10 +139,10 @@ class Engine:
                               note='News titles and excerpts are not verified full articles',
                               bid=s['bid'],ask=s['ask'],swap_long=s['swap_long'],swap_short=s['swap_short'],swap_type=s['swap_type'])
             result=analyze(self.store,settings,kind,evidence,s['bid'],client=client)
-            metadata={'evidence':evidence if kind=='technical' else {'count':len(evidence['headlines'])},'risk_flags':result['risk_flags']}
+            metadata={'evidence':evidence if kind=='technical' else evidence,'risk_flags':result['risk_flags']}
             self.store.put_decision(kind,result['signal'],result['confidence'],result['reason'],metadata)
             self.store.event('INFO','analysis',f"{kind}: {result['signal']} confidence={result['confidence']:.2f} {result['reason'][:140]}")
-            if kind=='technical' and place_order:self._maybe_order(s,settings,data,result)
+            if kind=='technical' and place_order:self._maybe_order(self.bridge.snapshot(),settings,data,result)
             return result
 
     def _maybe_order(self,s,settings,data,result):
@@ -124,14 +152,19 @@ class Engine:
         if data['trend'] != ('UP' if signal=='BUY' else 'DOWN'):
             self.store.event('INFO','gate','No entry: H1/H4 trend does not confirm signal');return
         fund=self.store.latest_decision('fundamental')
-        if not fund or time.time()-fund['at']>30*3600:
+        if not fund or time.time()-fund['at']>8*3600:
             self.store.event('WARN','gate','No entry: daily fundamental opinion missing/stale');return
         if fund['signal'] not in ('HOLD',signal):
             self.store.event('INFO','gate','No entry: fundamental opinion contradicts technical');return
         try:
             positions=self.bridge.positions()
             controls(self.store,s,settings,positions)
+            c=carry(s)
+            if not c['verified']:raise RiskRejected('Unverified swap conversion')
             order=size_and_stops(s,data['H1']['atr14'],signal,settings)
+            daily=c['buy_per_lot_day' if signal=='BUY' else 'sell_per_lot_day']
+            if daily<0 and abs(daily)*settings.swing_days*order['lots']>s['equity']*order['risk_pct']/100*.1:
+                raise RiskRejected('Negative carry exceeds 10% of planned risk')
             self._queue(signal,order)
         except (RiskRejected,RuntimeError,ValueError) as ex:
             self.store.event('INFO','gate',f'No entry: {ex}')
@@ -167,7 +200,7 @@ class Engine:
         writable={'auto_trade','monthly_api_budget_jpy','risk_per_trade_pct','max_risk_per_trade_pct',
                   'daily_loss_limit_pct','max_drawdown_pct','max_spread_pips','min_confidence',
                   'stop_atr_multiplier','take_atr_multiplier','min_reward_risk',
-                  'min_minutes_between_trades','technical_times_jst','fundamental_times_jst'}
+                  'min_minutes_between_trades','technical_times_jst','fundamental_times_jst','monitor_seconds','ai_cooldown_minutes','event_batch_seconds','swing_days'}
         if not patch or not set(patch).issubset(writable):raise ValueError('Unknown or protected setting')
         with self.lock:
             current=load_settings()

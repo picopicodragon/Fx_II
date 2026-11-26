@@ -61,6 +61,18 @@ def ui_bootstrap(request:Request):
 def status():return engine.status()
 
 
+@app.get('/api/research',dependencies=[Depends(auth)])
+def research():
+    from .monitor import FRAMES,metrics
+    charts={}
+    for tf in FRAMES:
+        try:
+            bars=engine.bridge.bars(tf)
+            charts[tf]={'bars':bars,'metrics':metrics(bars) if len(bars)>=65 else None}
+        except (ValueError,OSError):charts[tf]={'bars':[],'metrics':None}
+    s=engine.bridge.snapshot()
+    return {'charts':charts,'samples':engine.store.samples(s['account']) if s else [],'decisions':engine.store.decisions(1000)}
+
 class Manual(BaseModel):
     kind:str
     ticket:int=0

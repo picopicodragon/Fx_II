@@ -8,6 +8,7 @@ from .config import home
 
 SCHEMA = '''
 PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS samples (account INTEGER NOT NULL, at INTEGER NOT NULL, balance REAL, equity REAL, free_margin REAL, buy REAL, sell REAL, floating REAL, swap REAL, PRIMARY KEY(account,at));
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, level TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL, signal TEXT NOT NULL, confidence REAL NOT NULL, explanation TEXT NOT NULL, metadata TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slots (slot TEXT PRIMARY KEY, at REAL NOT NULL);
@@ -42,6 +43,15 @@ class Store:
     def event(self, level: str, kind: str, message: str):
         with self.connect() as db:
             db.execute('INSERT INTO events(at,level,kind,message) VALUES(?,?,?,?)', (time.time(), level, kind, message[:1500]))
+
+    def record_sample(self,s,positions):
+        at=int(time.time()//60)*60
+        with self.connect() as db:
+            db.execute('INSERT OR IGNORE INTO samples VALUES(?,?,?,?,?,?,?,?,?)',(s['account'],at,s['balance'],s['equity'],s['free_margin'],sum(p['lots'] for p in positions if p['side']=='BUY'),sum(p['lots'] for p in positions if p['side']=='SELL'),sum(p['pnl'] for p in positions),sum(p['swap'] for p in positions)))
+
+    def samples(self,account,limit=1440):
+        with self.connect() as db:
+            return list(reversed([dict(x) for x in db.execute('SELECT * FROM samples WHERE account=? ORDER BY at DESC LIMIT ?',(account,limit))]))
 
     def events(self, limit=60):
         with self.connect() as db:

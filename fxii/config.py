@@ -36,6 +36,10 @@ class Settings(BaseModel):
     min_minutes_between_trades: int = Field(default=180, ge=30, le=1440)
     technical_times_jst: list[str] = Field(default_factory=lambda: ["01:10", "07:10", "13:10", "19:10"])
     fundamental_times_jst: list[str] = Field(default_factory=lambda: ["08:30"])
+    monitor_seconds: int = Field(default=5, ge=5, le=300)
+    ai_cooldown_minutes: int = Field(default=15, ge=5, le=1440)
+    event_batch_seconds: int = Field(default=30, ge=5, le=300)
+    swing_days: int = Field(default=7, ge=1, le=30)
     # Approved price list is deliberately fixed. Unrecognized model costs are prohibited.
     model: str = "gpt-4.1-mini"
     api_price_input_usd_per_m: float = 0.40

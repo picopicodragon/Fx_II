@@ -5,3 +5,5 @@
 @media(max-width:1050px){.columns{grid-template-columns:1fr}.topstats{grid-template-columns:repeat(2,1fr)}}@media(max-width:600px){.shell{padding:15px}.topstats{gap:8px}.stat{padding:12px;min-height:100px}.stat strong{font-size:19px}.columns{gap:9px}.panel{padding:14px}.brand .mark{width:44px;height:44px}h1{font-size:19px}header{align-items:flex-start;flex-direction:column}.right{width:100%;justify-content:space-between}.panelhead{align-items:flex-start}.signalgrid{grid-template-columns:1fr}.settings{grid-template-columns:1fr}}
 
 .metricline{font-size:13px;color:#d4e2f1;margin-bottom:14px;line-height:1.8}
+
+.research{margin-bottom:18px}.research canvas{width:100%;height:auto;background:#10192a;border-radius:7px}.research h2{font-size:15px}.research pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}.research details{padding:8px;border-bottom:1px solid var(--line)}.research select,.research input{background:#10192a;color:var(--ink);padding:8px;border:1px solid var(--line)}
