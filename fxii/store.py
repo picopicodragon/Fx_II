@@ -8,6 +8,8 @@ from .config import home
 
 SCHEMA = '''
 PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS pair_samples (account INTEGER NOT NULL,server TEXT NOT NULL,symbol TEXT NOT NULL,at INTEGER NOT NULL,buy REAL NOT NULL,sell REAL NOT NULL,floating REAL NOT NULL,swap REAL NOT NULL,PRIMARY KEY(account,server,symbol,at));
+CREATE TABLE IF NOT EXISTS pair_trades (account INTEGER NOT NULL,server TEXT NOT NULL,symbol TEXT NOT NULL,ticket INTEGER NOT NULL,side TEXT NOT NULL,lots REAL NOT NULL,open_price REAL NOT NULL,close_price REAL NOT NULL,pnl REAL NOT NULL,swap REAL NOT NULL,commission REAL NOT NULL,net REAL NOT NULL,open_time INTEGER NOT NULL,close_time INTEGER NOT NULL,PRIMARY KEY(account,server,symbol,ticket));
 CREATE TABLE IF NOT EXISTS samples (account INTEGER NOT NULL, at INTEGER NOT NULL, balance REAL, equity REAL, free_margin REAL, buy REAL, sell REAL, floating REAL, swap REAL, PRIMARY KEY(account,at));
 CREATE TABLE IF NOT EXISTS balance_adjustments (account INTEGER NOT NULL,ticket INTEGER NOT NULL,at INTEGER NOT NULL,amount REAL NOT NULL,comment TEXT NOT NULL,kind INTEGER NOT NULL,PRIMARY KEY(account,ticket));
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, level TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL);
@@ -49,6 +51,32 @@ class Store:
         at=int(time.time()//60)*60
         with self.connect() as db:
             db.execute('INSERT OR IGNORE INTO samples VALUES(?,?,?,?,?,?,?,?,?)',(s['account'],at,s['balance'],s['equity'],s['free_margin'],sum(p['lots'] for p in positions if p['side']=='BUY'),sum(p['lots'] for p in positions if p['side']=='SELL'),sum(p['pnl'] for p in positions),sum(p['swap'] for p in positions)))
+
+    def record_pair(self,s,positions,trades):
+        key=(s['account'],s['server'],s['symbol'])
+        at=int(time.time()//60)*60
+        with self.connect() as db:
+            db.execute('INSERT OR REPLACE INTO pair_samples VALUES(?,?,?,?,?,?,?,?)',(*key,at,sum(p['lots'] for p in positions if p['side']=='BUY'),sum(p['lots'] for p in positions if p['side']=='SELL'),sum(p['pnl'] for p in positions),sum(p['swap'] for p in positions)))
+            for t in trades or []:
+                db.execute('INSERT OR IGNORE INTO pair_trades VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(*key,*(t[k] for k in ('ticket','side','lots','open_price','close_price','pnl','swap','commission','net','open_time','close_time'))))
+            if trades is not None:
+                db.execute('INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',('pair_history:'+json.dumps(key),str(time.time())))
+
+    def pair_view(self,account,server,symbol,days=1):
+        key=(account,server,symbol)
+        since=int(time.time())-days*86400 if days else 0
+        width={1:60,7:300,30:1800,90:3600,0:86400}[days]
+        with self.connect() as db:
+            samples=[dict(r) for r in db.execute('SELECT * FROM pair_samples WHERE account=? AND server=? AND symbol=? AND at IN (SELECT MAX(at) FROM pair_samples WHERE account=? AND server=? AND symbol=? AND at>=? GROUP BY at/?) ORDER BY at',(*key,*key,since,width))]
+            alltrades=[dict(r) for r in db.execute('SELECT * FROM pair_trades WHERE account=? AND server=? AND symbol=? ORDER BY close_time,ticket',key)]
+            h=db.execute('SELECT value FROM kv WHERE key=?',('pair_history:'+json.dumps(key),)).fetchone()
+        totals=dict(net=0,pnl=0,swap=0,commission=0); realized=[]
+        for t in alltrades:
+            for k in totals:totals[k]+=t[k]
+            realized.append(dict(at=t['close_time'],**totals))
+        count=len(alltrades)
+        perf=dict(total=count,**totals,win_rate_pct=100*sum(t['net']>0 for t in alltrades)/count if count else 0) if h or count else None
+        return dict(samples=samples,trades=list(reversed(alltrades[-1000:])),realized=realized,performance=perf,history_at=float(h[0]) if h else None)
 
     def import_adjustments(self,account,rows):
         with self.connect() as db:

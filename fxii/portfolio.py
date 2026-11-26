@@ -70,4 +70,4 @@ def overview(primary):
     except (ValueError,OSError):s=None
     account=s['account'] if s else None
     server=s['server'] if s else None
-    return {'phase':'observation_only','portfolio_cap_pct_plan':PORTFOLIO_CAP,'pairs':[inspect(primary,account,server)]+[inspect(Observer(symbol),account,server) for symbol in ('MXNJPY','AUDJPY')]}
+    return {'phase':'observation_only','portfolio_cap_pct_plan':PORTFOLIO_CAP,'pairs':[inspect(primary,account,server)]+[inspect(Observer(symbol,primary.path/'observe'/symbol),account,server) for symbol in ('MXNJPY','AUDJPY')]}

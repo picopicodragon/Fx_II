@@ -50,6 +50,8 @@ class MultiEngine(Engine):
         settings=load_settings()
         primary,pairs=self.collect()
         if not primary:return
+        from .pair_history import capture
+        capture(self.store,self.bridges(),primary)
         # Account samples written once, not once per pair.
         if 'positions' in pairs['USDJPY']:self.store.record_sample(primary,pairs['USDJPY']['positions'])
         state=get_state(self.store)

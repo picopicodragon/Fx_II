@@ -71,11 +71,13 @@ def portfolio():
     try:primary=engine.bridge.snapshot()
     except (ValueError,OSError):primary=None
     if not primary or state.get('account')!=primary['account'] or state.get('server')!=primary['server']:state={}
+    from .pair_history import view
     for p in out['pairs']:
         s=p['symbol'];x=state.get('pairs',{}).get(s,{})
         p['fundamental']=x.get('fundamental');p['review_reasons']=x.get('review_reasons',[])
         p['pending_triggers']=x.get('pending',[])
         p['technical']=x.get('technical')
+        p['performance']=view(engine.store,primary,s,1)['performance']
     return out
 
 
@@ -91,20 +93,37 @@ def research(days:int=1,symbol:str='USDJPY'):
     if symbol not in ('USDJPY','MXNJPY','AUDJPY'):raise HTTPException(422,'Invalid symbol')
     chart_bridge=engine.bridges()[symbol]
     if days not in (0,1,7,30,90):raise HTTPException(422,'Invalid range')
+    from .pair_history import same_account,view
+    try:s=engine.bridge.snapshot()
+    except (ValueError,OSError):s=None
+    try:q=chart_bridge.snapshot()
+    except (ValueError,OSError):q=None
+    ready=same_account(q,s,symbol)
+    if not s or state.get('account')!=s['account'] or state.get('server')!=s['server']:state={};pair_state={}
     charts={}
     for tf in FRAMES:
         try:
-            bars=chart_bridge.bars(tf)
+            bars=chart_bridge.bars(tf) if ready else []
             charts[tf]={'bars':bars,'metrics':metrics(bars) if len(bars)>=65 else None,'series':indicator_series(bars),'states':states(metrics(bars)) if len(bars)>=65 else {}}
         except (ValueError,OSError):charts[tf]={'bars':[],'metrics':None}
-    try:s=engine.bridge.snapshot()
-    except (ValueError,OSError):s=None
-    try:positions=engine.bridge.positions() if s else []
-    except (ValueError,OSError):positions=[]
+    try:positions=chart_bridge.positions() if ready else None
+    except (ValueError,OSError):positions=None
     now=datetime.now(JST)
     settings=load_settings()
-    offset=engine.bridge.clock_offset(s['account']) if s else None
-    return {'clock_offset':offset,'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),'budget_breakdown':engine.store.budget_breakdown(now.strftime('%Y-%m'),settings.monthly_api_budget_jpy),'next_fundamental':next_fundamental(time.time()),'fundamental_monitor':dict({k:v for k,v in state.items() if k not in ('seen','pairs')},last_review_reasons=pair_state.get('review_reasons',[])),'swap_view':swap_view(carry(chart_bridge.snapshot()),settings.swing_days) if symbol=='USDJPY' and s else {'verified':False},'pending_triggers':pair_state.get('pending',[]),'last_triggers':pair_state.get('last_triggers',[]),'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers() if symbol=='USDJPY' else [],'positions':positions if symbol=='USDJPY' else [],'adjustments':engine.store.adjustments(s['account']) if s else []}
+    offset=chart_bridge.clock_offset(s['account']) if ready else None
+    data=view(engine.store,s,symbol,days)
+    return {'symbol':symbol,'feed_ready':ready,'pair_quote':{k:q[k] for k in ('bid','ask','spread_pips')} if ready else None,'clock_offset':offset,
+        'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),
+        'budget_breakdown':engine.store.budget_breakdown(now.strftime('%Y-%m'),settings.monthly_api_budget_jpy),
+        'next_fundamental':next_fundamental(time.time()),
+        'fundamental_monitor':dict({k:v for k,v in state.items() if k not in ('seen','pairs')},last_review_reasons=pair_state.get('review_reasons',[])),
+        'swap_view':swap_view(carry(q),settings.swing_days) if ready else {'verified':False,'reason':'通貨ペア未接続・相場情報古い'},
+        'pending_triggers':pair_state.get('pending',[]),'last_triggers':pair_state.get('last_triggers',[]),
+        'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],
+        'pair_samples':data['samples'],'pair_performance':data['performance'],'pair_trades':data['trades'],'history_at':data.get('history_at'),
+        'decisions':engine.store.decisions(1000),'realized':data['realized'],'markers':data['trades'],
+        'positions':positions,'adjustments':engine.store.adjustments(s['account']) if s else []}
+
 
 class Manual(BaseModel):
     kind:str
