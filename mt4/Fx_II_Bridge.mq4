@@ -3,7 +3,7 @@
 //| Executes at most once per persisted command id.                  |
 //+------------------------------------------------------------------+
 #property strict
-#property version "1.022"
+#property version "1.023"
 #property description "Fx_II demo-only file bridge. Attach to USDJPY on Rakuten MT4 demo."
 
 input int MagicNumber = 260112;
@@ -75,6 +75,15 @@ void WriteState()
       DoubleToString(AccountEquity(),2),DoubleToString(AccountFreeMargin(),2),IsTradeAllowed()?"1":"0",
       IntegerToString(QuoteAgeSeconds()),IntegerToString(MagicNumber),AccountCurrency());
    FileClose(f);
+   if(QuoteAgeSeconds()<=120)
+   {
+      int clock=FileOpen(ROOT+"clock.csv",FILE_WRITE|FILE_CSV|FILE_COMMON|FILE_ANSI,'|');
+      if(clock!=INVALID_HANDLE)
+      {
+         FileWrite(clock,AccountNumber(),(int)TimeCurrent(),(int)TimeGMT());
+         FileClose(clock);
+      }
+   }
 }
 void WritePositions()
 {

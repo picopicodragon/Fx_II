@@ -63,19 +63,26 @@ def status():return engine.status()
 
 @app.get('/api/research',dependencies=[Depends(auth)])
 def research(days:int=1):
-    from .monitor import FRAMES,metrics,indicator_series
+    from .monitor import FRAMES,metrics,indicator_series,carry,states
+    from .presentation import budget_view,next_fundamental,swap_view,JST
+    from .config import load_settings
+    from datetime import datetime
+    import json,time
     if days not in (0,1,7,30,90):raise HTTPException(422,'Invalid range')
     charts={}
     for tf in FRAMES:
         try:
             bars=engine.bridge.bars(tf)
-            charts[tf]={'bars':bars,'metrics':metrics(bars) if len(bars)>=65 else None,'series':indicator_series(bars)}
+            charts[tf]={'bars':bars,'metrics':metrics(bars) if len(bars)>=65 else None,'series':indicator_series(bars),'states':states(metrics(bars)) if len(bars)>=65 else {}}
         except (ValueError,OSError):charts[tf]={'bars':[],'metrics':None}
     try:s=engine.bridge.snapshot()
     except (ValueError,OSError):s=None
     try:positions=engine.bridge.positions() if s else []
     except (ValueError,OSError):positions=[]
-    return {'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers(),'positions':positions,'adjustments':engine.store.adjustments(s['account']) if s else []}
+    now=datetime.now(JST)
+    settings=load_settings()
+    offset=engine.bridge.clock_offset(s['account']) if s else None
+    return {'clock_offset':offset,'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),'next_fundamental':next_fundamental(time.time()),'swap_view':swap_view(carry(s),settings.swing_days) if s else {'verified':False},'pending_triggers':json.loads(engine.store.get('monitor_pending','[]')),'last_triggers':json.loads(engine.store.get('monitor_trigger','[]')),'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],'decisions':engine.store.decisions(1000),'realized':engine.store.realized_series(),'markers':engine.store.trade_markers(),'positions':positions,'adjustments':engine.store.adjustments(s['account']) if s else []}
 
 class Manual(BaseModel):
     kind:str

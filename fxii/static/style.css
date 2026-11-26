@@ -9,3 +9,5 @@
 .research{margin-bottom:18px}.research canvas{width:100%;height:auto;background:#10192a;border-radius:7px}.research h2{font-size:15px}.research pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}.research details{padding:8px;border-bottom:1px solid var(--line)}.research select,.research input{background:#10192a;color:var(--ink);padding:8px;border:1px solid var(--line)}
 
 [hidden]{display:none!important}.tabs{margin:0 0 18px}.tabs button[aria-pressed=true]{outline:2px solid var(--blue)}
+
+.state-up{color:#47d6b3;background:#153c35}.state-down{color:#ff838a;background:#462833}.state-neutral{color:#a9b4c3;background:#253143}.state-alert{color:#f9c876;background:#40392b}#pricechart{cursor:crosshair}#chartDetail{min-height:2em;overflow-wrap:anywhere}#decisionHistory h3{font-size:13px;margin:12px 0 4px}#decisionHistory p{line-height:1.7}#triggerView{max-height:220px}

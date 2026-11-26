@@ -106,6 +106,12 @@ class Store:
         with self.connect() as db:
             db.execute('INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, str(value)))
 
+    def daily_spend(self,month_prefix):
+        with self.connect() as db:
+            return [dict(r) for r in db.execute("""SELECT strftime('%Y-%m-%d',at,'unixepoch','+9 hours') AS day,
+                SUM(COALESCE(actual_jpy,reserve_jpy)) AS jpy,COUNT(*) AS calls
+                FROM ledger WHERE strftime('%Y-%m',at,'unixepoch','+9 hours')=? GROUP BY day ORDER BY day""",(month_prefix,))]
+
     def month_spent(self, month_prefix):
         with self.connect() as db:
             row = db.execute('SELECT COALESCE(SUM(COALESCE(actual_jpy,reserve_jpy)),0) as total FROM ledger WHERE strftime("%Y-%m", at, "unixepoch", "+9 hours")=?', (month_prefix,)).fetchone()

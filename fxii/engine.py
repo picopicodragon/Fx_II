@@ -104,6 +104,7 @@ class Engine:
             if not fund or time.time()-fund['at']>8*3600:return
             self.store.set('monitor_last_ai',str(time.time()))
             self.store.set('monitor_trigger',json.dumps(pending))
+            self.store.event('INFO','trigger','AI trigger: '+', '.join(f"{e['frame']} {e['indicator']} {e['before']}→{e['after']}" for e in pending)[:1100])
             self.store.set('monitor_pending','[]')
             self._safe_analysis('technical',place_order=True)
 

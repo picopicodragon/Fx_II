@@ -43,6 +43,18 @@ class Bridge:
         state['spread_pips'] = (state['ask'] - state['bid']) / (0.01 if state['digits'] in (2, 3) else 0.0001)
         return state
 
+    def clock_offset(self,account):
+        from .presentation import broker_offset
+        p=self.path/'clock.csv'
+        if not p.exists() or time.time()-p.stat().st_mtime>35:return None
+        try:
+            r=rows(p)
+            if len(r)!=1 or len(r[0])!=3:return None
+            acc,server,utc=map(int,r[0])
+            if acc!=account or abs(time.time()-utc)>45:return None
+            return broker_offset(server,utc)
+        except (ValueError,OSError):return None
+
     def positions(self):
         path = self.path / 'positions.csv'
         if not path.exists() or time.time()-path.stat().st_mtime>40: raise ValueError('Position feed missing or stale')
