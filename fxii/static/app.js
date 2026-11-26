@@ -70,9 +70,10 @@ function renderPairDetails(d){
 
 async function refreshLine(){
  if(!token)return;
- try{const s=await api('line');el('lineTest').disabled=!s.configured;
- el('lineStatus').textContent=(s.configured?'環境変数設定済み':'無効: '+s.error)+' ｜ 待機 '+(s.counts.pending||0)+' ｜ 受理 '+(s.counts.accepted||0)+' ｜ 失敗 '+(s.counts.failed||0)+' ｜ 期限切れ '+(s.counts.expired||0)+(s.last?' ｜ 最終 '+s.last.status+' '+s.last.detail:'');
+ try{const s=await api('line');el('lineTest').disabled=!s.configured||lineTesting;
+ el('lineStatus').textContent=(s.configured?'環境変数設定済み':'無効: '+s.error)+' ｜ 本日 '+s.daily_used+'/'+s.daily_limit+' ｜ 今月 '+s.monthly_used+'/'+s.monthly_limit+' ｜ 待機 '+(s.counts.pending||0)+' ｜ 受理 '+(s.counts.accepted||0)+' ｜ 失敗 '+(s.counts.failed||0)+' ｜ 期限切れ '+(s.counts.expired||0)+(s.last?' ｜ 最終 '+s.last.status+' '+s.last.detail:'');
  }catch(e){el('lineStatus').textContent='通知状態取得エラー';}
 }
-el('lineTest').onclick=async()=>{if(!confirm('登録済みのLINEユーザーへテスト通知を送信しますか？'))return;await submit('line/test',{});await refreshLine();};
+let lineTesting=false;
+el('lineTest').onclick=async()=>{if(lineTesting||!confirm('登録済みのLINEユーザーへテスト通知を送信しますか？'))return;lineTesting=true;el('lineTest').disabled=true;el('lineTestResult').textContent='LINE APIへ送信中...';try{const r=await api('line/test','POST',{});el('lineTestResult').textContent=r.status+' : '+r.detail;}catch(e){el('lineTestResult').textContent='テスト失敗: '+e.message;}finally{lineTesting=false;await refreshLine();}};
 setInterval(refreshLine,15000);setTimeout(refreshLine,1000);

@@ -51,3 +51,38 @@ def test_disabled_no_queue(system,monkeypatch):
     store,_,_=system
     store.event('ERROR','loop','test')
     assert status(store)['counts']=={}
+
+
+def test_manual_diagnostic_bypasses_hour_dedup(system,monkeypatch):
+    from fxii.line_notify import test_send
+    setup_env(monkeypatch)
+    store,_,_=system
+    now=time.time()
+    with store.connect() as db:enqueue(db,'テスト','manual-test','old',now=now-60)
+    keys=[]
+    def send(c,body,key):
+        keys.append(key)
+        return 'accepted'
+    r=test_send(store,send,now)
+    assert r['status']=='accepted' and len(keys)==1
+    assert test_send(store,send,now+1)['status']=='blocked'
+    assert test_send(store,send,now+31)['status']=='accepted'
+    assert keys[0]!=keys[1]
+
+def test_manual_diagnostic_reports_cap(system,monkeypatch):
+    from fxii.line_notify import test_send
+    setup_env(monkeypatch)
+    store,_,_=system
+    now=time.time()
+    with store.connect() as db:
+        for i in range(5):enqueue(db,'test',str(i),'test',now=now)
+    for i in range(5):tick(store,lambda *a:'accepted',now)
+    assert test_send(store,lambda *a: (_ for _ in ()).throw(AssertionError()),now)['status']=='blocked'
+    assert status(store)['daily_used']==5
+
+def test_manual_diagnostic_reports_http_error(system,monkeypatch):
+    from fxii.line_notify import test_send
+    setup_env(monkeypatch)
+    store,_,_=system
+    r=test_send(store,lambda *a:'HTTP 429 monthly limit')
+    assert r['status']=='failed' and '429' in r['detail']

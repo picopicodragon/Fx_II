@@ -72,12 +72,8 @@ def line_status():
 
 @app.post('/api/line/test',dependencies=[Depends(auth)])
 def line_test():
-    from .line_notify import config,enqueue
-    if config()[0] is None:raise HTTPException(409,'LINE環境変数を確認してください')
-    with engine.store.connect() as db:
-        db.execute('BEGIN IMMEDIATE')
-        queued=enqueue(db,'テスト','manual-test','LINE通知の接続テストです。注文は発行していません。')
-    return {'queued':queued,'message':'送信待ち（受信確認が必要）' if queued else '1時間以内にテスト登録済み'}
+    from .line_notify import test_send
+    return test_send(engine.store)
 
 @app.get('/api/portfolio',dependencies=[Depends(auth)])
 def portfolio():

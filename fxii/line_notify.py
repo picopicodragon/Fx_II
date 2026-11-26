@@ -11,6 +11,8 @@ DAILY_LIMIT=5
 MONTHLY_LIMIT=150
 TTL=6*3600
 COOLDOWN=3600
+TEST_COOLDOWN=30
+SEND_LOCK=threading.Lock()
 
 def config():
     token=os.environ.get('LINE_ACCESS_TOKEN','').strip()
@@ -33,6 +35,12 @@ def push(cfg,text,retry_key):
             return 'accepted' if 200<=res.status<300 else 'HTTP '+str(res.status)
     except HTTPError as ex:
         if ex.code==409 and ex.headers.get('x-line-accepted-request-id'):return 'accepted'
+        if ex.code==429:
+            try:
+                body=json.loads(ex.read(4096))
+                if 'monthly limit' in str(body.get('message','')).lower():return 'HTTP 429 monthly limit'
+            except (ValueError,OSError):pass
+            return 'HTTP 429 rate limit'
         return 'retry' if ex.code>=500 else 'HTTP '+str(ex.code)
     except (OSError,ValueError):return 'retry'
 
@@ -82,14 +90,54 @@ def decision_hook(db,kind,signal,confidence,metadata):
     if prev!=signal and (signal in ('BUY','SELL','CLOSE') or prev in ('BUY','SELL','CLOSE')):
         enqueue(db,'AI判断変化','signal:'+symbol+':'+signal,symbol+' '+(prev or '未分析')+' → '+signal+' ('+str(round(confidence*100))+'%)\n監視のみ。注文は発行していません。')
 
+def quota_counts(db,day):
+    return tuple(db.execute("SELECT COALESCE(SUM(day=?),0),COUNT(*) FROM line_quota WHERE substr(day,1,7)=?",(day,day[:7])).fetchone())
+
+def test_send(store,send=None,now=None):
+    """Immediate authenticated diagnostic; independent of ordinary event dedup/FIFO."""
+    cfg,error=config()
+    if cfg is None:return dict(status='blocked',detail=error)
+    if not SEND_LOCK.acquire(timeout=10):return dict(status='blocked',detail='送信処理中。少し時間を空けてください')
+    try:
+        now=time.time() if now is None else now
+        day=datetime.fromtimestamp(now,JST).strftime('%Y-%m-%d')
+        with store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            # Do not bypass local caps, nor re-use old uncertain retry keys.
+            d,m=quota_counts(db,day)
+            if d>=DAILY_LIMIT:return dict(status='blocked',detail='Fx_II 1日送信枠到達',daily_used=d,monthly_used=m)
+            if m>=MONTHLY_LIMIT:return dict(status='blocked',detail='Fx_II 月間送信枠到達',daily_used=d,monthly_used=m)
+            fp=hashlib.sha256(b'manual-test').hexdigest()
+            if db.execute('SELECT 1 FROM line_outbox WHERE fingerprint=? AND created>?',(fp,now-TEST_COOLDOWN)).fetchone():
+                return dict(status='blocked',detail='テスト通知は30秒間隔で実行してください')
+            enqueue(db,'テスト','manual-test','LINE通知の接続テストです。注文は発行していません。',now=now,force=True)
+            row=db.execute('SELECT * FROM line_outbox WHERE id=last_insert_rowid()').fetchone()
+            db.execute('INSERT INTO line_quota VALUES(?,?)',(row['id'],day))
+            db.execute("UPDATE line_outbox SET status='sending',attempts=1,detail='直接テスト送信中' WHERE id=?",(row['id'],))
+        try:result=(send or push)(cfg,row['body'],row['retry_key'])
+        except Exception:result='retry'
+        # Do not silently retry a manual test after a reported failure.
+        state='accepted' if result=='accepted' else 'failed'
+        detail='LINE API受理成功。端末の受信を確認してください' if state=='accepted' else ('通信結果不明。時間を空けて再確認してください' if result=='retry' else result)
+        with store.connect() as db:
+            db.execute('UPDATE line_outbox SET status=?,detail=? WHERE id=?',(state,detail,row['id']))
+        return dict(status=state,detail=detail,daily_used=d+1,monthly_used=m+1)
+    finally:SEND_LOCK.release()
+
 def status(store):
     cfg,error=config()
     with store.connect() as db:
         row=db.execute("SELECT status,created,detail FROM line_outbox ORDER BY id DESC LIMIT 1").fetchone()
         counts={r[0]:r[1] for r in db.execute("SELECT status,COUNT(*) FROM line_outbox GROUP BY status")}
-    return dict(configured=cfg is not None,error=error,last=dict(row) if row else None,counts=counts,daily_limit=DAILY_LIMIT,monthly_limit=MONTHLY_LIMIT)
+        d,m=quota_counts(db,datetime.now(JST).strftime('%Y-%m-%d'))
+    return dict(configured=cfg is not None,error=error,last=dict(row) if row else None,counts=counts,daily_used=d,monthly_used=m,daily_limit=DAILY_LIMIT,monthly_limit=MONTHLY_LIMIT)
 
 def tick(store,send=push,now=None):
+    if not SEND_LOCK.acquire(blocking=False):return
+    try:return _tick(store,send,now)
+    finally:SEND_LOCK.release()
+
+def _tick(store,send=push,now=None):
     cfg,error=config()
     if cfg is None:return
     now=time.time() if now is None else now
