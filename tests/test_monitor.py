@@ -8,7 +8,7 @@ def test_monitor(system):
     assert transitions({'rsi':'MID'},{'rsi':'HIGH'})[0]['after']=='HIGH'
 def test_carry():
     assert not carry({'swap_type':1})['verified']
-    assert carry(dict(swap_type=0,tick_size=1,tick_value=10,swap_long=2,swap_short=-3,currency='JPY'))['buy_per_lot_day']==20
+    assert carry(dict(swap_type=0,tick_size=.001,tick_value=100,swap_long=2,swap_short=-3,currency='JPY',symbol='USDJPY',contract_size=100000,point=.001,tick_price_size=.001,bid=150))['buy_per_lot_day']==200
 def test_sample(system):
     store,bridge,_=system
     s=bridge.snapshot()
@@ -17,7 +17,7 @@ def test_sample(system):
     assert len(store.samples(s['account']))==1
 
 def test_carry_incomplete_and_invalid():
-    valid=dict(swap_type=1,currency='JPY',symbol='USDJPY',bid=150,ask=150.01,swap_long=1,swap_short=-1)
+    valid=dict(swap_type=1,currency='JPY',symbol='USDJPY',bid=150,ask=150.01,swap_long=1,swap_short=-1,contract_size=100000,point=.001,tick_price_size=.001,tick_value=100)
     for key in valid:
         partial=dict(valid);partial.pop(key)
         assert not carry(partial)['verified'],key

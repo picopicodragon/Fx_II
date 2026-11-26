@@ -67,7 +67,7 @@ class Engine:
         bucket=int(time.time()//21600)
         self.store.record_sample(s,self.bridge.positions())
         # Latest six-hour bucket only; no burst of catch-up requests.
-        if self.store.take_slot(f'fundamental:v2:{bucket}'):
+        if self.store.take_slot(f'fundamental:v3:{bucket}'):
             self._safe_analysis('fundamental',place_order=False)
         old=json.loads(self.store.get('monitor_states','{}'))
         pending=json.loads(self.store.get('monitor_pending','[]'))
@@ -140,7 +140,7 @@ class Engine:
                 # All candles must be relatively recent; no using an old chart export.
                 if s['epoch']-data['H1']['latest_closed']>3*3600:raise RiskRejected('Hourly candle is stale')
                 evidence=dict(indicators=data,bid=s['bid'],ask=s['ask'],spread_pips=s['spread_pips'],
-                              swap_long=s['swap_long'],swap_short=s['swap_short'],swap_type=s['swap_type'],carry=carry(s),swing_days=settings.swing_days,
+                              carry=carry(s),swing_days=settings.swing_days,
                               fundamental=self.store.latest_decision('fundamental'),positions=self.bridge.positions(),
                               triggers=json.loads(self.store.get('monitor_trigger','[]')),
                               short_frames={tf:metrics(b) for tf in ('M5','M15') if len(b:=self.bridge.bars(tf))>=65})
@@ -151,7 +151,7 @@ class Engine:
                 if len(articles)<2:raise RiskRejected('Less than two fresh RSS items; fundamental remains unavailable')
                 evidence=dict(as_of=datetime.now(JST).isoformat(),headlines=articles[:14],
                               note='News titles and excerpts are not verified full articles',
-                              bid=s['bid'],ask=s['ask'],swap_long=s['swap_long'],swap_short=s['swap_short'],swap_type=s['swap_type'])
+                              bid=s['bid'],ask=s['ask'],carry=carry(s))
             result=analyze(self.store,settings,kind,evidence,s['bid'],client=client)
             metadata={'evidence':evidence,'risk_flags':result['risk_flags'],'usage':result.get('usage',{})}
             self.store.put_decision(kind,result['signal'],result['confidence'],result['reason'],metadata)
@@ -174,6 +174,10 @@ class Engine:
         fund=self.store.latest_decision('fundamental')
         if not fund or time.time()-fund['at']>8*3600:
             self.store.event('WARN','gate','No entry: daily fundamental opinion missing/stale');return
+        try:fund_conversion=json.loads(fund['metadata']).get('evidence',{}).get('carry',{}).get('conversion_version')
+        except (ValueError,TypeError,AttributeError):fund_conversion=None
+        if fund_conversion!=2:
+            self.store.event('WARN','gate','No entry: refresh fundamental after swap unit correction');return
         if fund['signal'] not in ('HOLD',signal):
             self.store.event('INFO','gate','No entry: fundamental opinion contradicts technical');return
         try:

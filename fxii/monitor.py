@@ -1,6 +1,7 @@
 """Closed-candle indicators, state transitions and conservative carry scenarios."""
 import math
 from .indicators import ema,rsi,atr
+from .units import contract,finite
 
 FRAMES={'M5':300,'M15':900,'H1':3600,'H4':14400,'D1':86400}
 
@@ -36,38 +37,41 @@ def transitions(old,new):
     return [dict(indicator=k,before=old[k],after=v) for k,v in new.items() if k in old and old[k]!=v]
 
 def carry(s):
-    """Convert supported daily swap units; incomplete or invalid feeds fail closed."""
+    """Estimated daily cash per lot, not confirmation of actual rollover credit."""
     def reject(reason):
-        return {'verified':False,'reason':reason}
-    def number(key,positive=False):
-        v=s.get(key)
-        if isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or (positive and v<=0):
-            raise ValueError(key)
-        return v
+        return {'verified':False,'reason':reason,'conversion_version':2}
     if not isinstance(s,dict):return reject('Missing swap snapshot')
     kind=s.get('swap_type')
-    currency=s.get('currency')
     if isinstance(kind,bool) or kind not in (0,1,2,3):return reject('Unsupported swap unit')
-    if kind==2:return reject('Annual-interest swap requires verified broker day basis and contract size')
-    if not isinstance(currency,str) or not currency:return reject('Missing account currency')
+    if kind==2:return reject('Annual-interest swap requires verified broker day basis')
     try:
-        long=number('swap_long'); short=number('swap_short')
+        size,point=contract(s)
+        long=finite(s,'swap_long'); short=finite(s,'swap_short')
         if kind==0:
-            factor=number('tick_value',True)/number('tick_size',True)
-            buy=long*factor; sell=short*factor
+            buy=long*point*size; sell=short*point*size
         elif kind==1:
-            if currency!='JPY' or s.get('symbol')!='USDJPY':return reject('Unsupported base currency conversion')
-            bid=number('bid',True); ask=number('ask',True)
+            bid=finite(s,'bid',True); ask=finite(s,'ask',True)
             if ask<bid:return reject('Invalid conversion quote')
             buy=long*(bid if long>=0 else ask)
             sell=short*(bid if short>=0 else ask)
         else:
-            if currency!='JPY':return reject('Unsupported margin currency conversion')
-            buy=long; sell=short
-        if not all(math.isfinite(v) for v in (buy,sell)):return reject('Nonfinite converted swap')
-        return {'verified':True,'currency':currency,'buy_per_lot_day':buy,'sell_per_lot_day':sell}
-    except (ValueError,TypeError,OverflowError,ZeroDivisionError):
-        return reject('Missing or invalid swap conversion data')
+            margin=s.get('margin_currency')
+            if margin=='JPY':buy=long; sell=short
+            elif margin=='USD':
+                bid=finite(s,'bid',True); ask=finite(s,'ask',True)
+                if ask<bid:return reject('Invalid conversion quote')
+                buy=long*(bid if long>=0 else ask); sell=short*(bid if short>=0 else ask)
+            else:return reject('Unknown margin currency')
+        bid=finite(s,'bid',True)
+        # Engineering anomaly guard: 0.1% of notional per ordinary day.
+        # Reject rather than clamp; this is not a broker rate limit.
+        if not all(math.isfinite(v) and abs(v)<=size*bid*.001 for v in (buy,sell)):
+            return reject('Daily swap outside sanity limit; inspect broker specification')
+        return {'verified':True,'currency':'JPY','buy_per_lot_day':buy,'sell_per_lot_day':sell,
+                'buy_per_10000_day':buy*10000/size,'sell_per_10000_day':sell*10000/size,
+                'contract_size':size,'point':point,'conversion_version':2,'settlement_verified':False}
+    except (ValueError,TypeError,OverflowError,ZeroDivisionError) as e:
+        return reject(str(e))
 
 def live_state(price,anchor,m,threshold):
     change=100*(price/anchor-1) if anchor>0 else 0

@@ -7,4 +7,4 @@ def test_live_and_trailing():
     p['sl']=150.9
     assert trailing_stop(s,p,.1,2) is None
 def test_margin_swap():
-    assert carry(dict(swap_type=3,currency='JPY',swap_long=100,swap_short=-120))['buy_per_lot_day']==100
+    assert carry(dict(swap_type=3,currency='JPY',swap_long=100,swap_short=-120,symbol='USDJPY',contract_size=100000,point=.001,tick_price_size=.001,tick_value=100,bid=150,margin_currency='JPY'))['buy_per_lot_day']==100

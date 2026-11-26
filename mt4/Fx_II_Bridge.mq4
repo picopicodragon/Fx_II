@@ -3,7 +3,7 @@
 //| Executes at most once per persisted command id.                  |
 //+------------------------------------------------------------------+
 #property strict
-#property version "1.023"
+#property version "1.024"
 #property description "Fx_II demo-only file bridge. Attach to USDJPY on Rakuten MT4 demo."
 
 input int MagicNumber = 260112;
@@ -73,7 +73,10 @@ void WriteState()
       DoubleToString(MarketInfo(Symbol(),MODE_SWAPLONG),5),DoubleToString(MarketInfo(Symbol(),MODE_SWAPSHORT),5),
       IntegerToString((int)MarketInfo(Symbol(),MODE_SWAPTYPE)), DoubleToString(AccountBalance(),2),
       DoubleToString(AccountEquity(),2),DoubleToString(AccountFreeMargin(),2),IsTradeAllowed()?"1":"0",
-      IntegerToString(QuoteAgeSeconds()),IntegerToString(MagicNumber),AccountCurrency());
+      IntegerToString(QuoteAgeSeconds()),IntegerToString(MagicNumber),AccountCurrency(),
+      DoubleToString(MarketInfo(Symbol(),MODE_LOTSIZE),2),
+      DoubleToString(SymbolInfoDouble(Symbol(),SYMBOL_TRADE_TICK_SIZE),8),
+      SymbolInfoString(Symbol(),SYMBOL_CURRENCY_MARGIN));
    FileClose(f);
    if(QuoteAgeSeconds()<=120)
    {
@@ -238,7 +241,11 @@ void ReceiveCommand()
    if((type==OP_BUY && (sl>=Bid-minDistance || tp<=Bid+minDistance)) ||
       (type==OP_SELL && (sl<=Ask+minDistance || tp>=Ask-minDistance)))
    {Ack(cmd,false,"INVALID_STOPS",0);return;}
-   double lossPerLot=(MathAbs(price-sl)/Point/ts)*tv;
+   double contractSize=MarketInfo(Symbol(),MODE_LOTSIZE);
+   double priceTick=SymbolInfoDouble(Symbol(),SYMBOL_TRADE_TICK_SIZE);
+   if(AccountCurrency()!="JPY" || MathAbs(contractSize-100000.0)>0.01 || MathAbs(Point-0.001)>0.00000001 || priceTick<Point-1e-10 || MathAbs(tv-priceTick*contractSize)>MathMax(0.01,priceTick*contractSize*0.01))
+   {Ack(cmd,false,"CONTRACT_UNIT_MISMATCH",0);return;}
+   double lossPerLot=MathAbs(price-sl)*contractSize;
    double actualRisk=100.0*lossPerLot*lots/AccountEquity();
    if(AccountEquity()<=0 || actualRisk>AbsoluteMaxRiskPercent || actualRisk>claimedRisk+0.05)
    {Ack(cmd,false,"RISK_LIMIT",0);return;}

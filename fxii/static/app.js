@@ -13,7 +13,7 @@ function render(s){current=s;el('clock').textContent=new Date().toLocaleString('
  el('quote').textContent=m?num(m.bid,3)+' / '+num(m.ask,3):'--';el('spread').textContent=m?'Spread '+num(m.spread_pips,2)+' pips / 更新 '+Math.round(m.age_seconds)+'s':'--';
  el('spend').textContent='¥'+num(s.api_estimated_spend_jpy);el('budget').textContent='当アプリ推計値 / 上限 ¥'+num(s.api_budget_jpy,0);
  el('automode').textContent=s.settings.auto_trade?'自動注文 ON':'自動注文 停止';el('automode').style.color=s.settings.auto_trade?'#47d6b3':'#f9c876';
- el('swaps').textContent=m?'Swap L/S: '+num(m.swap_long)+' / '+num(m.swap_short)+' (type '+m.swap_type+')':'Demo only';
+ el('swaps').textContent=m?'Swap 生値 L/S: '+num(m.swap_long)+' / '+num(m.swap_short)+' (type '+m.swap_type+')':'Demo only';
  el('toggleAuto').textContent=s.settings.auto_trade?'自動注文を停止':'自動注文を再開';
  signal('technical','technical');signal('fundamental','fundamental');
  el('positions').innerHTML=(s.positions||[]).length?s.positions.map(p=>`<tr><td>${p.ticket}</td><td>${esc(p.side)}</td><td>${num(p.lots,2)}</td><td>${num(p.price,3)}</td><td>${num(p.sl,3)} / ${num(p.tp,3)}</td><td>${num(p.pnl+p.swap)}</td><td><button class="secondary close" data-ticket="${p.ticket}">決済</button></td></tr>`).join(''):'<tr><td colspan="7">Fx_II の保有ポジションはありません</td></tr>';

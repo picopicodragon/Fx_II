@@ -12,8 +12,8 @@ from .config import shared
 
 STATE_FIELDS = ('epoch','account','demo','server','symbol','digits','point','bid','ask',
                 'tick_value','tick_size','lot_step','min_lot','max_lot','stop_level',
-                'swap_long','swap_short','swap_type','balance','equity','free_margin','trade_allowed','quote_epoch','magic','currency')
-FLOATS = {'point','bid','ask','tick_value','tick_size','lot_step','min_lot','max_lot','stop_level','swap_long','swap_short','balance','equity','free_margin'}
+                'swap_long','swap_short','swap_type','balance','equity','free_margin','trade_allowed','quote_epoch','magic','currency','contract_size','tick_price_size','margin_currency')
+FLOATS = {'point','bid','ask','tick_value','tick_size','lot_step','min_lot','max_lot','stop_level','swap_long','swap_short','balance','equity','free_margin','contract_size','tick_price_size'}
 INTS = {'epoch','account','demo','digits','swap_type','trade_allowed','quote_epoch','magic'}
 
 
@@ -31,7 +31,7 @@ class Bridge:
         path = self.path / 'state.csv'
         if not path.exists(): return None
         rr = rows(path)
-        if len(rr) != 1 or len(rr[0]) != len(STATE_FIELDS): raise ValueError('Incomplete MT4 state')
+        if len(rr) != 1 or len(rr[0]) != len(STATE_FIELDS): raise ValueError('EA 1.024 required: incomplete contract metadata')
         state = dict(zip(STATE_FIELDS, rr[0]))
         for k in FLOATS: state[k] = float(state[k])
         for k in INTS: state[k] = int(state[k])

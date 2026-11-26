@@ -26,7 +26,7 @@ def test_range(system):
     assert store.sample_range(999,0)==[]
 
 def test_base_swap():
-    s=dict(symbol='USDJPY',currency='JPY',swap_type=1,bid=150,ask=150.01,swap_long=1,swap_short=-1)
+    s=dict(symbol='USDJPY',currency='JPY',swap_type=1,bid=150,ask=150.01,swap_long=1,swap_short=-1,contract_size=100000,point=.001,tick_price_size=.001,tick_value=100)
     assert carry(s)['buy_per_lot_day']==150
     assert carry(s)['sell_per_lot_day']==-150.01
     assert not carry(dict(s,swap_type=2))['verified']

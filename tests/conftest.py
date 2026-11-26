@@ -15,7 +15,7 @@ def system(tmp_path, monkeypatch):
     store=Store(home/'test.sqlite3')
     b=Bridge(bridge)
     state=dict(epoch=int(time.time()),account=123456,demo=1,server='RakutenSecurities-Demo',symbol='USDJPY',
-               digits=3,point=.001,bid=150.000,ask=150.015,tick_value=100,tick_size=1,
+               digits=3,point=.001,bid=150.000,ask=150.015,tick_value=100,tick_size=.001,contract_size=100000,tick_price_size=.001,margin_currency='JPY',
                lot_step=.01,min_lot=.01,max_lot=30,stop_level=25,swap_long=4,swap_short=-9,
                swap_type=0,balance=2_000_000,equity=2_000_000,free_margin=1_000_000,trade_allowed=1,
                quote_epoch=2,magic=260112,currency='JPY')

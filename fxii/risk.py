@@ -4,6 +4,7 @@ import math
 import time
 from decimal import Decimal, ROUND_FLOOR
 from .config import Settings
+from .units import price_loss_per_lot
 
 class RiskRejected(ValueError):pass
 
@@ -18,8 +19,7 @@ def validate_quote(s,settings:Settings,require_tradable=True):
 
 def size_and_stops(s,atr,side,settings:Settings):
     if side not in ('BUY','SELL') or not math.isfinite(atr) or atr<=0:raise RiskRejected('Invalid direction/ATR')
-    # MT4 MODE_TICKSIZE is expressed in points; MODE_TICKVALUE is account currency per tick per lot.
-    if s['tick_size']<=0 or s['tick_value']<=0 or s['lot_step']<=0:raise RiskRejected('Broker did not report tick value/step')
+    if s['lot_step']<=0:raise RiskRejected('Broker did not report lot step')
     price=s['ask'] if side=='BUY' else s['bid']
     stop_distance=max(atr*settings.stop_atr_multiplier,(s['stop_level']+5)*s['point'] + (s['ask']-s['bid']),3*s['point'])
     take_distance=max(atr*settings.take_atr_multiplier,stop_distance*settings.min_reward_risk)
@@ -28,7 +28,8 @@ def size_and_stops(s,atr,side,settings:Settings):
     tp=round(price+take_distance if side=='BUY' else price-take_distance,digits)
     stop_distance=abs(price-sl)
     if stop_distance<=0:raise RiskRejected('Stop distance is zero')
-    value_per_lot=(stop_distance/s['point']/s['tick_size'])*s['tick_value']
+    try:value_per_lot=price_loss_per_lot(s,stop_distance)
+    except ValueError as e:raise RiskRejected(str(e)) from e
     if not math.isfinite(value_per_lot) or value_per_lot<=0:raise RiskRejected('Invalid tick monetary value')
     max_loss=s['equity']*min(settings.risk_per_trade_pct,settings.max_risk_per_trade_pct)/100
     raw_lots=min(max_loss/value_per_lot,s['max_lot'])

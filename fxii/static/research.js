@@ -51,7 +51,7 @@ function drawResearch(){if(!researchData)return;const d=researchData,all=d.chart
  el('budgetForecast').textContent='月末推定 ¥'+num(bv.month_end_estimate)+'（月初からの単純日割り、実請求額ではありません）';
  plot('budgetchart',[{name:'日別推定円',color:'#68b4ff',values:daily.map(r=>r.jpy)}],[],[],daily.map(r=>Date.parse(r.day+'T00:00:00+09:00')/1000));
  el('nextFund').textContent='次回ファンダメンタル枠：'+fullJst(d.next_fundamental)+' JST（平日・新鮮な相場・予算条件付き）';
- const cv=d.swap_view||{};el('carryView').textContent=cv.verified?'1Lot・通常1日 BUY '+num(cv.buy_per_lot_day)+' / SELL '+num(cv.sell_per_lot_day)+' '+cv.currency+'｜'+cv.days+'日単純試算 BUY '+num(cv.buy_period)+' / SELL '+num(cv.sell_period)+'（休日・倍率・変動未反映）':'換算不可：'+(cv.reason||'データなし');
+ const cv=d.swap_view||{};el('carryView').textContent=cv.verified?'1Lot・通常1日 BUY '+num(cv.buy_per_lot_day)+' / SELL '+num(cv.sell_per_lot_day)+' '+cv.currency+'｜1万通貨・1日 BUY '+num(cv.buy_per_10000_day)+' / SELL '+num(cv.sell_per_10000_day)+' 円｜'+cv.days+'日単純試算 BUY '+num(cv.buy_period)+' / SELL '+num(cv.sell_period)+'（換算推定・実付与未照合・休日/倍率/変動未反映）':'換算不可：'+(cv.reason||'データなし');
  const labels={ema:'EMA',rsi:'RSI',macd:'MACD',bb:'ボリンジャーバンド',atr:'ATR',adx:'ADX',breakout:'価格帯突破',change:'変動率',rapid:'急変',buy_per_lot_day:'買いスワップ',sell_per_lot_day:'売りスワップ'};
  const events=xs=>xs.map(e=>'<div class="entry">'+esc(stamp(e.at)+' '+e.frame+' '+(labels[e.indicator]||e.indicator)+' '+e.before+' → '+e.after)+'</div>').join('')||'<p class="muted">なし</p>';
  el('triggerView').innerHTML='<b>集約待ち</b>'+events(d.pending_triggers||[])+'<b>直近AI要求のトリガー</b>'+events(d.last_triggers||[]);
