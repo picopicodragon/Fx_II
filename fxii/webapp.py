@@ -15,9 +15,12 @@ from .portfolio import Observer
 async def lifespan(application):
     bootstrap()
     engine.store.event('INFO','system','Fx_II local dashboard started (demo mode only)')
-    engine.start()
+    from .line_notify import Worker
+    worker=Worker(engine.store)
+    engine.start();worker.start()
     try:yield
-    finally:engine.stop()
+    finally:
+        worker.stop();engine.stop()
 
 app=FastAPI(title='Fx_II Demo Forward Test',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 engine=MultiEngine()
@@ -61,6 +64,20 @@ def ui_bootstrap(request:Request):
 @app.get('/api/status',dependencies=[Depends(auth)])
 def status():return engine.status()
 
+
+@app.get('/api/line',dependencies=[Depends(auth)])
+def line_status():
+    from .line_notify import status
+    return status(engine.store)
+
+@app.post('/api/line/test',dependencies=[Depends(auth)])
+def line_test():
+    from .line_notify import config,enqueue
+    if config()[0] is None:raise HTTPException(409,'LINE環境変数を確認してください')
+    with engine.store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        queued=enqueue(db,'テスト','manual-test','LINE通知の接続テストです。注文は発行していません。')
+    return {'queued':queued,'message':'送信待ち（受信確認が必要）' if queued else '1時間以内にテスト登録済み'}
 
 @app.get('/api/portfolio',dependencies=[Depends(auth)])
 def portfolio():

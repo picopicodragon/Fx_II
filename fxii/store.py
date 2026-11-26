@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS pair_samples (account INTEGER NOT NULL,server TEXT NO
 CREATE TABLE IF NOT EXISTS pair_trades (account INTEGER NOT NULL,server TEXT NOT NULL,symbol TEXT NOT NULL,ticket INTEGER NOT NULL,side TEXT NOT NULL,lots REAL NOT NULL,open_price REAL NOT NULL,close_price REAL NOT NULL,pnl REAL NOT NULL,swap REAL NOT NULL,commission REAL NOT NULL,net REAL NOT NULL,open_time INTEGER NOT NULL,close_time INTEGER NOT NULL,PRIMARY KEY(account,server,symbol,ticket));
 CREATE TABLE IF NOT EXISTS samples (account INTEGER NOT NULL, at INTEGER NOT NULL, balance REAL, equity REAL, free_margin REAL, buy REAL, sell REAL, floating REAL, swap REAL, PRIMARY KEY(account,at));
 CREATE TABLE IF NOT EXISTS balance_adjustments (account INTEGER NOT NULL,ticket INTEGER NOT NULL,at INTEGER NOT NULL,amount REAL NOT NULL,comment TEXT NOT NULL,kind INTEGER NOT NULL,PRIMARY KEY(account,ticket));
+CREATE TABLE IF NOT EXISTS line_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT,created REAL NOT NULL,fingerprint TEXT NOT NULL,body TEXT NOT NULL,retry_key TEXT NOT NULL UNIQUE,status TEXT NOT NULL,next_at REAL NOT NULL,attempts INTEGER NOT NULL,detail TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS line_quota (outbox_id INTEGER NOT NULL,day TEXT NOT NULL,PRIMARY KEY(outbox_id,day));
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, level TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL, signal TEXT NOT NULL, confidence REAL NOT NULL, explanation TEXT NOT NULL, metadata TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS slots (slot TEXT PRIMARY KEY, at REAL NOT NULL);
@@ -46,6 +48,8 @@ class Store:
     def event(self, level: str, kind: str, message: str):
         with self.connect() as db:
             db.execute('INSERT INTO events(at,level,kind,message) VALUES(?,?,?,?)', (time.time(), level, kind, message[:1500]))
+            from .line_notify import event_hook
+            event_hook(db,level,kind,message)
 
     def record_sample(self,s,positions):
         at=int(time.time()//60)*60
@@ -110,6 +114,8 @@ class Store:
         with self.connect() as db:
             db.execute('INSERT INTO decisions(at,kind,signal,confidence,explanation,metadata) VALUES(?,?,?,?,?,?)',
                        (time.time(), kind, signal, confidence, explanation[:1200], json.dumps(metadata, ensure_ascii=False)))
+            from .line_notify import decision_hook
+            decision_hook(db,kind,signal,confidence,metadata)
 
     def latest_decision(self, kind):
         with self.connect() as db:
