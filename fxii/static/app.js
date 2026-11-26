@@ -71,7 +71,8 @@ function renderPairDetails(d){
 async function refreshLine(){
  if(!token)return;
  try{const s=await api('line');el('lineTest').disabled=!s.configured||lineTesting;
- el('lineStatus').textContent=(s.configured?'環境変数設定済み':'無効: '+s.error)+' ｜ 本日 '+s.daily_used+'/'+s.daily_limit+' ｜ 今月 '+s.monthly_used+'/'+s.monthly_limit+' ｜ 待機 '+(s.counts.pending||0)+' ｜ 受理 '+(s.counts.accepted||0)+' ｜ 失敗 '+(s.counts.failed||0)+' ｜ 期限切れ '+(s.counts.expired||0)+(s.last?' ｜ 最終 '+s.last.status+' '+s.last.detail:'');
+ el('lineStatus').textContent=(s.configured?'環境変数設定済み':'無効: '+s.error)+' ｜ 通常/警告 本日 '+s.daily_used+'/'+s.daily_limit+' ｜ テスト '+s.test_used+'/'+s.test_limit+' ｜ 今月 '+s.monthly_used+'/'+s.monthly_limit+' ｜ 待機 '+(s.counts.pending||0)+' ｜ 受理 '+(s.counts.accepted||0)+' ｜ 失敗 '+(s.counts.failed||0)+' ｜ 期限切れ '+(s.counts.expired||0)+(s.last?' ｜ 最終 '+s.last.status+' '+s.last.detail:'');
+ const p=s.provider||{};el('lineQuota').textContent='LINE側: '+(p.kind==='limited'?num(p.used,0)+' / '+num(p.limit,0)+'通、残り目安 '+num(p.remaining,0)+'通':p.kind==='none'?'上限目安なし（Fx_II上限適用）':'未取得')+' ｜ '+(p.at?'取得 '+stamp(p.at):'取得待ち')+' ｜ '+(p.blocked||'送信枠確認済み')+' ｜ 重要警告予約 '+s.warning_reserve+'通（総枠内）';
  }catch(e){el('lineStatus').textContent='通知状態取得エラー';}
 }
 let lineTesting=false;
