@@ -206,6 +206,20 @@ def demo_preflight():
     except (ValueError,OSError):primary=None
     return status(engine,primary)
 
+@app.post('/api/execution/demo-auto',dependencies=[Depends(auth)])
+def demo_auto_mode(body:dict):
+    from .demo_auto import arm
+    from .demo_transport import revoke
+    from .config import load_settings
+    if type(body.get('enabled')) is not bool:raise HTTPException(422,'Boolean required')
+    with engine.lock:
+        try:
+            if not body['enabled']:revoke(engine)
+            elif body.get('confirmation')=='RAKUTEN DEMO AUTO':arm(engine,engine.bridge.snapshot(),load_settings())
+            else:raise ValueError('Explicit demo confirmation required')
+        except (ValueError,OSError,KeyError,TypeError) as ex:raise HTTPException(409,str(ex)) from ex
+    return {'enabled':body['enabled']}
+
 @app.post('/api/execution/stop-all',dependencies=[Depends(auth)])
 def stop_all():
     from .demo_transport import stop

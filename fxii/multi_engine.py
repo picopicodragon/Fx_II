@@ -63,6 +63,8 @@ class MultiEngine(Engine):
         comparison_tick(self,primary,pairs,get_state(self.store),settings,mode)
         from .demo_transport import poll
         poll(self)
+        from .demo_auto import tick as demo_auto_tick
+        demo_auto_tick(self,primary,pairs,get_state(self.store),settings,mode)
         if primary:
             from .pair_history import capture
             capture(self.store,self.bridges(),primary)

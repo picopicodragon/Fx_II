@@ -20,7 +20,8 @@ def status(engine,primary):
     except (ValueError,OSError,TypeError,KeyError):e={'connected':False}
     with engine.store.connect() as db:
         orders=[dict(r) for r in db.execute('SELECT id,symbol,action,status,detail,ticket FROM demo_transport ORDER BY id DESC LIMIT 50')]
-    return dict(mode='protocol_rehearsal',execution_enabled=False,executor=e,orders=orders)
+    mode=engine.store.get('demo_mode_v1','off')
+    return dict(mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')=='1.010' and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''))
 
 def stop(engine):
     engine.store.set('paper_enabled_v1','false')
