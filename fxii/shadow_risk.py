@@ -6,7 +6,7 @@ CAP={'USDJPY':3,'MXNJPY':1,'AUDJPY':2}
 RISK={'USDJPY':1,'MXNJPY':.5,'AUDJPY':1}
 
 def exposure(positions,quotes):
-    net={};gross=0;loss=0
+    net={};gross_by_currency={};gross=0;loss=0
     for p in positions:
         s=p['symbol'];q=quotes[s];size,_=contract(q)
         units=size*p['lots'];mid=(q['bid']+q['ask'])/2
@@ -15,10 +15,11 @@ def exposure(positions,quotes):
         base=s[:3];notional=units*mid
         net[base]=net.get(base,0)+sign*notional
         net['JPY']=net.get('JPY',0)-sign*notional
+        for cur in (base,'JPY'):gross_by_currency[cur]=gross_by_currency.get(cur,0)+notional
         gross+=notional
         mark=q['bid'] if sign==1 else q['ask']
         loss+=max(0,sign*(mark-p['sl']))*units
-    return dict(net_jpy=net,gross_jpy=gross,stop_risk_jpy=loss)
+    return dict(net_jpy=net,gross_by_currency_jpy=gross_by_currency,gross_jpy=gross,stop_risk_jpy=loss)
 
 def preview(q,atr,side,equity,settings,used,actual_free,market,requested=None):
     s=q['symbol'];size,point=contract(q)
@@ -67,7 +68,10 @@ def report(store,bridges,primary,pairs,settings,market):
                 side=(p.get('technical') or {}).get('signal','HOLD')
                 try:
                     if positions:raise ValueError('Existing positions: preview only after flat baseline')
-                    r['pairs'][s]=preview(quotes[s],p['frames']['H1']['atr'],side,equity,settings,used,primary['free_margin'],market)
+                    import time
+                    tech=p.get('technical') or {};fund=p.get('fundamental') or {}
+                    if time.time()-tech.get('at',0)>7200 or time.time()-fund.get('at',0)>7200 or fund.get('signal')!=side or tech.get('confidence',0)<settings.min_confidence:raise ValueError('Fresh aligned decisions required')
+                    r['pairs'][s]=preview(quotes[s],p['frames']['H1']['atr'],side,equity,settings,used,primary['free_margin'],market,tech.get('suggested_leverage'))
                 except (ValueError,KeyError,TypeError) as ex:r['pairs'][s]={'blocked':str(ex)}
             out['comparison'].append(r)
     except (ValueError,KeyError,TypeError,OSError) as ex:out['blocked']=str(ex)

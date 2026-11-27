@@ -13,6 +13,8 @@ def config():
     if os.getenv('GMAIL_SMTP_HOST','smtp.gmail.com')!='smtp.gmail.com' or os.getenv('GMAIL_SMTP_PORT','465')!='465':return None
     return u,p,to
 
+def gmail_binding(cfg):return 'gmail:'+hashlib.sha256((cfg[0]+'|'+cfg[2]).encode()).hexdigest()
+
 def schema(db):
     db.execute("CREATE TABLE IF NOT EXISTS gmail_log (id INTEGER PRIMARY KEY,at REAL NOT NULL,day TEXT NOT NULL,kind TEXT NOT NULL,status TEXT NOT NULL,detail TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS gmail_items (outbox_id INTEGER PRIMARY KEY,batch_id INTEGER NOT NULL)")
@@ -69,8 +71,7 @@ def fallback(store,reason,now=None,transport=send):
     from .line_notify import config as lc,recipient_binding
     c,_=lc()
     # Never forward legacy or recipient-changed pending data.
-    if c is None:return
-    binding=recipient_binding(c)
+    binding=recipient_binding(c) if c else gmail_binding(config())
     with store.connect() as db:
         schema(db)
         db.execute('CREATE TABLE IF NOT EXISTS line_binding (outbox_id INTEGER PRIMARY KEY,recipient TEXT NOT NULL)')

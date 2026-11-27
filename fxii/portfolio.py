@@ -56,6 +56,7 @@ def inspect(bridge,account=None,server=None):
         contract(s)
         out['quote']={k:s[k] for k in ('bid','ask','spread_pips','contract_size','point','tick_value','tick_price_size','lot_step','min_lot','max_lot','swap_type','swap_long','swap_short','margin_currency','age_seconds')}
         out['carry']=carry(s)
+        out['swap_diagnostic']=dict(raw_long=s['swap_long'],raw_short=s['swap_short'],raw_type=s['swap_type'],zero_unverified=s['swap_long']==0 and s['swap_short']==0,settlement_verified=False)
         for tf,seconds in FRAMES.items():
             b=bridge.bars(tf)
             if len(b)>=65 and 0<=s['epoch']-b[-1]['t']<=3*seconds:

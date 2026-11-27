@@ -148,6 +148,10 @@ def portfolio():
         p['performance']=view(engine.store,primary,s,1)['performance']
     from .shadow_risk import report
     from .config import load_settings
+    from .economic_calendar import upcoming
+    out['calendar']=upcoming(engine.store)
+    from .news_relevance import currencies
+    out['classified_news']=[dict(n,currencies=currencies(n)) for n in json.loads(engine.store.get('news_cache','[]'))]
     out['shadow']=report(engine.store,engine.bridges(),primary,{p['symbol']:p for p in out['pairs']},load_settings(),out['market_mode'])
     return out
 

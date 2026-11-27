@@ -70,6 +70,8 @@ class MultiEngine(Engine):
         if primary and primary.get('quote_age_seconds',999)<=120:state['last_usd_bid']=primary['bid']
         if now-state.get('last_poll',0)>=(POLL if trading(mode) else 1800):
             state['last_poll']=now;save_state(self.store,state)
+            from .economic_calendar import update as update_calendar
+            update_calendar(self.store)
             from .news import fetch_controlled
             articles,errors=fetch_controlled(self.store,[*settings.rss_urls,*EXTRA_FEEDS,*OFFICIAL_FEEDS],market_open=trading(mode))
             unique={a['title'].casefold():a for a in articles}
@@ -121,7 +123,7 @@ class MultiEngine(Engine):
             try:
                 result=self.technical_pair(primary,p,symbol,pending,fund)
             except Exception as ex:self.store.event('WARN','multi_technical',symbol+': '+str(ex));continue
-            x['last_triggers']=pending;x['pending']=[];x['technical']=dict(signal=result['signal'],confidence=result['confidence'],at=time.time())
+            x['last_triggers']=pending;x['pending']=[];x['technical']=dict(signal=result['signal'],confidence=result['confidence'],suggested_leverage=result.get('suggested_leverage'),at=time.time())
             save_state(self.store,state)
     def fundamental_batch(self,primary,pairs,state,reason,client=None):
         now=time.time();settings=load_settings()
@@ -130,8 +132,9 @@ class MultiEngine(Engine):
         if len(articles)<2:raise ValueError('Not enough news')
         # Keep a mix of feeds; pending news first; no duplicate full payload.
         unique={}
-        for a in pending+articles:unique.setdefault(a['title'].casefold(),a)
-        evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=p['carry'],feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official') if k in a} for a in unique.values()])
+        from .news_relevance import currencies
+        for a in pending+articles:unique.setdefault(a['title'].casefold(),dict(a,currencies=currencies(a)))
+        evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=p['carry'],feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official','currencies') if k in a} for a in unique.values()])
         if reason!='manual':
             state.update(attempted(state,now,reason))
             if reason=='preopen':state['preopen_day']=datetime.now(JST).date().isoformat()
@@ -161,7 +164,7 @@ class MultiEngine(Engine):
         frames=utc_evidence(p['frames'],offset,time.time())
         evidence=dict(symbol=symbol,indicators=frames,clock_offset_seconds=offset,bid=p['quote']['bid'],ask=p['quote']['ask'],carry=p['carry'],swing_days=settings.swing_days,positions=p['positions'],fundamental=fund,triggers=pending,risk_pct_plan=RISK_PCT[symbol],mode='observation_only')
         result=analyze(self.store,settings,'technical',evidence,primary['bid'],client=client)
-        self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],usage=result['usage'],account=primary['account'],mode='observation'))
+        self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],suggested_leverage=result.get('suggested_leverage'),usage=result['usage'],account=primary['account'],mode='observation'))
         self.store.event('INFO','multi_technical',symbol+' '+result['signal']+' observation only')
         return result
     def run_analysis(self,kind,place_order=False,client=None,news_context=None,symbol='USDJPY'):
@@ -181,6 +184,6 @@ class MultiEngine(Engine):
             fund=x.get('fundamental')
             if not fund or time.time()-fund['at']>MAX_AGE:raise ValueError('Fresh pair fundamental required')
             result=self.technical_pair(primary,pairs[symbol],symbol,[],fund,client)
-            x['technical']=dict(signal=result['signal'],confidence=result['confidence'],at=time.time())
+            x['technical']=dict(signal=result['signal'],confidence=result['confidence'],suggested_leverage=result.get('suggested_leverage'),at=time.time())
             x['last_technical']=time.time();save_state(self.store,state)
             return result

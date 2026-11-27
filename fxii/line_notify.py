@@ -78,9 +78,13 @@ def enqueue(db,category,key,text,now=None,force=False):
     now=time.time() if now is None else now
     fp=hashlib.sha256(key.encode()).hexdigest()
     cfg,_=config()
-    if cfg is None:return False
+    if cfg is None:
+        from .gmail_notify import config as gc,gmail_binding
+        mail=gc()
+        if mail is None:return False
+        binding=gmail_binding(mail)
+    else:binding=recipient_binding(cfg)
     db.execute('CREATE TABLE IF NOT EXISTS line_binding (outbox_id INTEGER PRIMARY KEY,recipient TEXT NOT NULL)')
-    binding=recipient_binding(cfg)
     if not force:
         if db.execute('SELECT 1 FROM line_outbox WHERE fingerprint=? AND created>?',(fp,now-COOLDOWN)).fetchone():return False
     db.execute('INSERT INTO line_outbox(created,fingerprint,body,retry_key,status,next_at,attempts) VALUES(?,?,?,?,?,?,0)',(now,fp,'【Fx_II '+category+'】\n'+datetime.fromtimestamp(now,JST).strftime('%Y/%m/%d %H:%M JST')+'\n'+safe_text(text),str(uuid.uuid4()),'pending',now))
@@ -88,12 +92,11 @@ def enqueue(db,category,key,text,now=None,force=False):
     return True
 
 def event_hook(db,level,kind,message):
-    if config()[0] is None:return
     n=event_notice(level,kind,message)
     if n:enqueue(db,*n)
 
 def decision_hook(db,kind,signal,confidence,metadata):
-    if config()[0] is None or metadata.get('mode')!='observation':return
+    if metadata.get('mode')!='observation':return
     symbol=metadata.get('symbol')
     if symbol not in ('USDJPY','MXNJPY','AUDJPY'):return
     if not kind.startswith('technical'):return
@@ -254,6 +257,9 @@ def _tick(store,send,now,reader):
         db.execute('CREATE TABLE IF NOT EXISTS line_binding (outbox_id INTEGER PRIMARY KEY,recipient TEXT NOT NULL)')
         binding=recipient_binding(cfg)
         db.execute("UPDATE line_outbox SET status='expired',detail='旧通知方式または送信先変更' WHERE status='pending' AND id NOT IN (SELECT outbox_id FROM line_binding WHERE recipient=?)",(binding,))
+        from .gmail_notify import schema as gmail_schema
+        gmail_schema(db)
+        db.execute("UPDATE line_outbox SET status='gmail_unknown',detail='Gmail結果未確定' WHERE status='pending' AND id IN (SELECT g.outbox_id FROM gmail_items g JOIN gmail_log l ON l.id=g.batch_id WHERE l.status IN ('sending','unknown','accepted'))")
         row=None
         for candidate in db.execute("SELECT * FROM line_outbox WHERE status='pending' AND next_at<=? ORDER BY CASE WHEN body LIKE '【Fx_II 警告・異常】%' THEN 0 ELSE 1 END,id",(now,)):
             already=db.execute('SELECT 1 FROM line_quota WHERE outbox_id=? AND day=?',(candidate['id'],day)).fetchone()
@@ -261,6 +267,16 @@ def _tick(store,send,now,reader):
             if not already and local_block(d,m,t,n,category):continue
             row=candidate;break
         if row is None:return
+        if row['attempts']==0 and category=='normal' and row['fingerprint']!=hashlib.sha256(b'manual-test').hexdigest() and now-row['created']>=60:
+            members=[r for r in db.execute("SELECT * FROM line_outbox WHERE status='pending' AND attempts=0 AND next_at<=? AND id<>? AND body NOT LIKE '【Fx_II 警告・異常】%' AND fingerprint<>? ORDER BY id LIMIT 4",(now,row['id'],hashlib.sha256(b'manual-test').hexdigest()))]
+            body=row['body'];ids=[]
+            for member in members:
+                if len(body)+len(member['body'])+2>1800:break
+                body+='\n\n'+member['body'];ids.append(member['id'])
+            if ids:
+                db.execute('UPDATE line_outbox SET body=? WHERE id=?',(body,row['id']))
+                for ident in ids:db.execute("UPDATE line_outbox SET status='aggregated',detail=? WHERE id=?",('parent:'+str(row['id']),ident))
+                row=db.execute('SELECT * FROM line_outbox WHERE id=?',(row['id'],)).fetchone()
         if not already:db.execute('INSERT INTO line_quota VALUES(?,?)',(row['id'],day))
         db.execute("UPDATE line_outbox SET attempts=attempts+1,next_at=? WHERE id=?",(now+60,row['id']))
     try:result=send(cfg,row['body'],row['retry_key'])

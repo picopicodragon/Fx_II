@@ -42,6 +42,10 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
     actions=allowed_actions(kind,evidence.get('positions'))
     schema=copy.deepcopy(SCHEMA)
     schema['properties']['signal']['enum']=list(actions)
+    shadow=kind=='technical' and evidence.get('mode')=='observation_only'
+    if shadow:
+        schema['properties']['suggested_leverage']={'type':'number','minimum':0,'maximum':5}
+        schema['required'].append('suggested_leverage')
     if not os.environ.get('OPENAI_API_KEY') and client is None:raise RuntimeError('OPENAI_API_KEY not configured')
     month=datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y-%m')
     reservation=settings.api_request_reservation_jpy
@@ -56,7 +60,7 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
             client=OpenAI(timeout=25,max_retries=0)
         response=client.responses.create(
             model=settings.model,
-            instructions=SYSTEM,
+            instructions=SYSTEM+(' Suggest gross leverage 0 to 5, considering volatility, carry, news uncertainty and stop distance; 0 for HOLD. This is advisory only.' if shadow else ''),
             input=input_text,
             temperature=0.1,
             max_output_tokens=450,
@@ -67,6 +71,8 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
         result=json.loads(response.output_text)
         if result['signal'] not in actions:raise ValueError('Model action incompatible with position context: '+str(result['signal']))
         if isinstance(result['confidence'],bool) or not isinstance(result['confidence'],(int,float)) or not math.isfinite(result['confidence']) or not 0<=result['confidence']<=1:raise ValueError('Invalid model confidence')
+        leverage=result.get('suggested_leverage')
+        if shadow and (type(leverage) not in (int,float) or not math.isfinite(leverage) or not 0<=leverage<=5):raise ValueError('Invalid advisory leverage')
         usage=response.usage
         tokens_in=int(usage.input_tokens if usage else 0)
         tokens_out=int(usage.output_tokens if usage else 0)
@@ -75,7 +81,7 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
         yen=dollars*max(settings.fx_conversion_floor_usd_jpy,spot_usdjpy)*settings.api_cost_safety_factor
         # Never replace a reserved amount by a smaller estimate. Reserve remains an upper bound.
         store.settle(id,yen if usage else reservation,tokens_in,tokens_out,'completed')
-        return dict(signal=result['signal'],confidence=float(result['confidence']),reason=str(result['reason'])[:400],risk_flags=result['risk_flags'][:10],usage={'input_tokens':tokens_in,'output_tokens':tokens_out,'estimated_jpy':yen if usage else reservation})
+        return dict(suggested_leverage=leverage,signal=result['signal'],confidence=float(result['confidence']),reason=str(result['reason'])[:400],risk_flags=result['risk_flags'][:10],usage={'input_tokens':tokens_in,'output_tokens':tokens_out,'estimated_jpy':yen if usage else reservation})
     except Exception:
         # Even if response handling fails, usage might have been billed; keep full reserve.
         store.settle(id,reservation,0,0,'unknown')
