@@ -32,6 +32,7 @@ if (Test-Path $terminalRoot) {
     if (Test-Path $experts) {
       Copy-Item (Join-Path $root 'mt4\Fx_II_Bridge.mq4') (Join-Path $experts 'Fx_II_Bridge.mq4') -Force
       Copy-Item (Join-Path $root 'mt4\Fx_II_Observer.mq4') (Join-Path $experts 'Fx_II_Observer.mq4') -Force
+      Copy-Item (Join-Path $root 'mt4\Fx_II_DemoExecutor.mq4') (Join-Path $experts 'Fx_II_DemoExecutor.mq4') -Force
       Write-Host "  Copied EA source to $experts"
       $copies++
     }

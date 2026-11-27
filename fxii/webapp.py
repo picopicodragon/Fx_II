@@ -195,6 +195,19 @@ def market_closures(body:dict):
     return {'count':len(rows)}
 
 
+@app.get('/api/execution/demo',dependencies=[Depends(auth)])
+def demo_preflight():
+    from .demo_transport import status
+    try:primary=engine.bridge.snapshot()
+    except (ValueError,OSError):primary=None
+    return status(engine,primary)
+
+@app.post('/api/execution/stop-all',dependencies=[Depends(auth)])
+def stop_all():
+    from .demo_transport import stop
+    with engine.lock:stop(engine)
+    return {'execution_enabled':False,'paper_entries':False,'comparison_entries':False}
+
 @app.post('/api/execution/comparison-mode',dependencies=[Depends(auth)])
 def comparison_mode(body:dict):
     if type(body.get('enabled')) is not bool or body.get('confirmation')!='COMPARISON PAPER ONLY':raise HTTPException(422,'Explicit comparison confirmation required')
