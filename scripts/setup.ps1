@@ -40,5 +40,5 @@ if (Test-Path $terminalRoot) {
 Write-Host "[Fx_II] EA source copies: $copies" -ForegroundColor Green
 Write-Host 'MT4: File > Open Data Folder > MQL4 > Experts, then compile Fx_II_Bridge.mq4 with MetaEditor (F7).'
 Write-Host 'Attach Fx_II_Bridge to ONE USDJPY chart on the RakutenSecurities-Demo account.'
-Write-Host 'Enable AutoTrading in MT4. This system refuses live accounts.'
+Write-Host 'Keep MT4 AutoTrading OFF. Attach read-only Observer to MXNJPY, AUDJPY and optionally AUDUSD.'
 Write-Host 'Then run: .\scripts\start.ps1'

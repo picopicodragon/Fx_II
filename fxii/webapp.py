@@ -150,6 +150,12 @@ def portfolio():
     from .config import load_settings
     from .economic_calendar import upcoming
     out['calendar']=upcoming(engine.store)
+    from .broker_evidence import diagnostics
+    out['broker_evidence']=diagnostics(engine)
+    out['paper_enabled']=engine.store.get('paper_enabled_v1')=='true'
+    if primary:
+        from .paper_broker import report as paper_report
+        out['paper']=paper_report(engine.store,primary['account'],primary['server'])
     from .news_relevance import currencies
     out['classified_news']=[dict(n,currencies=currencies(n)) for n in json.loads(engine.store.get('news_cache','[]'))]
     out['shadow']=report(engine.store,engine.bridges(),primary,{p['symbol']:p for p in out['pairs']},load_settings(),out['market_mode'])
@@ -178,6 +184,13 @@ def market_closures(body:dict):
     engine.store.set('market_closures_v1',json.dumps(rows))
     return {'count':len(rows)}
 
+
+@app.post('/api/execution/paper-mode',dependencies=[Depends(auth)])
+def paper_mode(body:dict):
+    if type(body.get('enabled')) is not bool or body.get('confirmation')!='PAPER ONLY':raise HTTPException(422,'Explicit paper-only confirmation required')
+    with engine.lock:
+        engine.store.set('paper_enabled_v1','true' if body['enabled'] else 'false')
+    return {'enabled':body['enabled'],'execution_enabled':False}
 
 @app.get('/api/execution/paper',dependencies=[Depends(auth)])
 def execution_paper():

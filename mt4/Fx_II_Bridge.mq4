@@ -3,7 +3,7 @@
 //| Executes at most once per persisted command id.                  |
 //+------------------------------------------------------------------+
 #property strict
-#property version "1.024"
+#property version "1.040"
 #property description "Fx_II demo-only file bridge. Attach to USDJPY on Rakuten MT4 demo."
 
 input int MagicNumber = 260112;
@@ -55,9 +55,9 @@ void OnTick(){lastQuoteTick=GetTickCount();quoteSeen=true;} // I/O is timer-driv
 void OnTimer()
 {
    if(!IsDemo() || Symbol()!="USDJPY")return;
-   WriteState();WritePositions();
+   WriteState();WritePositions();WriteMarginEvidence();
    if(TimeLocal()-lastBars>=60){ExportBars();WriteHistory();WriteAdjustments();lastBars=TimeLocal();}
-   ReceiveCommand();
+   // v0.4.0 observation/paper phase: legacy command reader disabled.
 }
 void WriteState()
 {
@@ -256,4 +256,25 @@ void ReceiveCommand()
       "FXII#"+IntegerToString(cmd),MagicNumber,0,type==OP_BUY?clrMediumSeaGreen:clrTomato);
    if(ticket<0){Ack(cmd,false,"SEND_"+IntegerToString(GetLastError()),0);return;}
    Ack(cmd,true,"OPENED",ticket);
+}
+
+
+// Diagnostic only: AccountFreeMarginCheck does not place an order.
+void WriteMarginEvidence()
+{
+   if(!IsDemo() || !IsConnected() || QuoteAgeSeconds()>120)return;
+   double lot=MarketInfo(Symbol(),MODE_MINLOT);
+   double free=AccountFreeMargin();
+   ResetLastError();
+   double buy=AccountFreeMarginCheck(Symbol(),OP_BUY,lot);
+   int be=GetLastError();
+   ResetLastError();
+   double sell=AccountFreeMarginCheck(Symbol(),OP_SELL,lot);
+   int se=GetLastError();
+   int f=FileOpen(ROOT+"margin.csv",FILE_WRITE|FILE_CSV|FILE_COMMON|FILE_ANSI,'|');
+   if(f==INVALID_HANDLE)return;
+   FileWrite(f,AccountNumber(),AccountServer(),Symbol(),(int)TimeGMT(),AccountCurrency(),
+      DoubleToString(lot,5),DoubleToString(free,2),DoubleToString(buy,2),DoubleToString(sell,2),
+      be,se,OrdersTotal(),AccountLeverage(),DoubleToString(MarketInfo(Symbol(),MODE_MARGINREQUIRED),2));
+   FileClose(f);
 }

@@ -3,8 +3,8 @@
 //| Executes at most once per persisted command id.                  |
 //+------------------------------------------------------------------+
 #property strict
-#property version "1.030"
-#property description "Fx_II read-only demo observer for AUDJPY or MXNJPY"
+#property version "1.040"
+#property description "Fx_II read-only demo observer for AUDJPY, MXNJPY or AUDUSD"
 
 input int MagicNumber = 260112;
 input int PollSeconds = 5;
@@ -26,9 +26,9 @@ int QuoteAgeSeconds()
 
 int OnInit()
 {
-   if((Symbol()!="AUDJPY" && Symbol()!="MXNJPY") || !IsDemo() || (int)AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)
+   if((Symbol()!="AUDJPY" && Symbol()!="MXNJPY" && Symbol()!="AUDUSD") || !IsDemo() || (int)AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)
    {
-      Print("Fx_II REFUSED: attach only to AUDJPY or MXNJPY on a demo account");
+      Print("Fx_II REFUSED: attach only to AUDJPY, MXNJPY or AUDUSD on a demo account");
       return(INIT_FAILED);
    }
    if(MagicNumber!=260112 || PollSeconds<5)return(INIT_FAILED);
@@ -45,8 +45,8 @@ void OnDeinit(const int reason){EventKillTimer();}
 void OnTick(){lastQuoteTick=GetTickCount();quoteSeen=true;} // I/O is timer-driven.
 void OnTimer()
 {
-   if(!IsDemo() || (Symbol()!="AUDJPY" && Symbol()!="MXNJPY"))return;
-   WriteState();WritePositions();
+   if(!IsDemo() || (Symbol()!="AUDJPY" && Symbol()!="MXNJPY" && Symbol()!="AUDUSD"))return;
+   WriteState();WritePositions();WriteMarginEvidence();
    if(TimeLocal()-lastBars>=60){ExportBars();WriteHistory();WriteAdjustments();lastBars=TimeLocal();}
    // No command reader or order functions in this observer.
 }
@@ -152,3 +152,24 @@ void ExportOne(string suffix,int timeframe)
 }
 void ExportBars(){ExportOne("M5",PERIOD_M5);ExportOne("M15",PERIOD_M15);ExportOne("H1",PERIOD_H1);ExportOne("H4",PERIOD_H4);ExportOne("D1",PERIOD_D1);}
 
+
+
+// Diagnostic only: AccountFreeMarginCheck does not place an order.
+void WriteMarginEvidence()
+{
+   if(!IsDemo() || !IsConnected() || QuoteAgeSeconds()>120)return;
+   double lot=MarketInfo(Symbol(),MODE_MINLOT);
+   double free=AccountFreeMargin();
+   ResetLastError();
+   double buy=AccountFreeMarginCheck(Symbol(),OP_BUY,lot);
+   int be=GetLastError();
+   ResetLastError();
+   double sell=AccountFreeMarginCheck(Symbol(),OP_SELL,lot);
+   int se=GetLastError();
+   int f=FileOpen(ROOT+"margin.csv",FILE_WRITE|FILE_CSV|FILE_COMMON|FILE_ANSI,'|');
+   if(f==INVALID_HANDLE)return;
+   FileWrite(f,AccountNumber(),AccountServer(),Symbol(),(int)TimeGMT(),AccountCurrency(),
+      DoubleToString(lot,5),DoubleToString(free,2),DoubleToString(buy,2),DoubleToString(sell,2),
+      be,se,OrdersTotal(),AccountLeverage(),DoubleToString(MarketInfo(Symbol(),MODE_MARGINREQUIRED),2));
+   FileClose(f);
+}

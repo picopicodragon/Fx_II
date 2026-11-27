@@ -52,6 +52,8 @@ class MultiEngine(Engine):
         primary,pairs=self.collect()
         if not pairs:pairs={s:dict(ready=False,error='Primary bridge unavailable') for s in SYMBOLS}
         record_health(self.store,pairs,mode,now)
+        from .paper_runtime import tick as paper_tick
+        paper_tick(self,primary,pairs,get_state(self.store),settings,mode)
         if primary:
             from .pair_history import capture
             capture(self.store,self.bridges(),primary)
@@ -162,7 +164,7 @@ class MultiEngine(Engine):
         from .next_policy import utc_evidence
         offset=self.bridges()[symbol].clock_offset(primary['account'])
         frames=utc_evidence(p['frames'],offset,time.time())
-        evidence=dict(symbol=symbol,indicators=frames,clock_offset_seconds=offset,bid=p['quote']['bid'],ask=p['quote']['ask'],carry=p['carry'],swing_days=settings.swing_days,positions=p['positions'],fundamental=fund,triggers=pending,risk_pct_plan=RISK_PCT[symbol],mode='observation_only')
+        evidence=dict(symbol=symbol,indicators=frames,clock_offset_seconds=offset,bid=p['quote']['bid'],ask=p['quote']['ask'],carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),swing_days=settings.swing_days,positions=p['positions'],fundamental=fund,triggers=pending,risk_pct_plan=RISK_PCT[symbol],mode='observation_only')
         result=analyze(self.store,settings,'technical',evidence,primary['bid'],client=client)
         self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],suggested_leverage=result.get('suggested_leverage'),usage=result['usage'],account=primary['account'],mode='observation'))
         self.store.event('INFO','multi_technical',symbol+' '+result['signal']+' observation only')

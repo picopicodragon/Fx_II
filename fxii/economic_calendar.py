@@ -37,11 +37,11 @@ def update(store,now=None):
         if len(raw)>1000000:raise ValueError('Oversize calendar')
         events=parse_ics(raw.decode('utf-8-sig'))
         if not events:raise ValueError('No timed calendar events')
-        old.update(success=now,events=[e for e in events if now-86400<=e['at']<=now+90*86400],error=None)
-    except Exception as ex:old['error']=type(ex).__name__
+        old.update(success=now,events=[e for e in events if now-86400<=e['at']<=now+90*86400],error=None,http_status=None)
+    except Exception as ex:old['error']=type(ex).__name__;old['http_status']=getattr(ex,'code',None)
     store.set('economic_calendar_v1',json.dumps(old));return old
 
 def upcoming(store,now=None):
     now=time.time() if now is None else now
     x=json.loads(store.get('economic_calendar_v1','{}'))
-    return dict(success=x.get('success'),error=x.get('error'),stale=now-x.get('success',0)>86400,events=[e for e in x.get('events',[]) if now<=e['at']<=now+7*86400][:20])
+    return dict(success=x.get('success'),error=x.get('error'),http_status=x.get('http_status'),stale=now-x.get('success',0)>86400,events=[e for e in x.get('events',[]) if now<=e['at']<=now+7*86400][:20])

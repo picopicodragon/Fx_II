@@ -71,7 +71,7 @@ def report(store,bridges,primary,pairs,settings,market):
                     if positions:raise ValueError('Existing positions: preview only after flat baseline')
                     import time
                     tech=p.get('technical') or {};fund=p.get('fundamental') or {}
-                    if time.time()-tech.get('at',0)>7200 or time.time()-fund.get('at',0)>7200 or fund.get('signal')!=side or tech.get('confidence',0)<settings.min_confidence:raise ValueError('Fresh aligned decisions required')
+                    if time.time()-tech.get('at',0)>7200 or time.time()-fund.get('at',0)>7200 or fund.get('signal')!=side or min(tech.get('confidence',0),fund.get('confidence',0))<settings.min_confidence:raise ValueError('Fresh aligned decisions required')
                     if tech.get('suggested_leverage') is None:raise ValueError('Advisory leverage not yet available')
                     r['pairs'][s]=preview(quotes[s],p['frames']['H1']['atr'],side,equity,settings,used,primary['free_margin'],market,tech.get('suggested_leverage'))
                 except (ValueError,KeyError,TypeError) as ex:r['pairs'][s]={'blocked':str(ex)}
