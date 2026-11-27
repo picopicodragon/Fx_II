@@ -26,6 +26,13 @@ CREATE TABLE IF NOT EXISTS execution_intents (
  updated REAL NOT NULL, detail TEXT NOT NULL DEFAULT '',
  UNIQUE(account,server,symbol,decision_id)
 );
+CREATE TABLE IF NOT EXISTS paper_positions (
+ intent_id INTEGER PRIMARY KEY, account INTEGER NOT NULL, server TEXT NOT NULL,
+ symbol TEXT NOT NULL, side TEXT NOT NULL, lots REAL NOT NULL, size REAL NOT NULL,
+ opened REAL NOT NULL, entry REAL NOT NULL, sl REAL NOT NULL, tp REAL NOT NULL,
+ closed REAL, exit REAL, pnl_jpy REAL, close_reason TEXT,
+ FOREIGN KEY(intent_id) REFERENCES execution_intents(id)
+);
 CREATE TABLE IF NOT EXISTS execution_audit (
  id INTEGER PRIMARY KEY AUTOINCREMENT, intent_id INTEGER NOT NULL,
  at REAL NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL

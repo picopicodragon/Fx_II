@@ -179,6 +179,15 @@ def market_closures(body:dict):
     return {'count':len(rows)}
 
 
+@app.get('/api/execution/paper',dependencies=[Depends(auth)])
+def execution_paper():
+    from .paper_broker import report
+    try:primary=engine.bridge.snapshot()
+    except (ValueError,OSError):primary=None
+    if not primary or primary.get('age_seconds',999)>35:
+        return {'mode':'paper_only','execution_enabled':False,'blocked':'Fresh account identity required'}
+    return report(engine.store,primary['account'],primary['server'])
+
 @app.get('/api/execution/rehearsal',dependencies=[Depends(auth)])
 def execution_rehearsal():
     from .execution_journal import report
