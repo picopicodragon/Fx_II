@@ -30,7 +30,11 @@ def contract_from(bridge,q,usd=None):
     c.validate()
     return c
 
-class AUDUSDObserver(Bridge):
+from .portfolio import Observer
+
+class AUDUSDObserver(Observer):
+    symbol='AUDUSD'
+    def __init__(self,directory):Bridge.__init__(self,directory)
     def snapshot(self):
         p=self.path/'state.csv'
         if not p.exists():return None
@@ -82,3 +86,45 @@ class MarkQuote:
         for n in (self.age,self.quote_age,self.conversion_age):nonnegative(n)
         if self.age>35 or max(self.quote_age,self.conversion_age)>120 or self.ask<=self.bid:raise ValueError('Stale or invalid exit quote')
         if not math.isclose(self.tick_value,self.size*self.tick*self.quote_to_jpy,rel_tol=.02):raise ValueError('Tick value mismatch')
+
+def audusd_carry(q,usd):
+    """Estimate ordinary daily JPY cash; unknown zero or unsupported unit stays unknown."""
+    if not q or not usd:return {'verified':False,'reason':'Missing conversion quote'}
+    try:
+        c=MarkQuote(q,usd)
+        kind=q['swap_type'];size=c.size
+        if kind not in (0,1,3):raise ValueError('Unsupported swap unit')
+        def conv(value):
+            if not math.isfinite(value):raise ValueError('Invalid swap')
+            fx=usd['bid'] if value>=0 else usd['ask']
+            if kind==0:return value*q['point']*size*fx
+            if kind==1:return value*(q['bid'] if value>=0 else q['ask'])*fx
+            if q['margin_currency']=='JPY':return value
+            if q['margin_currency']=='USD':return value*fx
+            if q['margin_currency']=='AUD':return value*(q['bid'] if value>=0 else q['ask'])*fx
+            raise ValueError('Unknown swap currency')
+        buy,sell=map(conv,(q['swap_long'],q['swap_short']))
+        if max(abs(buy),abs(sell))>size*q['bid']*usd['bid']*.001:raise ValueError('Swap anomaly')
+        return dict(verified=True,settlement_verified=False,zero_unverified=buy==sell==0,currency='JPY',buy_per_lot_day=buy,sell_per_lot_day=sell,buy_per_10000_day=buy*10000/size,sell_per_10000_day=sell*10000/size,contract_size=size,point=q['point'])
+    except (ValueError,KeyError,TypeError,OverflowError) as ex:return dict(verified=False,reason=str(ex))
+
+def inspect_audusd(bridge,primary):
+    from .monitor import FRAMES,metrics
+    out=dict(symbol='AUDUSD',risk_pct_plan=1.,execution_enabled=False,ready=False,frames={})
+    try:
+        q=bridge.snapshot()
+        if not q or not primary or (q['account'],q['server'])!=(primary['account'],primary['server']):raise ValueError('AUDUSD feed unavailable or mismatched')
+        MarkQuote(q,primary)
+        q['spread_pips']=(q['ask']-q['bid'])/.0001
+        out['quote']={k:q[k] for k in ('bid','ask','spread_pips','contract_size','point','tick_value','tick_price_size','lot_step','min_lot','max_lot','swap_type','swap_long','swap_short','margin_currency','age_seconds')}
+        out['quote_age_seconds']=q['quote_age_seconds'];out['bridge_age_seconds']=q['age_seconds']
+        out['carry']=audusd_carry(q,primary)
+        out['swap_diagnostic']=dict(raw_long=q['swap_long'],raw_short=q['swap_short'],raw_type=q['swap_type'],zero_unverified=q['swap_long']==q['swap_short']==0,settlement_verified=False)
+        for tf,seconds in FRAMES.items():
+            b=bridge.bars(tf)
+            if len(b)>=65 and 0<=q['epoch']-b[-1]['t']<=3*seconds:out['frames'][tf]=metrics(b)
+        out['positions']=bridge.positions()
+        out['ready']=len(out['frames'])==len(FRAMES)
+        if not out['ready']:out['error']='AUDUSD closed candles incomplete'
+    except (ValueError,OSError,KeyError,TypeError,OverflowError) as ex:out['error']=str(ex)
+    return out

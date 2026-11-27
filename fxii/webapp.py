@@ -128,6 +128,12 @@ def line_test():
 def portfolio():
     from .portfolio import overview
     out=overview(engine.bridge)
+    from .broker_evidence import inspect_audusd
+    aud=engine.bridges().get('AUDUSD')
+    if aud:
+        try:base=engine.bridge.snapshot()
+        except (ValueError,OSError):base=None
+        out['pairs'].append(inspect_audusd(aud,base))
     import json,time
     from .market import market_state
     out['market_mode']=market_state(engine.store,time.time())
@@ -162,7 +168,7 @@ def portfolio():
         out['paper']=paper_report(engine.store,primary['account'],primary['server'])
     from .news_relevance import currencies
     out['classified_news']=[dict(n,currencies=currencies(n)) for n in json.loads(engine.store.get('news_cache','[]'))]
-    out['shadow']=report(engine.store,engine.bridges(),primary,{p['symbol']:p for p in out['pairs']},load_settings(),out['market_mode'])
+    out['shadow']=report(engine.store,{s:b for s,b in engine.bridges().items() if s!='AUDUSD'},primary,{p['symbol']:p for p in out['pairs'] if p['symbol']!='AUDUSD'},load_settings(),out['market_mode'])
     return out
 
 
@@ -235,7 +241,7 @@ def research(days:int=1,symbol:str='USDJPY'):
     import json,time
     state=get_state(engine.store)
     pair_state=state.get('pairs',{}).get(symbol,{})
-    if symbol not in ('USDJPY','MXNJPY','AUDJPY'):raise HTTPException(422,'Invalid symbol')
+    if symbol not in engine.bridges():raise HTTPException(422,'Invalid symbol')
     chart_bridge=engine.bridges()[symbol]
     if days not in (0,1,7,30,90):raise HTTPException(422,'Invalid range')
     from .pair_history import same_account,view
@@ -257,12 +263,14 @@ def research(days:int=1,symbol:str='USDJPY'):
     settings=load_settings()
     offset=chart_bridge.clock_offset(s['account']) if ready else None
     data=view(engine.store,s,symbol,days)
+    from .broker_evidence import audusd_carry
+    cv=audusd_carry(q,s) if symbol=='AUDUSD' else carry(q)
     return {'symbol':symbol,'feed_ready':ready,'pair_quote':{k:q[k] for k in ('bid','ask','spread_pips')} if ready else None,'clock_offset':offset,
         'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),
         'budget_breakdown':engine.store.budget_breakdown(now.strftime('%Y-%m'),settings.monthly_api_budget_jpy),
         'next_fundamental':next_fundamental(time.time()),
         'fundamental_monitor':dict({k:v for k,v in state.items() if k not in ('seen','pairs')},last_review_reasons=pair_state.get('review_reasons',[])),
-        'swap_view':swap_view(carry(q),settings.swing_days) if ready else {'verified':False,'reason':'通貨ペア未接続・相場情報古い'},
+        'swap_view':swap_view(cv,settings.swing_days) if ready else {'verified':False,'reason':'通貨ペア未接続・相場情報古い'},
         'pending_triggers':pair_state.get('pending',[]),'last_triggers':pair_state.get('last_triggers',[]),
         'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],
         'pair_samples':data['samples'],'pair_performance':data['performance'],'pair_trades':data['trades'],'history_at':data.get('history_at'),

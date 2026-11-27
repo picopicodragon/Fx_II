@@ -8,7 +8,8 @@ from .units import SYMBOLS
 def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
     schema=copy.deepcopy(SCHEMA)
     schema['properties']['signal']['enum']=['BUY','SELL','HOLD']
-    batch={'type':'object','additionalProperties':False,'required':list(SYMBOLS),'properties':{s:schema for s in SYMBOLS}}
+    symbols=tuple(SYMBOLS)+(('AUDUSD',) if 'AUDUSD' in evidence.get('pairs',{}) else ())
+    batch={'type':'object','additionalProperties':False,'required':list(symbols),'properties':{s:schema for s in symbols}}
     payload=dict(evidence)
     # Keep complete JSON; drop lowest-priority headlines before reserving.
     payload['headlines']=list(payload.get('headlines',[]))
@@ -25,10 +26,10 @@ def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
         if client is None:
             from openai import OpenAI
             client=OpenAI(timeout=25,max_retries=0)
-        response=client.responses.create(model=settings.model,instructions=SYSTEM+' Produce an independent fundamental decision for every requested symbol. Consider Banxico for MXN, RBA and China for AUD, Fed for USD and BOJ for all. HOLD where symbol-specific evidence is insufficient. Null prices mean unavailable; never invent live quotes. Closed-market decisions are reference only. Return only the three requested objects.',input=data,temperature=.1,max_output_tokens=1200,store=False,text={'format':{'type':'json_schema','name':'fxii_three_fundamentals','strict':True,'schema':batch}})
+        response=client.responses.create(model=settings.model,instructions=SYSTEM+' Produce an independent fundamental decision for every requested symbol. Consider Banxico for MXN, RBA and China for AUD, Fed for USD and BOJ for JPY pairs; AUDUSD is AUD against USD, not JPY. HOLD where symbol-specific evidence is insufficient. Null prices mean unavailable; never invent live quotes. Closed-market decisions are reference only. Return only the requested objects.',input=data,temperature=.1,max_output_tokens=1600 if len(symbols)==4 else 1200,store=False,text={'format':{'type':'json_schema','name':'fxii_three_fundamentals','strict':True,'schema':batch}})
         if response.status!='completed':raise ValueError('Incomplete batch response')
         result=json.loads(response.output_text)
-        if set(result)!=set(SYMBOLS):raise ValueError('Unexpected batch symbols')
+        if set(result)!=set(symbols):raise ValueError('Unexpected batch symbols')
         for s,v in result.items():
             if set(v)!=set(schema['required']) or v['signal'] not in ('BUY','SELL','HOLD') or type(v['confidence']) not in (int,float) or not math.isfinite(v['confidence']) or not 0<=v['confidence']<=1 or not isinstance(v['reason'],str) or not isinstance(v['risk_flags'],list) or not all(isinstance(x,str) for x in v['risk_flags']):raise ValueError('Invalid batch decision '+s)
         u=response.usage

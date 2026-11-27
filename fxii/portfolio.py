@@ -4,7 +4,7 @@ from .bridge import Bridge,rows,STATE_FIELDS,FLOATS,INTS
 from .units import contract,SYMBOLS
 from .monitor import carry,metrics,FRAMES
 from .config import shared
-RISK_PCT={'USDJPY':1.0,'MXNJPY':.5,'AUDJPY':1.0}
+RISK_PCT={'USDJPY':1.0,'MXNJPY':.5,'AUDJPY':1.0,'AUDUSD':1.0}
 PORTFOLIO_CAP=3.0
 
 class Observer(Bridge):

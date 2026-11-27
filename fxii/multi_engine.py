@@ -22,7 +22,11 @@ def decision_key(kind,symbol):return kind if symbol=='USDJPY' else kind+':'+symb
 
 class MultiEngine(Engine):
     def bridges(self):
-        return {'USDJPY':self.bridge,**{s:Observer(s,self.bridge.path/'observe'/s) for s in SYMBOLS if s!='USDJPY'}}
+        out={'USDJPY':self.bridge,**{s:Observer(s,self.bridge.path/'observe'/s) for s in SYMBOLS if s!='USDJPY'}}
+        from .broker_evidence import AUDUSDObserver
+        path=self.bridge.path/'observe'/'AUDUSD'
+        if (path/'state.csv').is_file():out['AUDUSD']=AUDUSDObserver(path)
+        return out
     def _queue(self,*a,**kw):raise RuntimeError('v0.3.0 observation mode: execution disabled')
     def manual(self,*a,**kw):raise RuntimeError('v0.3.0 observation mode: manual orders disabled')
     def _maybe_order(self,*a,**kw):return None
@@ -43,7 +47,8 @@ class MultiEngine(Engine):
         try:s=self.bridge.snapshot()
         except (ValueError,OSError):s=None
         if not s or s.get('age_seconds',999)>35:return None,{}
-        pairs={k:inspect(b,s['account'],s['server']) for k,b in self.bridges().items()}
+        from .broker_evidence import inspect_audusd
+        pairs={k:(inspect_audusd(b,s) if k=='AUDUSD' else inspect(b,s['account'],s['server'])) for k,b in self.bridges().items()}
         return s,pairs
     def _schedule(self):
         from .market import market_state,trading,record_health,reason as market_reason
@@ -96,7 +101,7 @@ class MultiEngine(Engine):
             current={tf:states(m,old.get(tf,{})) for tf,m in p['frames'].items()}
             q=p['quote'];m=p['frames']['M5']
             current['LIVE']=live_state((q['bid']+q['ask'])/2,m['close'],m,settings.rapid_move_pct)
-            current['SWAP']={k:('PLUS' if p['carry'][k]>0 else 'MINUS' if p['carry'][k]<0 else 'ZERO') for k in ('buy_per_lot_day','sell_per_lot_day')}
+            current['SWAP']={k:('UNKNOWN' if not p['carry'].get('verified') or p.get('swap_diagnostic',{}).get('zero_unverified') else 'PLUS' if p['carry'][k]>0 else 'MINUS' if p['carry'][k]<0 else 'ZERO') for k in ('buy_per_lot_day','sell_per_lot_day')}
             pending=[e for e in x.get('pending',[]) if now-e['at']<3600]
             for tf,new in current.items():
                 pending.extend(dict(frame=tf,at=now,**e) for e in transitions(old.get(tf,{}),new))
@@ -113,10 +118,11 @@ class MultiEngine(Engine):
         if not primary:return
         state=get_state(self.store)
         if state.get('account')!=primary['account'] or state.get('server')!=primary['server']:return
-        for symbol in SYMBOLS:
+        for symbol in tuple(pairs):
             # Recheck every pair after previous network call.
             primary,pairs=self.collect()
             if not primary or state.get('account')!=primary['account'] or state.get('server')!=primary['server']:return
+            if symbol not in pairs:continue
             p=pairs[symbol];x=state.get('pairs',{}).get(symbol,{})
             from .next_policy import meaningful,cooldown
             pending=meaningful(x.get('pending',[]))
@@ -138,7 +144,7 @@ class MultiEngine(Engine):
         unique={}
         from .news_relevance import currencies
         for a in pending+articles:unique.setdefault(a['title'].casefold(),dict(a,currencies=currencies(a)))
-        evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=p['carry'],feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official','currencies') if k in a} for a in unique.values()])
+        evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official','currencies') if k in a} for a in unique.values()])
         if reason!='manual':
             state.update(attempted(state,now,reason))
             if reason=='preopen':state['preopen_day']=datetime.now(JST).date().isoformat()
@@ -159,7 +165,7 @@ class MultiEngine(Engine):
         sent={a['title'].casefold() for a in submitted['headlines']}
         state['pending']={k:a for k,a in state.get('pending',{}).items() if a['title'].casefold() not in sent}
         save_state(self.store,state)
-        self.store.event('INFO','multi_fundamental','3-pair '+reason+' complete; one shared API request')
+        self.store.event('INFO','multi_fundamental',str(len(results))+'-pair '+reason+' complete; one shared API request')
         return results
     def technical_pair(self,primary,p,symbol,pending,fund,client=None):
         settings=load_settings()
@@ -187,6 +193,7 @@ class MultiEngine(Engine):
             x=state.get('pairs',{}).get(symbol,{})
             fund=x.get('fundamental')
             if not fund or time.time()-fund['at']>MAX_AGE:raise ValueError('Fresh pair fundamental required')
+            if time.time()-x.get('last_technical',0)<60:raise ValueError('Recent analysis; duplicate suppressed')
             result=self.technical_pair(primary,pairs[symbol],symbol,[],fund,client)
             x['technical']=dict(signal=result['signal'],confidence=result['confidence'],suggested_leverage=result.get('suggested_leverage'),at=time.time())
             x['last_technical']=time.time();save_state(self.store,state)

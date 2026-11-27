@@ -11,6 +11,7 @@ KEY='paper_enabled_v1'
 
 def tick(engine,primary,pairs,state,settings,mode):
     store=engine.store
+    pairs={s:p for s,p in pairs.items() if s!='AUDUSD'}
     if not primary or primary.get('demo')!=1:return
     account,server=primary['account'],primary['server']
     current=report(store,account,server)

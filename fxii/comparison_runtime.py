@@ -25,7 +25,7 @@ def tick(engine,primary,pairs,state,settings,mode):
         with store.connect() as db:
             if not db.execute('SELECT 1 FROM comparison_positions WHERE closed IS NULL LIMIT 1').fetchone():return
     mark,entry=feeds(engine,primary);candidates={}
-    if (state.get('account'),state.get('server'))==(primary['account'],primary['server']) and all(p.get('ready') and not p.get('positions') for p in pairs.values()):
+    if (state.get('account'),state.get('server'))==(primary['account'],primary['server']) and all(not p.get('positions') for p in pairs.values()):
         for sym,p in pairs.items():
             if not p.get('ready') or p.get('swap_diagnostic',{}).get('zero_unverified'):continue
             x=state.get('pairs',{}).get(sym,{})
@@ -43,7 +43,11 @@ def tick(engine,primary,pairs,state,settings,mode):
                 candidates[sym]=dict(id=d['id'],side=side,fund_side=f['signal'],confidence=min(t['confidence'],f['confidence']),atr=h['atr'],advisory=t.get('suggested_leverage'),at=t['at'],fund_at=f['at'],consistent=consistent,dynamic_cap=1 if max(h['atr_ratio'],m['atr_ratio'])>1.5 else 2)
             except (ValueError,KeyError,TypeError):continue
     # B books remain blocked until AUDUSD analysis is available; do not compare incomplete universes.
-    if 'AUDUSD' not in state.get('pairs',{}):entry.pop('AUDUSD',None)
+    now=time.time()
+    for sym in tuple(entry):
+        x=state.get('pairs',{}).get(sym,{})
+        t=x.get('technical') or {};f=x.get('fundamental') or {}
+        if not pairs.get(sym,{}).get('ready') or not all(0<=now-d.get('at',0)<=7200 for d in (t,f)):entry.pop(sym,None)
     cycle(engine.store,primary['account'],primary['server'],mark,candidates,settings,mode,enabled=enabled,demo=True,entry_quotes=entry)
 
 def view(engine,primary):

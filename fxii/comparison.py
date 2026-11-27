@@ -64,6 +64,7 @@ def cycle(store,account,server,quotes,candidates,settings,mode,*,enabled,demo,no
                     q=(entry_quotes if entry_quotes is not None else quotes)[sym];q.validate()
                     s=snapshot(db,*key,quotes)
                     equity=capital+s['realized']+s['floating']
+                    if equity<=daily*(1-min(3,settings.daily_loss_limit_pct)/100) or equity<=high*(1-min(8,settings.max_drawdown_pct)/100):continue
                     if db.execute('SELECT 1 FROM comparison_positions WHERE account=? AND server=? AND book=? AND symbol=? AND decision_id=?',(*key,sym,d['id'])).fetchone():continue
                     last=db.execute('SELECT MAX(opened) FROM comparison_positions WHERE account=? AND server=? AND book=? AND symbol=?',(*key,sym)).fetchone()[0]
                     l=Limits(equity,equity-s['margin'],equity-s['margin'],daily,high,gross=s['gross'],stop_risk=s['risk'],positions=len(s['rows']),symbol_positions=sum(r['symbol']==sym for r in s['rows']),minutes_since_trade=(now-last)/60 if last else 1440,leverage_cap=min(settings.portfolio_leverage_cap,d.get('dynamic_cap',2)),risk_cap=settings.risk_per_trade_pct/100,currency_gross=max(s['currency'].get(sym[:3],0),s['currency'].get(sym[3:],0)))
