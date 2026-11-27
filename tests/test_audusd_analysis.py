@@ -25,3 +25,24 @@ def test_audusd_swap_conversion():
     assert x['verified'] and x['buy_per_lot_day']==159
     assert abs(x['sell_per_lot_day']+318.01)<1e-6
     assert not x['settlement_verified']
+
+def test_audusd_research_endpoint(system):
+    from fastapi.testclient import TestClient
+    from fxii import webapp
+    from fxii.bridge import STATE_FIELDS
+    from fxii.multi_engine import MultiEngine
+    import pytest
+    store,b,s=system
+    p=b.path/'observe'/'AUDUSD';p.mkdir(parents=True)
+    q=dict(s,symbol='AUDUSD',digits=5,point=.00001,bid=.66,ask=.66005,tick_value=150,tick_size=.00001,tick_price_size=.00001,trade_allowed=0)
+    (p/'state.csv').write_text('|'.join(str(q[k]) for k in STATE_FIELDS)+'\n')
+    (p/'positions.csv').write_text('')
+    old=webapp.engine;webapp.engine=MultiEngine(store,b)
+    try:
+        client=TestClient(webapp.app,base_url='http://127.0.0.1:8765')
+        headers={'X-FXII-Token':client.get('/api/bootstrap').json()['token']}
+        r=client.get('/api/research?symbol=AUDUSD',headers=headers)
+        assert r.status_code==200
+        assert r.json()['feed_ready']
+        assert r.json()['pair_quote']['spread_pips']==pytest.approx(.5)
+    finally:webapp.engine=old

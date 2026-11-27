@@ -46,6 +46,7 @@ class AUDUSDObserver(Observer):
         if not all(math.isfinite(q[k]) for k in FLOATS) or q['symbol']!='AUDUSD' or q['demo']!=1 or q['currency']!='JPY' or q['magic']!=260112 or q['trade_allowed']!=0 or not 0<q['bid']<q['ask'] or q['quote_epoch']<0:raise ValueError('Invalid AUDUSD envelope')
         q['age_seconds']=max(0,time.time()-p.stat().st_mtime)
         q['quote_age_seconds']=q['age_seconds']+q['quote_epoch']
+        q['spread_pips']=(q['ask']-q['bid'])/.0001
         return q
     def write_command(self,*a,**kw):raise RuntimeError('Read-only AUDUSD')
     def token(self):raise RuntimeError('Read-only AUDUSD')
