@@ -3,6 +3,7 @@ import math,time,json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from .execution_plan import Limits,plan
+from .config import load_settings
 JST=ZoneInfo('Asia/Tokyo')
 BOOKS={f'{group}-{capital//1000}':(capital,('USDJPY','MXNJPY',last)) for group,last in [('A','AUDJPY'),('B','AUDUSD')] for capital in (150000,100000)}
 def snapshot(db,account,server,book,quotes):
@@ -90,5 +91,12 @@ def report(store,account,server,quotes=None):
             if b:
                 api=db.execute('SELECT COALESCE(SUM(COALESCE(actual_jpy,reserve_jpy)),0) FROM ledger WHERE at>=?',(b['started'],)).fetchone()[0]
                 data['shared_api_cost_jpy']=api
+                settings=load_settings()
+                infra=settings.infrastructure_monthly_jpy*max(0,time.time()-b['started'])/(30*86400)
+                data['estimated_infrastructure_jpy']=infra
+                data['price_pnl_less_full_shared_cost_jpy']=pnl-api-infra
+                data['cost_basis']='Each alternative book bears full shared cost independently; excludes unverified swap and commission'
+            data['return_pct_price_only']=100*(data['equity_price_only']/capital-1) if data['equity_price_only'] is not None else None
+            data['drawdown_pct_price_only']=100*max(0,1-data['equity_price_only']/b['high_water']) if b and b['high_water']>0 and data['equity_price_only'] is not None else None
             out.append(data)
     return dict(mode='comparison_paper_only',execution_enabled=False,books=out)

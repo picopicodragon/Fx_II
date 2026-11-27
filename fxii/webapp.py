@@ -162,6 +162,8 @@ def portfolio():
     from .comparison_runtime import view as comparison_view
     out['comparison_enabled']=engine.store.get('comparison_enabled_v1')=='true'
     out['comparison']=comparison_view(engine,primary)
+    from .demo_transport import status as demo_status
+    out['demo_preflight']=demo_status(engine,primary)
     out['paper_block']=engine.store.get('paper_block_v1','')
     if primary:
         from .paper_broker import report as paper_report
