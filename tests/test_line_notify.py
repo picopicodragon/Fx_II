@@ -51,6 +51,7 @@ def test_daily_limit(system,monkeypatch):
 
 def test_disabled_no_queue(system,monkeypatch):
     monkeypatch.delenv('LINE_ACCESS_TOKEN',raising=False)
+    monkeypatch.setenv('GMAIL_ENABLED','false')
     store,_,_=system
     store.event('ERROR','loop','test')
     assert status(store)['counts']=={}

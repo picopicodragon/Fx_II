@@ -6,6 +6,14 @@ from fxii.store import Store
 from fxii.bridge import Bridge, STATE_FIELDS
 
 
+@pytest.fixture(autouse=True)
+def isolated_notification_environment(monkeypatch):
+    # Never let workstation credentials alter test behavior or send real mail.
+    for key in ('LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','GMAIL_ENABLED',
+                'GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','GMAIL_SMTP_HOST','GMAIL_SMTP_PORT'):
+        monkeypatch.delenv(key,raising=False)
+
+
 @pytest.fixture
 def system(tmp_path, monkeypatch):
     home=tmp_path/'home'; bridge=tmp_path/'shared'
