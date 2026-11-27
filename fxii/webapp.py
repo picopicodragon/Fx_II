@@ -61,6 +61,10 @@ def ui_bootstrap(request:Request):
     return {'token':(home()/'ui_token.txt').read_text(encoding='ascii').strip()}
 
 
+def sse_frame(event,payload):
+    import json
+    return 'event: '+event+'\ndata: '+json.dumps(payload,separators=(',',':'))+'\n\n'
+
 @app.get('/api/stream',dependencies=[Depends(auth)])
 async def stream(request:Request):
     import asyncio,json,time
@@ -83,10 +87,10 @@ async def stream(request:Request):
             try:r=await run_in_threadpool(revision)
             except Exception:r=None
             if r is not None and (r!=last or now-beat>=15):
-                yield 'event: refresh\\ndata: '+json.dumps({'at':time.time()})+'\\n\\n'
+                yield sse_frame('refresh',{'at':time.time()})
                 last=r;beat=now
             elif now-beat>=15:
-                yield 'event: degraded\\ndata: {}\\n\\n';beat=now
+                yield sse_frame('degraded',{})
             await asyncio.sleep(5)
     return StreamingResponse(events(),media_type='text/event-stream',headers={'X-Accel-Buffering':'no','Cache-Control':'no-store'})
 

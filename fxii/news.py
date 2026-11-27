@@ -47,7 +47,13 @@ def fetch(urls):
                 # URL only shown to user; never fetched by Fx_II.
                 entries.append(dict(source=urlparse(url).hostname,title=title,summary=summary[:180],url=link[:400],at=date))
         except Exception as exc:
-            errors.append(f'{urlparse(url).hostname}: {type(exc).__name__}: {exc}')
+            from urllib.error import HTTPError
+            if isinstance(exc,HTTPError):
+                retry=exc.headers.get('Retry-After','') if exc.headers else ''
+                try:delay=max(0,int(retry))
+                except ValueError:delay=max(0,int(_date(retry)-time.time())) if retry else 0
+                errors.append(f'{urlparse(url).hostname}: HTTP {exc.code} retry_after={delay}')
+            else:errors.append(f'{urlparse(url).hostname}: {type(exc).__name__}')
     result={}
     for e in sorted(entries,key=lambda r:r['at'],reverse=True):result.setdefault(e['title'].casefold(),e)
     return list(result.values())[:20],errors
@@ -70,7 +76,9 @@ def fetch_controlled(store,urls,now=None,fetcher=None):
         entries.extend(a);errors.extend(e)
         if e:
             count=min(6,x.get('failures',0)+1)
-            x.update(failures=count,until=now+min(21600,(900 if any('429' in v for v in e) else 300)*2**(count-1)))
+            delay=min(21600,(900 if any('429' in v for v in e) else 300)*2**(count-1))
+            retry=max([int(m.group(1)) for v in e for m in re.finditer(r'retry_after=(\d+)',v)] or [0])
+            x.update(failures=count,until=now+max(delay,retry))
         else:x.update(failures=0,until=0)
         store.set('rss_backoff_v1',json.dumps(state))
     unique={}

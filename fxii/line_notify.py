@@ -28,6 +28,10 @@ def config():
     if any(c.isspace() for c in token):return None,'LINE_ACCESS_TOKEN の形式不正'
     return (token,user,url),None
 
+def recipient_binding(cfg):
+    # Keep existing binding format compatible with the deployed database.
+    return hashlib.sha256((cfg[0]+'\\0'+cfg[1]).encode()).hexdigest()
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
@@ -50,7 +54,7 @@ def push(cfg,text,retry_key):
 
 def safe_text(text):
     text=str(text)
-    for key in ('LINE_ACCESS_TOKEN','LINE_USER_ID','OPENAI_API_KEY'):
+    for key in ('LINE_ACCESS_TOKEN','LINE_USER_ID','OPENAI_API_KEY','GMAIL_APP_PASSWORD','GMAIL_USER','GMAIL_TO'):
         value=os.environ.get(key,'')
         if value:text=text.replace(value,'[非表示]')
     text=re.sub(r'(?i)Bearer\s+\S+','Bearer [非表示]',text)
@@ -59,7 +63,7 @@ def safe_text(text):
 
 def event_notice(level,kind,message):
     # Keep ordinary periodic analysis and raw indicator transitions local.
-    if kind=='line':return None
+    if kind in ('line','gmail','notification'):return None
     if level in ('WARN','WARNING','ERROR','CRITICAL'):
         # Never forward raw exceptions / URLs / credential-bearing messages.
         sym=next((s for s in ('USDJPY','MXNJPY','AUDJPY') if str(message).startswith(s+':')), '')
@@ -75,7 +79,7 @@ def enqueue(db,category,key,text,now=None,force=False):
     cfg,_=config()
     if cfg is None:return False
     db.execute('CREATE TABLE IF NOT EXISTS line_binding (outbox_id INTEGER PRIMARY KEY,recipient TEXT NOT NULL)')
-    binding=hashlib.sha256((cfg[0]+'\\0'+cfg[1]).encode()).hexdigest()
+    binding=recipient_binding(cfg)
     if not force:
         if db.execute('SELECT 1 FROM line_outbox WHERE fingerprint=? AND created>?',(fp,now-COOLDOWN)).fetchone():return False
     db.execute('INSERT INTO line_outbox(created,fingerprint,body,retry_key,status,next_at,attempts) VALUES(?,?,?,?,?,?,0)',(now,fp,'【Fx_II '+category+'】\n'+datetime.fromtimestamp(now,JST).strftime('%Y/%m/%d %H:%M JST')+'\n'+safe_text(text),str(uuid.uuid4()),'pending',now))
@@ -247,7 +251,7 @@ def _tick(store,send,now,reader):
         if provider_block(p,now):return
         d,m,t,n=quota_counts(db,day)
         db.execute('CREATE TABLE IF NOT EXISTS line_binding (outbox_id INTEGER PRIMARY KEY,recipient TEXT NOT NULL)')
-        binding=hashlib.sha256((cfg[0]+'\\0'+cfg[1]).encode()).hexdigest()
+        binding=recipient_binding(cfg)
         db.execute("UPDATE line_outbox SET status='expired',detail='旧通知方式または送信先変更' WHERE status='pending' AND id NOT IN (SELECT outbox_id FROM line_binding WHERE recipient=?)",(binding,))
         row=None
         for candidate in db.execute("SELECT * FROM line_outbox WHERE status='pending' AND next_at<=? ORDER BY CASE WHEN body LIKE '【Fx_II 警告・異常】%' THEN 0 ELSE 1 END,id",(now,)):
@@ -263,7 +267,7 @@ def _tick(store,send,now,reader):
     finish(store,row,result,now,False,p,day)
 
 class Worker:
-    def __init__(self,store):self.store=store;self.stop_event=threading.Event();self.thread=None
+    def __init__(self,store):self.store=store;self.stop_event=threading.Event();self.thread=None;self.last_error=None;self.last_error_at=0
     def start(self):
         if self.thread and self.thread.is_alive():return
         self.stop_event.clear()
@@ -280,9 +284,15 @@ class Worker:
                 s=status(self.store)
                 reason=s['provider'].get('blocked') or ('Fx_II LINE日間上限' if s['daily_used']>=s['daily_limit'] else 'Fx_II LINE月間上限' if s['monthly_used']>=s['monthly_limit'] else 'LINE送信失敗' if (s.get('last') or {}).get('status')=='failed' else None)
                 if reason:
-                    with SEND_LOCK:fallback(self.store,reason)
-            except Exception:
-                # Never log raw transport exceptions or re-enqueue a LINE failure.
-                try:self.store.event('WARN','line','LINE worker error; inspect notification status')
-                except Exception:pass
+                    if SEND_LOCK.acquire(blocking=False):
+                        try:fallback(self.store,reason)
+                        finally:SEND_LOCK.release()
+                self.last_error=None
+            except Exception as ex:
+                # Log exception class only, no raw credential-bearing text.
+                kind=type(ex).__name__;now=time.time()
+                if kind!=self.last_error or now-self.last_error_at>=900:
+                    self.last_error=kind;self.last_error_at=now
+                    try:self.store.event('WARN','line','Notification worker error: '+kind)
+                    except Exception:pass
             self.stop_event.wait(15)

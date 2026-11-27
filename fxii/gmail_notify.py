@@ -59,28 +59,29 @@ def deliver(store,kind,rows,reason,transport=send,now=None):
         except Exception:result='unknown'
         with store.connect() as db:
             db.execute('UPDATE gmail_log SET status=?,detail=? WHERE id=?',(result,reason,ident))
-            if result=='accepted':
-                for r in rows:db.execute("UPDATE line_outbox SET status='gmail_accepted',detail='Gmail SMTP受理' WHERE id=? AND status IN ('pending','failed')",(r['id'],))
+            if result in ('accepted','unknown'):
+                for r in rows:db.execute("UPDATE line_outbox SET status=?,detail=? WHERE id=? AND status IN ('pending','failed')",('gmail_accepted' if result=='accepted' else 'gmail_unknown','Gmail SMTP受理' if result=='accepted' else 'Gmail結果不明・自動再送停止',r['id']))
         return dict(status=result,detail='SMTP受理。端末受信を確認' if result=='accepted' else 'Gmail送信結果 '+result)
 
 def fallback(store,reason,now=None,transport=send):
     if config() is None:return
     now=time.time() if now is None else now
-    from .line_notify import config as lc
-    c=lc()
+    from .line_notify import config as lc,recipient_binding
+    c,_=lc()
     # Never forward legacy or recipient-changed pending data.
     if c is None:return
-    binding=hashlib.sha256((c[0]+'\0'+c[1]).encode()).hexdigest()
+    binding=recipient_binding(c)
     with store.connect() as db:
         schema(db)
         db.execute('CREATE TABLE IF NOT EXISTS line_binding (outbox_id INTEGER PRIMARY KEY,recipient TEXT NOT NULL)')
         rows=[dict(r) for r in db.execute("""SELECT o.* FROM line_outbox o JOIN line_binding b ON b.outbox_id=o.id
             WHERE b.recipient=? AND o.created>=? AND o.fingerprint<>? AND o.status IN ('pending','failed')
-            AND (o.attempts=0 OR (o.status='failed' AND o.detail LIKE 'HTTP %'))
+            AND (o.attempts=0 OR (o.status='failed' AND o.attempts=1 AND (o.detail IN ('HTTP 400','HTTP 401','HTTP 403','HTTP 404','HTTP 413','HTTP 415','HTTP 422','HTTP 429') OR o.detail LIKE 'HTTP 429 %')))
             AND NOT EXISTS(SELECT 1 FROM gmail_items g WHERE g.outbox_id=o.id)
             ORDER BY CASE WHEN o.body LIKE '【Fx_II 警告・異常】%' THEN 0 ELSE 1 END,o.id LIMIT 10""",(binding,now-3600,hashlib.sha256(b'manual-test').hexdigest()))]
         if not rows:return
         warning=rows[0]['body'].startswith('【Fx_II 警告・異常】')
         last=db.execute("SELECT MAX(at) FROM gmail_log WHERE kind!='test'").fetchone()[0] or 0
         if now-last<(60 if warning else 1800):return
+        if warning:rows=[r for r in rows if r['body'].startswith('【Fx_II 警告・異常】')]
     return deliver(store,'fallback',rows,reason,transport,now)
