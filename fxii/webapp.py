@@ -153,6 +153,7 @@ def portfolio():
     from .broker_evidence import diagnostics
     out['broker_evidence']=diagnostics(engine)
     out['paper_enabled']=engine.store.get('paper_enabled_v1')=='true'
+    out['paper_block']=engine.store.get('paper_block_v1','')
     if primary:
         from .paper_broker import report as paper_report
         out['paper']=paper_report(engine.store,primary['account'],primary['server'])

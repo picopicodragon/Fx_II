@@ -1,5 +1,6 @@
 """Local resource observation; missing sensors are unknown, never zero."""
 import time,threading,shutil
+from .windows_sensors import storage
 from .config import home
 class ResourceWorker:
     def __init__(self,store):self.store=store;self.stop_event=threading.Event();self.thread=None
@@ -13,10 +14,14 @@ class ResourceWorker:
         try:import psutil
         except ImportError:return
         psutil.cpu_percent();proc=psutil.Process();proc.cpu_percent()
+        sensors={};last_probe=0
         while not self.stop_event.wait(60):
             try:
                 mem=psutil.virtual_memory();disk=shutil.disk_usage(home());net=psutil.net_io_counters()
                 x=dict(at=time.time(),cpu_pct=psutil.cpu_percent(),process_cpu_pct=proc.cpu_percent()/max(1,psutil.cpu_count() or 1),ram_pct=mem.percent,process_ram_bytes=proc.memory_info().rss,disk_pct=100*disk.used/disk.total,network_sent=net.bytes_sent,network_received=net.bytes_recv,cpu_temp_c=None,ssd_temp_c=None,fan_rpm=None)
+                if time.monotonic()-last_probe>=300 or not sensors:
+                    sensors=storage();last_probe=time.monotonic()
+                x.update(sensors)
                 x['processes']={}
                 for p in psutil.process_iter(['name','memory_info']):
                     name=(p.info['name'] or '').lower()

@@ -1,11 +1,12 @@
 """Read-only broker margin evidence and optional AUDUSD diagnostic feed."""
 import math,time
 from .bridge import Bridge, rows, STATE_FIELDS,FLOATS,INTS
-from .execution_plan import Contract
+from .execution_plan import Contract, positive, nonnegative
 
 def margin(bridge,q,now=None):
     now=time.time() if now is None else now
     path=bridge.path/'margin.csv'
+    if not path.is_file():raise ValueError('Margin evidence unavailable')
     if now-path.stat().st_mtime>35 or path.stat().st_mtime>now+5:raise ValueError('Stale margin file')
     rr=rows(path)
     if len(rr)!=1 or len(rr[0])!=14:raise ValueError('Invalid margin evidence')
@@ -60,3 +61,24 @@ def diagnostics(engine):
             out[symbol]=dict(ready=True,bid=c.bid,ask=c.ask,margin_per_lot_jpy=c.margin_per_lot_jpy,conversion=c.quote_to_jpy,quote_age=c.quote_age)
         except (ValueError,OSError,KeyError,TypeError,OverflowError) as ex:out[symbol]=dict(ready=False,reason=str(ex))
     return out
+
+
+class MarkQuote:
+    """Independent quote validation for paper exits; margin cannot block protection."""
+    def __init__(self,q,usd=None):
+        self.symbol=q['symbol'];self.bid=q['bid'];self.ask=q['ask'];self.size=q['contract_size']
+        self.age=q['age_seconds'];self.quote_age=q['quote_age_seconds']
+        self.tick=q['tick_price_size'];self.tick_value=q['tick_value']
+        self.quote_to_jpy=1.;self.conversion_age=0.
+        if q.get('demo')!=1 or q.get('currency')!='JPY':raise ValueError('Wrong account currency or type')
+        if self.symbol=='AUDUSD':
+            if not usd or (usd['account'],usd['server'],usd['symbol'],usd['demo'])!=(q['account'],q['server'],'USDJPY',1) or usd['age_seconds']>35:raise ValueError('USD conversion unavailable')
+            self.quote_to_jpy=usd['ask'];self.conversion_age=usd['quote_age_seconds']
+        self.validate()
+    def validate(self):
+        from .execution_plan import CAPS
+        if self.symbol not in CAPS:raise ValueError('Unsupported symbol')
+        for n in (self.bid,self.ask,self.size,self.tick,self.tick_value,self.quote_to_jpy):positive(n)
+        for n in (self.age,self.quote_age,self.conversion_age):nonnegative(n)
+        if self.age>35 or max(self.quote_age,self.conversion_age)>120 or self.ask<=self.bid:raise ValueError('Stale or invalid exit quote')
+        if not math.isclose(self.tick_value,self.size*self.tick*self.quote_to_jpy,rel_tol=.02):raise ValueError('Tick value mismatch')
