@@ -50,6 +50,7 @@ def report(store,bridges,primary,pairs,settings,market):
     try:
         quotes={s:b.snapshot() for s,b in bridges.items()}
         if any(not p['ready'] for p in pairs.values()):raise ValueError('Incomplete portfolio evidence')
+        if any(not q or q['account']!=primary['account'] or q['server']!=primary['server'] or q['age_seconds']>35 or q['quote_age_seconds']>120 for q in quotes.values()):raise ValueError('Portfolio snapshots stale or mismatched')
         positions=[pos for p in pairs.values() for pos in p['positions']]
         used=exposure(positions,quotes);out['exposure']=used
         # Baseline explicitly anchored to first preview, not historical demo trades.
@@ -71,6 +72,7 @@ def report(store,bridges,primary,pairs,settings,market):
                     import time
                     tech=p.get('technical') or {};fund=p.get('fundamental') or {}
                     if time.time()-tech.get('at',0)>7200 or time.time()-fund.get('at',0)>7200 or fund.get('signal')!=side or tech.get('confidence',0)<settings.min_confidence:raise ValueError('Fresh aligned decisions required')
+                    if tech.get('suggested_leverage') is None:raise ValueError('Advisory leverage not yet available')
                     r['pairs'][s]=preview(quotes[s],p['frames']['H1']['atr'],side,equity,settings,used,primary['free_margin'],market,tech.get('suggested_leverage'))
                 except (ValueError,KeyError,TypeError) as ex:r['pairs'][s]={'blocked':str(ex)}
             out['comparison'].append(r)

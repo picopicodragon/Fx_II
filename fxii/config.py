@@ -75,7 +75,7 @@ class Settings(BaseModel):
                 if len(x) != 5 or x[2] != ':' or not x[:2].isdigit() or not x[3:].isdigit() or int(x[:2]) > 23 or int(x[3:]) > 59:
                     raise ValueError("Invalid HH:MM schedule")
         if not all(url.startswith('https://') and any(url.startswith(p) for p in (
-            'https://www.federalreserve.gov/', 'https://www.boj.or.jp/', 'https://news.google.com/')) for url in self.rss_urls):
+            'https://www.federalreserve.gov/', 'https://www.boj.or.jp/', 'https://news.google.com/', 'https://www.rba.gov.au/', 'https://www.bls.gov/', 'https://www.banxico.org.mx/', 'https://www.abs.gov.au/', 'https://www.inegi.org.mx/', 'https://en.www.inegi.org.mx/')) for url in self.rss_urls):
             raise ValueError("RSS feeds must use the approved HTTPS hosts")
         return self
 

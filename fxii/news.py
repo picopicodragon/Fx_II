@@ -10,8 +10,8 @@ from html import unescape
 from urllib.parse import urlparse
 
 
-OFFICIAL_FEEDS=('https://www.rba.gov.au/rss/rss-cb-media-releases.xml','https://www.bls.gov/feed/bls_latest.rss')
-HOSTS={'www.boj.or.jp','www.federalreserve.gov','news.google.com','www.rba.gov.au','www.bls.gov'}
+OFFICIAL_FEEDS=('https://www.rba.gov.au/rss/rss-cb-media-releases.xml','https://www.bls.gov/feed/bls_latest.rss','https://www.banxico.org.mx/rsscb/rss?BMXC_canal=tasObj&BMXC_idioma=en','https://www.abs.gov.au/websitedbs/d3310114.nsf/Home/rss/$file/abs_rss.xml')
+HOSTS={'www.boj.or.jp','www.federalreserve.gov','news.google.com','www.rba.gov.au','www.bls.gov','www.banxico.org.mx','www.abs.gov.au','www.inegi.org.mx','en.www.inegi.org.mx'}
 
 def approved(url):
     p=urlparse(url)
@@ -46,6 +46,7 @@ def fetch(urls):
                 raw=conn.read(500001)
             if len(raw)>500000:raise ValueError('Oversize feed')
             root=ET.fromstring(raw)
+            if root.tag.split('}')[-1].lower() not in ('rss','rdf','feed'):raise ValueError('Unexpected feed format')
             # RSS 2, RSS 1/RDF (RBA), Atom; use local tag names.
             for item in (x for x in root.iter() if x.tag.split('}')[-1] in ('item','entry')):
                 fields={x.tag.split('}')[-1]:x for x in item}

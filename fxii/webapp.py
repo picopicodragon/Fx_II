@@ -168,6 +168,17 @@ def shadow_baseline():
         return {'initialized':True}
 
 
+@app.post('/api/market/closures',dependencies=[Depends(auth)])
+def market_closures(body:dict):
+    import json,math
+    rows=body.get('closures')
+    if not isinstance(rows,list) or len(rows)>100:raise HTTPException(422,'Invalid closures')
+    for r in rows:
+        if not isinstance(r,dict) or set(r)!= {'start','end'} or any(type(r[k]) not in (int,float) or not math.isfinite(r[k]) for k in ('start','end')) or not 0<r['end']-r['start']<=14*86400:raise HTTPException(422,'Invalid UTC closure interval')
+    engine.store.set('market_closures_v1',json.dumps(rows))
+    return {'count':len(rows)}
+
+
 @app.get('/api/resources',dependencies=[Depends(auth)])
 def resource_history():
     import json,time

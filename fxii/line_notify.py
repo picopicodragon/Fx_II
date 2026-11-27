@@ -268,7 +268,7 @@ def _tick(store,send,now,reader):
             row=candidate;break
         if row is None:return
         if row['attempts']==0 and category=='normal' and row['fingerprint']!=hashlib.sha256(b'manual-test').hexdigest() and now-row['created']>=60:
-            members=[r for r in db.execute("SELECT * FROM line_outbox WHERE status='pending' AND attempts=0 AND next_at<=? AND id<>? AND body NOT LIKE '【Fx_II 警告・異常】%' AND fingerprint<>? ORDER BY id LIMIT 4",(now,row['id'],hashlib.sha256(b'manual-test').hexdigest()))]
+            members=[r for r in db.execute("SELECT * FROM line_outbox WHERE status='pending' AND attempts=0 AND next_at<=? AND id<>? AND body NOT LIKE '【Fx_II 警告・異常】%' AND fingerprint<>? AND id IN (SELECT outbox_id FROM line_binding WHERE recipient=?) AND id NOT IN (SELECT outbox_id FROM gmail_items) ORDER BY id LIMIT 4",(now,row['id'],hashlib.sha256(b'manual-test').hexdigest(),binding))]
             body=row['body'];ids=[]
             for member in members:
                 if len(body)+len(member['body'])+2>1800:break
