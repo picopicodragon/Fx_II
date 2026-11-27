@@ -25,7 +25,7 @@ def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
         if client is None:
             from openai import OpenAI
             client=OpenAI(timeout=25,max_retries=0)
-        response=client.responses.create(model=settings.model,instructions=SYSTEM+' Produce an independent fundamental decision for every requested symbol. Consider Banxico for MXN, RBA and China for AUD, Fed for USD and BOJ for all. HOLD where symbol-specific evidence is insufficient. Return only the three requested objects.',input=data,temperature=.1,max_output_tokens=1200,store=False,text={'format':{'type':'json_schema','name':'fxii_three_fundamentals','strict':True,'schema':batch}})
+        response=client.responses.create(model=settings.model,instructions=SYSTEM+' Produce an independent fundamental decision for every requested symbol. Consider Banxico for MXN, RBA and China for AUD, Fed for USD and BOJ for all. HOLD where symbol-specific evidence is insufficient. Null prices mean unavailable; never invent live quotes. Closed-market decisions are reference only. Return only the three requested objects.',input=data,temperature=.1,max_output_tokens=1200,store=False,text={'format':{'type':'json_schema','name':'fxii_three_fundamentals','strict':True,'schema':batch}})
         if response.status!='completed':raise ValueError('Incomplete batch response')
         result=json.loads(response.output_text)
         if set(result)!=set(SYMBOLS):raise ValueError('Unexpected batch symbols')

@@ -51,6 +51,7 @@ def inspect(bridge,account=None,server=None):
         s=bridge.snapshot()
         if not s:raise ValueError('Waiting for observer feed')
         if account is None or s['account']!=account or s['server']!=server:raise ValueError('Account/server mismatch or primary feed unavailable')
+        out['quote_age_seconds']=s['quote_age_seconds'];out['bridge_age_seconds']=s['age_seconds']
         if s['age_seconds']>35 or s['quote_age_seconds']>120:raise ValueError('Stale quote')
         contract(s)
         out['quote']={k:s[k] for k in ('bid','ask','spread_pips','contract_size','point','tick_value','tick_price_size','lot_step','min_lot','max_lot','swap_type','swap_long','swap_short','margin_currency','age_seconds')}

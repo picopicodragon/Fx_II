@@ -17,10 +17,12 @@ async def lifespan(application):
     engine.store.event('INFO','system','Fx_II local dashboard started (demo mode only)')
     from .line_notify import Worker
     worker=Worker(engine.store)
-    engine.start();worker.start()
+    from .resources import ResourceWorker
+    resources=ResourceWorker(engine.store)
+    engine.start();worker.start();resources.start()
     try:yield
     finally:
-        worker.stop();engine.stop()
+        resources.stop();worker.stop();engine.stop()
 
 app=FastAPI(title='Fx_II Demo Forward Test',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 engine=MultiEngine()
@@ -123,6 +125,12 @@ def line_test():
 def portfolio():
     from .portfolio import overview
     out=overview(engine.bridge)
+    import json,time
+    from .market import market_state
+    out['market_mode']=market_state(engine.store,time.time())
+    out['health']=json.loads(engine.store.get('pair_health_v1','{}'))
+    out['resources']=json.loads(engine.store.get('resource_latest_v1','{}'))
+    out['news_sources']=[dict(host=__import__('urllib.parse',fromlist=['urlparse']).urlparse(k).hostname,attempt=v.get('attempt'),success=v.get('success'),count=len(v.get('articles',[])),errors=v.get('errors',[]),blocked_until=v.get('blocked_until')) for k,v in json.loads(engine.store.get('rss_sources_v2','{}')).items()]
     state=get_state(engine.store)
     out['monitor']={k:v for k,v in state.items() if k not in ('seen','pairs')}
     try:primary=engine.bridge.snapshot()

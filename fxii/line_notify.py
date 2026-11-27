@@ -68,6 +68,7 @@ def event_notice(level,kind,message):
         # Never forward raw exceptions / URLs / credential-bearing messages.
         sym=next((s for s in ('USDJPY','MXNJPY','AUDJPY') if str(message).startswith(s+':')), '')
         return ('警告・異常',kind+':'+sym,'対象: '+safe_text(kind)+' '+sym+'\n詳細はFx_IIのイベントログを確認してください。')
+    if kind=='feed_recovered':return ('復旧','feed-recovered:'+safe_text(message).split(':')[0],safe_text(message))
     if kind=='system':return ('お知らせ','system','Fx_II 起動（デモ監視モード）')
     if kind=='multi_fundamental' and '3-pair event complete' in message:return ('重要ニュース','news-event','重要ニュースによる3通貨一括分析完了')
     if kind in ('command','history'):return ('操作・取引',kind,safe_text(message))

@@ -42,32 +42,36 @@ class MultiEngine(Engine):
     def collect(self):
         try:s=self.bridge.snapshot()
         except (ValueError,OSError):s=None
-        if not s or s.get('age_seconds',999)>35 or s.get('quote_age_seconds',999)>120:return None,{}
+        if not s or s.get('age_seconds',999)>35:return None,{}
         pairs={k:inspect(b,s['account'],s['server']) for k,b in self.bridges().items()}
         return s,pairs
     def _schedule(self):
-        if datetime.now(JST).weekday()>=5:return
-        settings=load_settings()
+        from .market import market_state,trading,record_health,reason as market_reason
+        from .news import OFFICIAL_FEEDS
+        settings=load_settings();now=time.time();mode=market_state(self.store,now)
         primary,pairs=self.collect()
-        if not primary:return
-        from .pair_history import capture
-        capture(self.store,self.bridges(),primary)
-        # Account samples written once, not once per pair.
-        if 'positions' in pairs['USDJPY']:self.store.record_sample(primary,pairs['USDJPY']['positions'])
+        if not pairs:pairs={s:dict(ready=False,error='Primary bridge unavailable') for s in SYMBOLS}
+        record_health(self.store,pairs,mode,now)
+        if primary:
+            from .pair_history import capture
+            capture(self.store,self.bridges(),primary)
+            if 'positions' in pairs['USDJPY']:self.store.record_sample(primary,pairs['USDJPY']['positions'])
         state=get_state(self.store)
         if not state:
             prior=old_fundamental(self.store)
             # Honor same-day existing event count and cooldown, but require a new three-pair batch.
             state={k:prior[k] for k in ('last_attempt','event_day','event_count','seen','initialized') if k in prior}
-        if state.get('account')!=primary['account'] or state.get('server')!=primary['server']:
+        if primary and (state.get('account')!=primary['account'] or state.get('server')!=primary['server']):
             # Preserve call limits on account change but reset analysis baselines.
             state={k:v for k,v in state.items() if k in ('slot','last_attempt','event_day','event_count','last_poll','seen','initialized')}
             state.update(account=primary['account'],server=primary['server'])
         now=time.time()
-        if now-state.get('last_poll',0)>=POLL:
+        state['market_mode']=mode
+        if primary and primary.get('quote_age_seconds',999)<=120:state['last_usd_bid']=primary['bid']
+        if now-state.get('last_poll',0)>=(POLL if trading(mode) else 1800):
             state['last_poll']=now;save_state(self.store,state)
             from .news import fetch_controlled
-            articles,errors=fetch_controlled(self.store,[*settings.rss_urls,*EXTRA_FEEDS])
+            articles,errors=fetch_controlled(self.store,[*settings.rss_urls,*EXTRA_FEEDS,*OFFICIAL_FEEDS],market_open=trading(mode))
             unique={a['title'].casefold():a for a in articles}
             articles=list(unique.values())
             state=observe(state,articles,time.time())
@@ -92,10 +96,12 @@ class MultiEngine(Engine):
                 pending.extend(dict(frame=tf,at=now,**e) for e in transitions(old.get(tf,{}),new))
             x.update(states=current,pending=pending[-30:])
         save_state(self.store,state)
-        reason=plan(state,time.time())
-        if reason and all(p['ready'] for p in pairs.values()) and time.time()-state.get('last_feed_success',0)<=2*POLL:
-            try:self.fundamental_batch(primary,pairs,state,reason)
-            except Exception as ex:self.store.event('WARN','multi_fundamental',str(ex))
+        reason=market_reason(state,time.time(),mode)
+        identity=primary or ({'account':state['account'],'server':state['server'],'bid':state.get('last_usd_bid',settings.fx_conversion_floor_usd_jpy)} if state.get('account') and state.get('server') else None)
+        if reason and identity and time.time()-state.get('last_feed_success',0)<=(2*POLL if trading(mode) else 3600):
+            try:self.fundamental_batch(identity,pairs,state,reason)
+            except Exception as ex:self.store.event('WARN','multi_fundamental',type(ex).__name__)
+        if not trading(mode):return
         # Refresh quote after potentially slow network calls.
         primary,pairs=self.collect()
         if not primary:return
@@ -125,9 +131,11 @@ class MultiEngine(Engine):
         # Keep a mix of feeds; pending news first; no duplicate full payload.
         unique={}
         for a in pending+articles:unique.setdefault(a['title'].casefold(),a)
-        evidence=dict(analysis_type='fundamental',analysis_reason=reason,pairs={s:dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=p['carry']) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at') if k in a} for a in unique.values()])
+        evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=p['carry'],feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official') if k in a} for a in unique.values()])
         if reason!='manual':
-            state.update(attempted(state,now,reason));save_state(self.store,state)
+            state.update(attempted(state,now,reason))
+            if reason=='preopen':state['preopen_day']=datetime.now(JST).date().isoformat()
+            save_state(self.store,state)
         results,usage,submitted=analyze_fundamentals(self.store,settings,evidence,primary['bid'],client=client)
         for s,result in results.items():
             x=state.setdefault('pairs',{}).setdefault(s,{})
@@ -163,9 +171,11 @@ class MultiEngine(Engine):
             state=get_state(self.store)
             if state.get('account')!=primary['account'] or state.get('server')!=primary['server']:raise ValueError('Wait for scheduler account baseline')
             if kind=='fundamental':
-                if not all(p['ready'] for p in pairs.values()):raise ValueError('All three feeds must be ready')
+                # Fundamental analysis may proceed with missing prices; those are explicit nulls.
                 if time.time()-state.get('last_feed_success',0)>2*POLL:raise ValueError('Wait for fresh RSS')
                 return self.fundamental_batch(primary,pairs,state,'manual',client)
+            from .market import market_state,trading
+            if not trading(market_state(self.store,time.time())):raise ValueError('Market closed or unknown')
             if kind!='technical' or not pairs[symbol]['ready']:raise ValueError('Invalid kind or symbol not ready')
             x=state.get('pairs',{}).get(symbol,{})
             fund=x.get('fundamental')
