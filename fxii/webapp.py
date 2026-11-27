@@ -179,6 +179,11 @@ def market_closures(body:dict):
     return {'count':len(rows)}
 
 
+@app.get('/api/execution/rehearsal',dependencies=[Depends(auth)])
+def execution_rehearsal():
+    from .execution_journal import report
+    return report(engine.store)
+
 @app.get('/api/resources',dependencies=[Depends(auth)])
 def resource_history():
     import json,time
