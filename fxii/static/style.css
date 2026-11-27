@@ -13,3 +13,5 @@
 .state-up{color:#47d6b3;background:#153c35}.state-down{color:#ff838a;background:#462833}.state-neutral{color:#a9b4c3;background:#253143}.state-alert{color:#f9c876;background:#40392b}#pricechart{cursor:crosshair}#chartDetail{min-height:2em;overflow-wrap:anywhere}#decisionHistory h3{font-size:13px;margin:12px 0 4px}#decisionHistory p{line-height:1.7}#triggerView{max-height:220px}
 
 .pair-toolbar{display:flex;align-items:center;gap:16px;margin:12px 0;flex-wrap:wrap}.pair-toolbar[hidden]{display:none}.pair-toolbar select{margin-left:8px;min-width:120px}
+
+.shadow-actions{display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap;vertical-align:middle;margin:4px 0}
