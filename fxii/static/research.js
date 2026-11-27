@@ -65,7 +65,7 @@ function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect')
 }
 let researchRequest=0;
 async function refreshResearch(){if(!token)return;const seq=++researchRequest;try{const d=await api('research?days='+encodeURIComponent(el('assetRange').value)+'&symbol='+encodeURIComponent(el('pairSelect').value));if(seq!==researchRequest||d.symbol!==el('pairSelect').value)return;researchData=d;drawResearch()}catch(e){if(seq===researchRequest)el('indicatorMap').textContent='データ取得エラー: '+e.message}}
-el('frame').onchange=drawResearch;el('decisionFilter').oninput=drawResearch;setInterval(refreshResearch,15000);setTimeout(refreshResearch,1000);
+el('frame').onchange=drawResearch;el('decisionFilter').oninput=drawResearch;
 
 for(const id of ['showEma','showBB','showLevels','showMACD','showRSI','showATR','showADX','chartCount'])el(id).onchange=drawResearch;
 el('exportDecisions').onclick=()=>{if(!researchData)return;const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const rows=[['at','kind','signal','confidence','explanation','metadata'],...researchData.decisions.map(x=>[stamp(x.at),x.kind,x.signal,x.confidence,x.explanation,x.metadata])];const blob=new Blob(['\ufeff'+rows.map(r=>r.map(v=>q(/^[=+@-]/.test(String(v))?"'"+v:v)).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fxii-decisions.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};

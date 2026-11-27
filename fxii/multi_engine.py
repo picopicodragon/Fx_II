@@ -66,9 +66,8 @@ class MultiEngine(Engine):
         now=time.time()
         if now-state.get('last_poll',0)>=POLL:
             state['last_poll']=now;save_state(self.store,state)
-            articles,errors=fetch(settings.rss_urls)
-            for url in EXTRA_FEEDS:
-                a,e=fetch([url]);articles+=a[:8];errors+=e
+            from .news import fetch_controlled
+            articles,errors=fetch_controlled(self.store,[*settings.rss_urls,*EXTRA_FEEDS])
             unique={a['title'].casefold():a for a in articles}
             articles=list(unique.values())
             state=observe(state,articles,time.time())
@@ -107,10 +106,11 @@ class MultiEngine(Engine):
             primary,pairs=self.collect()
             if not primary or state.get('account')!=primary['account'] or state.get('server')!=primary['server']:return
             p=pairs[symbol];x=state.get('pairs',{}).get(symbol,{})
-            pending=x.get('pending',[])
+            from .next_policy import meaningful,cooldown
+            pending=meaningful(x.get('pending',[]))
             fund=x.get('fundamental')
             now=time.time()
-            if not p['ready'] or not fund or now-fund['at']>MAX_AGE or not pending or now-pending[0]['at']<settings.event_batch_seconds or now-x.get('last_technical',0)<settings.ai_cooldown_minutes*60:continue
+            if not p['ready'] or not fund or now-fund['at']>MAX_AGE or not pending or now-pending[0]['at']<settings.event_batch_seconds or now-x.get('last_technical',0)<cooldown(settings,pending):continue
             x['last_technical']=now;save_state(self.store,state)
             try:
                 result=self.technical_pair(primary,p,symbol,pending,fund)
@@ -148,7 +148,10 @@ class MultiEngine(Engine):
         return results
     def technical_pair(self,primary,p,symbol,pending,fund,client=None):
         settings=load_settings()
-        evidence=dict(symbol=symbol,indicators=p['frames'],bid=p['quote']['bid'],ask=p['quote']['ask'],carry=p['carry'],swing_days=settings.swing_days,positions=p['positions'],fundamental=fund,triggers=pending,risk_pct_plan=RISK_PCT[symbol],mode='observation_only')
+        from .next_policy import utc_evidence
+        offset=self.bridges()[symbol].clock_offset(primary['account'])
+        frames=utc_evidence(p['frames'],offset,time.time())
+        evidence=dict(symbol=symbol,indicators=frames,clock_offset_seconds=offset,bid=p['quote']['bid'],ask=p['quote']['ask'],carry=p['carry'],swing_days=settings.swing_days,positions=p['positions'],fundamental=fund,triggers=pending,risk_pct_plan=RISK_PCT[symbol],mode='observation_only')
         result=analyze(self.store,settings,'technical',evidence,primary['bid'],client=client)
         self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],usage=result['usage'],account=primary['account'],mode='observation'))
         self.store.event('INFO','multi_technical',symbol+' '+result['signal']+' observation only')

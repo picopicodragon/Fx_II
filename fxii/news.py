@@ -51,3 +51,28 @@ def fetch(urls):
     result={}
     for e in sorted(entries,key=lambda r:r['at'],reverse=True):result.setdefault(e['title'].casefold(),e)
     return list(result.values())[:20],errors
+
+
+def fetch_controlled(store,urls,now=None,fetcher=None):
+    """Persist per-host backoff; no repeated Google requests after 429.
+    Cached entries are not reported as fresh retrievals.
+    """
+    import json
+    now=time.time() if now is None else now
+    fetcher=fetcher or fetch
+    state=json.loads(store.get('rss_backoff_v1','{}'))
+    entries=[];errors=[]
+    for url in urls:
+        host=urlparse(url).hostname
+        x=state.setdefault(host,{})
+        if now<x.get('until',0):continue
+        a,e=fetcher([url])
+        entries.extend(a);errors.extend(e)
+        if e:
+            count=min(6,x.get('failures',0)+1)
+            x.update(failures=count,until=now+min(21600,(900 if any('429' in v for v in e) else 300)*2**(count-1)))
+        else:x.update(failures=0,until=0)
+        store.set('rss_backoff_v1',json.dumps(state))
+    unique={}
+    for a in sorted(entries,key=lambda x:x['at'],reverse=True):unique.setdefault(a['title'].casefold(),a)
+    return list(unique.values())[:36],errors

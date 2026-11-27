@@ -4,7 +4,7 @@ import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from .config import bootstrap, home
@@ -61,9 +61,49 @@ def ui_bootstrap(request:Request):
     return {'token':(home()/'ui_token.txt').read_text(encoding='ascii').strip()}
 
 
+@app.get('/api/stream',dependencies=[Depends(auth)])
+async def stream(request:Request):
+    import asyncio,json,time
+    from starlette.concurrency import run_in_threadpool
+    def revision():
+        # File mtimes and SQLite latest ids; no AI or network calls.
+        files=[]
+        for b in engine.bridges().values():
+            for name in ('state.csv','positions.csv','clock.csv','bars_M5.csv','bars_M15.csv','bars_H1.csv','bars_H4.csv','bars_D1.csv'):
+                try:files.append((str(b.path/name),(b.path/name).stat().st_mtime_ns))
+                except OSError:files.append((str(b.path/name),0))
+        with engine.store.connect() as db:
+            ids=[db.execute('SELECT COALESCE(MAX(id),0) FROM '+t).fetchone()[0] for t in ('events','decisions','ledger','line_outbox')]
+            line=tuple(db.execute("SELECT COUNT(*),COALESCE(SUM(attempts),0),COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END),0) FROM line_outbox").fetchone())
+        return files,ids,line,engine.store.get('line_provider_v2',''),engine.store.get('multi_v030','')
+    async def events():
+        last=None;beat=0
+        while not await request.is_disconnected():
+            now=time.monotonic()
+            try:r=await run_in_threadpool(revision)
+            except Exception:r=None
+            if r is not None and (r!=last or now-beat>=15):
+                yield 'event: refresh\\ndata: '+json.dumps({'at':time.time()})+'\\n\\n'
+                last=r;beat=now
+            elif now-beat>=15:
+                yield 'event: degraded\\ndata: {}\\n\\n';beat=now
+            await asyncio.sleep(5)
+    return StreamingResponse(events(),media_type='text/event-stream',headers={'X-Accel-Buffering':'no','Cache-Control':'no-store'})
+
+
 @app.get('/api/status',dependencies=[Depends(auth)])
 def status():return engine.status()
 
+
+@app.get('/api/gmail',dependencies=[Depends(auth)])
+def gmail_status():
+    from .gmail_notify import status
+    return status(engine.store)
+
+@app.post('/api/gmail/test',dependencies=[Depends(auth)])
+def gmail_test():
+    from .gmail_notify import deliver
+    return deliver(engine.store,'test',[],'手動接続確認')
 
 @app.get('/api/line',dependencies=[Depends(auth)])
 def line_status():

@@ -274,7 +274,13 @@ class Worker:
         if self.thread:self.thread.join(timeout=10)
     def loop(self):
         while not self.stop_event.is_set():
-            try:tick(self.store)
+            try:
+                tick(self.store)
+                from .gmail_notify import fallback
+                s=status(self.store)
+                reason=s['provider'].get('blocked') or ('Fx_II LINE日間上限' if s['daily_used']>=s['daily_limit'] else 'Fx_II LINE月間上限' if s['monthly_used']>=s['monthly_limit'] else 'LINE送信失敗' if (s.get('last') or {}).get('status')=='failed' else None)
+                if reason:
+                    with SEND_LOCK:fallback(self.store,reason)
             except Exception:
                 # Never log raw transport exceptions or re-enqueue a LINE failure.
                 try:self.store.event('WARN','line','LINE worker error; inspect notification status')

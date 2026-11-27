@@ -8,7 +8,7 @@ function notice(s){el('toast').textContent=s;el('toast').style.display='block';c
 async function api(path,method='GET',body=null){let r=await fetch('/api/'+path,{method,headers:{'X-FXII-Token':token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});let j=await r.json();if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail));return j}
 function signal(kind,id){let d=(current.recent_decisions||[]).find(x=>x.kind===kind);let node=el(id);node.className='signal';if(!d){node.textContent='未実施';el(id+'Reason').textContent='最新の判断はまだありません';return}node.classList.add(d.signal.toLowerCase());node.textContent=d.signal+' · '+Math.round(d.confidence*100)+'%';el(id+'Reason').textContent=d.explanation+' / '+stamp(d.at)}
 function render(s){current=s;el('clock').textContent=new Date().toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'});let m=s.mt4;let ok=m&&m.age_seconds<=35&&m.quote_age_seconds<=120&&!s.bridge_error;
- el('connection').textContent=ok?'楽天MT4 DEMO 接続中':'MT4 未接続 / データ古い';el('connection').className='pill'+(ok?' connected':'');
+ // Portfolio renderer owns the three-pair connection badge.
  el('equity').textContent=m?num(m.equity)+' '+esc(m.currency):'--';el('balance').textContent=m?'残高 '+num(m.balance)+' / 余力 '+num(m.free_margin):s.bridge_error||'EAを起動してください';
  // Selected quote is rendered only from the matching pair response.
  el('spend').textContent='¥'+num(s.api_estimated_spend_jpy);el('budget').textContent='当アプリ推計値 / 上限 ¥'+num(s.api_budget_jpy,0);
@@ -24,7 +24,7 @@ function render(s){current=s;el('clock').textContent=new Date().toLocaleString('
 }
 async function refresh(){try{render(await api('status'))}catch(e){notice('状態取得エラー: '+e.message)}}
 async function submit(path,body){try{let r=await api(path,'POST',body);notice('完了: '+JSON.stringify(r).slice(0,250));await refresh()}catch(e){notice('処理できませんでした: '+e.message)}}
-async function initialize(){try{let r=await fetch('/api/bootstrap',{cache:'no-store'});token=(await r.json()).token;if(!token)throw Error('UI token unavailable');await refresh();await refreshPortfolio();setInterval(refresh,15000)}catch(e){notice('起動失敗: '+e.message)}}
+async function initialize(){try{let r=await fetch('/api/bootstrap',{cache:'no-store'});token=(await r.json()).token;if(!token)throw Error('UI token unavailable');await refreshAll();streamLoop()}catch(e){notice('起動失敗: '+e.message)}}
 el('toggleAuto').onclick=()=>{if(!current)return;let next=!current.settings.auto_trade;if(next&&!confirm('デモ口座での自動新規注文を再開しますか？'))return;submit('settings',{auto_trade:next})};
 el('buyBtn').onclick=()=>{if(confirm('USDJPYを成行BUYで新規注文します。損切りとロットはシステムが計算します。続行しますか？'))submit('manual',{kind:'BUY',confirmation:'BUY'})};
 el('sellBtn').onclick=()=>{if(confirm('USDJPYを成行SELLで新規注文します。損切りとロットはシステムが計算します。続行しますか？'))submit('manual',{kind:'SELL',confirmation:'SELL'})};
@@ -46,7 +46,7 @@ async function refreshPortfolio(){
   }).join('');
  }catch(e){el('portfolioView').textContent='観測取得エラー: '+e.message}
 }
-setInterval(()=>{if(token)refreshPortfolio()},15000);
+
 
 function renderPairDetails(d){
  const symbol=el('pairSelect').value;if(d.symbol!==symbol)return;
@@ -77,4 +77,39 @@ async function refreshLine(){
 }
 let lineTesting=false;
 el('lineTest').onclick=async()=>{if(lineTesting||!confirm('登録済みのLINEユーザーへテスト通知を送信しますか？'))return;lineTesting=true;el('lineTest').disabled=true;el('lineTestResult').textContent='LINE APIへ送信中...';try{const r=await api('line/test','POST',{});el('lineTestResult').textContent=r.status+' : '+r.detail;}catch(e){el('lineTestResult').textContent='テスト失敗: '+e.message;}finally{lineTesting=false;await refreshLine();}};
-setInterval(refreshLine,15000);setTimeout(refreshLine,1000);
+let refreshing=false;
+async function refreshAll(){
+ if(refreshing)return;refreshing=true;
+ try{await refresh();await refreshPortfolio();await refreshResearch();await refreshLine();await refreshGmail();}
+ finally{refreshing=false;}
+}
+let lastPush=0;
+async function streamLoop(){
+ while(true){
+  const controller=new AbortController();
+  let watchdog;
+  try{
+   const r=await fetch('/api/stream',{headers:{'X-FXII-Token':token},cache:'no-store',signal:controller.signal});
+   if(!r.ok||!r.body)throw Error('SSE unavailable');
+   const reader=r.body.getReader(),decoder=new TextDecoder();let buf='';
+   lastPush=Date.now();watchdog=setInterval(()=>{if(Date.now()-lastPush>35000)controller.abort()},5000);
+   while(true){
+    const x=await reader.read();if(x.done)break;
+    buf+=decoder.decode(x.value,{stream:true});
+    let i;while((i=buf.indexOf('\n\n'))>=0){
+     const event=buf.slice(0,i);buf=buf.slice(i+2);lastPush=Date.now();
+     if(event.startsWith('event: refresh')){el('pushStatus').textContent='SSE 接続中';void refreshAll();}
+     else el('pushStatus').textContent='SSE データ取得異常';
+    }
+   }
+  }catch(e){}finally{clearInterval(watchdog);controller.abort();}
+  el('pushStatus').textContent='SSE 切断・表示データ古い / 再接続中';
+  await new Promise(r=>setTimeout(r,3000));
+ }
+}
+async function refreshGmail(){
+ try{const g=await api('gmail');el('gmailStatus').textContent=(g.configured?'設定済み':'無効・未設定')+' ｜ 本日 '+g.daily+'/20 ｜ 今月 '+g.monthly+'/300 ｜ '+(g.last||'未送信');}
+ catch(e){el('gmailStatus').textContent='Gmail 状態取得失敗';}
+}
+el('gmailTest').onclick=async()=>{if(!confirm('Gmailへテスト送信しますか？'))return;el('gmailTest').disabled=true;try{const g=await api('gmail/test','POST',{});el('gmailResult').textContent=g.status+' : '+g.detail;}catch(e){el('gmailResult').textContent=e.message;}finally{el('gmailTest').disabled=false;await refreshGmail();}};
+
