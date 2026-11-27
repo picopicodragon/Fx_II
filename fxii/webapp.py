@@ -153,6 +153,9 @@ def portfolio():
     from .broker_evidence import diagnostics
     out['broker_evidence']=diagnostics(engine)
     out['paper_enabled']=engine.store.get('paper_enabled_v1')=='true'
+    from .comparison_runtime import view as comparison_view
+    out['comparison_enabled']=engine.store.get('comparison_enabled_v1')=='true'
+    out['comparison']=comparison_view(engine,primary)
     out['paper_block']=engine.store.get('paper_block_v1','')
     if primary:
         from .paper_broker import report as paper_report
@@ -185,6 +188,13 @@ def market_closures(body:dict):
     engine.store.set('market_closures_v1',json.dumps(rows))
     return {'count':len(rows)}
 
+
+@app.post('/api/execution/comparison-mode',dependencies=[Depends(auth)])
+def comparison_mode(body:dict):
+    if type(body.get('enabled')) is not bool or body.get('confirmation')!='COMPARISON PAPER ONLY':raise HTTPException(422,'Explicit comparison confirmation required')
+    with engine.lock:
+        engine.store.set('comparison_enabled_v1','true' if body['enabled'] else 'false')
+    return {'enabled':body['enabled'],'execution_enabled':False}
 
 @app.post('/api/execution/paper-mode',dependencies=[Depends(auth)])
 def paper_mode(body:dict):

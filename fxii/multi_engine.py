@@ -54,6 +54,8 @@ class MultiEngine(Engine):
         record_health(self.store,pairs,mode,now)
         from .paper_runtime import tick as paper_tick
         paper_tick(self,primary,pairs,get_state(self.store),settings,mode)
+        from .comparison_runtime import tick as comparison_tick
+        comparison_tick(self,primary,pairs,get_state(self.store),settings,mode)
         if primary:
             from .pair_history import capture
             capture(self.store,self.bridges(),primary)
