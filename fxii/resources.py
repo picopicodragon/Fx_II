@@ -17,6 +17,11 @@ class ResourceWorker:
             try:
                 mem=psutil.virtual_memory();disk=shutil.disk_usage(home());net=psutil.net_io_counters()
                 x=dict(at=time.time(),cpu_pct=psutil.cpu_percent(),process_cpu_pct=proc.cpu_percent()/max(1,psutil.cpu_count() or 1),ram_pct=mem.percent,process_ram_bytes=proc.memory_info().rss,disk_pct=100*disk.used/disk.total,network_sent=net.bytes_sent,network_received=net.bytes_recv,cpu_temp_c=None,ssd_temp_c=None,fan_rpm=None)
+                x['processes']={}
+                for p in psutil.process_iter(['name','memory_info']):
+                    name=(p.info['name'] or '').lower()
+                    group='MT4' if name in ('terminal.exe','terminal64.exe') else 'Browser' if name in ('chrome.exe','msedge.exe','firefox.exe') else None
+                    if group and p.info['memory_info']:x['processes'][group]=x['processes'].get(group,0)+p.info['memory_info'].rss
                 try:
                     temps=psutil.sensors_temperatures()
                     values=[v.current for k,vs in temps.items() if k in ('coretemp','k10temp','cpu_thermal') for v in vs]

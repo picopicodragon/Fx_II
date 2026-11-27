@@ -43,6 +43,9 @@ class Settings(BaseModel):
     trailing_atr: float = Field(default=2.0, ge=1, le=5)
     rapid_move_pct: float = Field(default=0.15, gt=0, le=2)
     swing_days: int = Field(default=7, ge=1, le=30)
+    virtual_capital_jpy: int = Field(default=150000,ge=10000,le=100000000)
+    portfolio_leverage_cap: float = Field(default=5,gt=0,le=5)
+    infrastructure_monthly_jpy: int = Field(default=0,ge=0,le=1000000)
     # Approved price list is deliberately fixed. Unrecognized model costs are prohibited.
     model: str = "gpt-4.1-mini"
     api_price_input_usd_per_m: float = 0.40

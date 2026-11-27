@@ -14,6 +14,7 @@ from .portfolio import Observer
 @asynccontextmanager
 async def lifespan(application):
     bootstrap()
+    application.state.stopping=False
     engine.store.event('INFO','system','Fx_II local dashboard started (demo mode only)')
     from .line_notify import Worker
     worker=Worker(engine.store)
@@ -22,7 +23,9 @@ async def lifespan(application):
     engine.start();worker.start();resources.start()
     try:yield
     finally:
+        application.state.stopping=True
         resources.stop();worker.stop();engine.stop()
+        engine.store.event('INFO','shutdown','Shutdown requested; workers signalled')
 
 app=FastAPI(title='Fx_II Demo Forward Test',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 engine=MultiEngine()
@@ -84,7 +87,7 @@ async def stream(request:Request):
         return files,ids,line,engine.store.get('line_provider_v2',''),engine.store.get('multi_v030','')
     async def events():
         last=None;beat=0
-        while not await request.is_disconnected():
+        while not getattr(request.app.state,'stopping',False) and not await request.is_disconnected():
             now=time.monotonic()
             try:r=await run_in_threadpool(revision)
             except Exception:r=None
@@ -143,7 +146,31 @@ def portfolio():
         p['pending_triggers']=x.get('pending',[])
         p['technical']=x.get('technical')
         p['performance']=view(engine.store,primary,s,1)['performance']
+    from .shadow_risk import report
+    from .config import load_settings
+    out['shadow']=report(engine.store,engine.bridges(),primary,{p['symbol']:p for p in out['pairs']},load_settings(),out['market_mode'])
     return out
+
+
+@app.post('/api/shadow/baseline',dependencies=[Depends(auth)])
+def shadow_baseline():
+    import json
+    with engine.lock:
+        primary,pairs=engine.collect()
+        if not primary or not all(p['ready'] and not p['positions'] for p in pairs.values()):raise HTTPException(409,'All feeds ready and flat required')
+        key='shadow_baseline_v1:'+str(primary['account'])+':'+primary['server']
+        if engine.store.get(key) is not None:raise HTTPException(409,'Baseline already initialized')
+        engine.store.set(key,json.dumps({'broker_epoch':primary['epoch']}))
+        return {'initialized':True}
+
+
+@app.get('/api/resources',dependencies=[Depends(auth)])
+def resource_history():
+    import json,time
+    with engine.store.connect() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS resource_samples(at REAL PRIMARY KEY,data TEXT NOT NULL)')
+        rows=[json.loads(r[0]) for r in db.execute('SELECT data FROM resource_samples WHERE at>=? ORDER BY at',(time.time()-86400,))]
+    return {'samples':rows}
 
 
 @app.get('/api/research',dependencies=[Depends(auth)])

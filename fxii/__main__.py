@@ -29,6 +29,13 @@ def main():
             print('Fx_II is already running. Only one instance is allowed.');sys.exit(3)
     import uvicorn
     print('Fx_II: open http://127.0.0.1:8765/  (demo accounts only)')
-    uvicorn.run('fxii.webapp:app',host='127.0.0.1',port=8765,workers=1,reload=False,access_log=False)
+    from .webapp import app
+    class LocalServer(uvicorn.Server):
+        def handle_exit(self,sig,frame):
+            app.state.stopping=True
+            super().handle_exit(sig,frame)
+    server=LocalServer(uvicorn.Config(app,host='127.0.0.1',port=8765,workers=1,reload=False,access_log=False,timeout_graceful_shutdown=45))
+    try:server.run()
+    except KeyboardInterrupt:pass
 
 if __name__=='__main__':main()

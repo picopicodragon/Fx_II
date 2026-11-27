@@ -40,7 +40,8 @@ async function refreshPortfolio(){
  try{
   const p=await api('portfolio');
   const modes={open:'通常取引予定',closing:'終了前',reopen:'再開直後',preopen:'再開準備',weekend:'週末休場予定',maintenance:'定期保守予定',special_closed:'特別休場',unknown:'不明'};el('marketStatus').textContent='市場: '+(modes[p.market_mode]||'不明');
-  const res=p.resources||{};el('resourceStatus').textContent=res.at?'機器: CPU '+num(res.cpu_pct,1)+'% / RAM '+num(res.ram_pct,1)+'% / Disk '+num(res.disk_pct,1)+'% / CPU温度 '+(res.cpu_temp_c==null?'未取得':num(res.cpu_temp_c,1)+'℃')+' / '+stamp(res.at):'機器監視: 取得待ち';
+  const sh=p.shadow||{};el('shadowStatus').textContent=(sh.blocked||'')+' '+(sh.comparison||[]).map(r=>'元本 '+num(r.capital,0)+'円 / 仮想資産 '+num(r.equity,0)+'円: '+Object.entries(r.pairs).map(([s,x])=>s+' '+(x.blocked||num(x.lots,2)+' Lot / 損失予定 '+num(x.planned_loss_jpy,0)+'円')).join(' ｜ ')).join(' / ');
+  const res=p.resources||{};el('resourceStatus').textContent=res.at?'機器: CPU '+num(res.cpu_pct,1)+'% / RAM '+num(res.ram_pct,1)+'% / Disk '+num(res.disk_pct,1)+'% / CPU温度 '+(res.cpu_temp_c==null?'未取得':num(res.cpu_temp_c,1)+'℃')+' / Python '+num(res.process_ram_bytes/1048576,0)+'MB / MT4 '+(res.processes?.MT4==null?'未取得':num(res.processes.MT4/1048576,0)+'MB')+' / '+stamp(res.at):'機器監視: 取得待ち';
   el('sourceStatus').textContent=(p.news_sources||[]).map(x=>x.host+' '+(x.errors.length?'取得異常':x.success?'取得 '+stamp(x.success):'待機')+' '+x.count+'件').join(' ｜ ');
   el('connection').textContent='3通貨観測 '+p.pairs.filter(x=>x.ready).length+'/3';el('connection').className='pill'+(p.pairs.every(x=>x.ready)?' connected':'');
   const selected=p.pairs.find(x=>x.symbol===el('pairSelect').value);if(selected){const q=selected.quote||{};el('quote').textContent=selected.ready?num(q.bid,3)+' / '+num(q.ask,3):'--';el('spread').textContent=selected.ready?'Spread '+num(q.spread_pips,2)+' pips':'未接続・相場情報古い';}
@@ -116,3 +117,8 @@ async function refreshGmail(){
 }
 el('gmailTest').onclick=async()=>{if(!confirm('Gmailへテスト送信しますか？'))return;el('gmailTest').disabled=true;try{const g=await api('gmail/test','POST',{});el('gmailResult').textContent=g.status+' : '+g.detail;}catch(e){el('gmailResult').textContent=e.message;}finally{el('gmailTest').disabled=false;await refreshGmail();}};
 
+
+el('saveCapital').onclick=()=>submit('settings',{virtual_capital_jpy:Number(el('virtualCapital').value)});
+el('shadowBaseline').onclick=()=>{if(confirm('現在のデモ口座を仮想資金の初回基準に設定します。注文は発行しません。'))submit('shadow/baseline',{})};
+async function resourceHistory(){try{const d=await api('resources'),c=el('resourceChart'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);for(const [key,color] of [['cpu_pct','#47d6b3'],['ram_pct','#f9c876'],['disk_pct','#82aaff']]){ctx.strokeStyle=color;ctx.beginPath();let first=true;d.samples.forEach((r,i)=>{if(!Number.isFinite(r[key])){first=true;return;}const x=i*c.width/Math.max(1,d.samples.length-1),y=c.height*(1-r[key]/100);if(first)ctx.moveTo(x,y);else ctx.lineTo(x,y);first=false});ctx.stroke()}el('resourceDetail').textContent='CPU 緑 / RAM 黄 / Disk 青 ｜ '+d.samples.length+'件（1分間隔）'}catch(e){el('resourceDetail').textContent='履歴取得失敗'}}
+window.addEventListener('load',()=>{setInterval(()=>{if(token)void resourceHistory()},60000)});
