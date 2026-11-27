@@ -14,6 +14,8 @@ from .portfolio import Observer
 @asynccontextmanager
 async def lifespan(application):
     bootstrap()
+    from .demo_transport import revoke
+    revoke(engine)
     application.state.stopping=False
     engine.store.event('INFO','system','Fx_II local dashboard started (demo mode only)')
     from .line_notify import Worker

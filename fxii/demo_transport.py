@@ -12,7 +12,7 @@ def evidence(engine,primary):
     r=rows(p)
     if len(r)!=1 or len(r[0])!=8:raise ValueError('Malformed executor heartbeat')
     a,s,t,enabled,allowed,count,version,currency=r[0]
-    if (int(a),s,currency)!=(primary['account'],SERVER,'JPY') or abs(now-int(t))>15 or enabled not in ('0','1') or allowed not in ('0','1') or int(count)<0 or version!='1.000':raise ValueError('Executor mismatch')
+    if (int(a),s,currency)!=(primary['account'],SERVER,'JPY') or abs(now-int(t))>15 or enabled not in ('0','1') or allowed not in ('0','1') or int(count)<0 or version not in ('1.000','1.010'):raise ValueError('Executor mismatch')
     return dict(connected=True,enabled=enabled=='1',trade_allowed=allowed=='1',orders=int(count),version=version)
 
 def status(engine,primary):
@@ -38,3 +38,63 @@ def reconcile(store,account,server,order_id,*,ticket,verified):
         r=db.execute('SELECT * FROM demo_transport WHERE id=? AND account=? AND server=?',(order_id,account,server)).fetchone()
         if not r or r['status']!='unknown':raise ValueError('Unknown unresolved order required')
         db.execute('UPDATE demo_transport SET status=?,ticket=?,detail=? WHERE id=?',('reconciled',ticket,'Operator reviewed MT4 account history',order_id))
+
+def revoke(engine):
+    engine.store.set('demo_mode_v1','off')
+    (engine.bridge.path/'demo_v040'/'arm.txt').unlink(missing_ok=True)
+
+def atomic(path, line):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    tmp=path.with_suffix('.tmp')
+    with tmp.open('w',encoding='ascii') as fh:
+        fh.write(line);fh.flush();os.fsync(fh.fileno())
+    os.replace(tmp,path)
+
+def poll(engine):
+    now=time.time();uncertain=False
+    with engine.store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        pending=db.execute("SELECT * FROM demo_transport WHERE status IN ('publishing','sent','unknown')").fetchall()
+        if not pending:return
+        try:
+            rr=rows(engine.bridge.path/'demo_v040'/'ack.csv')
+            if len(rr)!=1 or len(rr[0])!=7:raise ValueError('ACK format')
+            ident,account,server,action,code,ticket,at=rr[0]
+            ident,account,ticket,at=map(int,(ident,account,ticket,at))
+        except (ValueError,OSError,TypeError):ident=None
+        for r in pending:
+            if ident==r['id'] and account==r['account'] and server==r['server'] and action==r['action'] and r['created']-2<=at<=now+5:
+                p=json.loads(r['payload'])
+                state='acknowledged' if code=='OK' and ticket>0 and (action=='OPEN' or ticket==p.get('ticket')) else 'rejected' if code.startswith('REJECT_') and ticket==0 else 'unknown'
+                db.execute('UPDATE demo_transport SET status=?,detail=?,ticket=? WHERE id=?',(state,code,ticket or None,r['id']))
+                uncertain=uncertain or state=='unknown'
+            elif now>r['expires']+10 or r['status']=='unknown':
+                db.execute("UPDATE demo_transport SET status='unknown',detail='Unconfirmed; never resend' WHERE id=?",(r['id'],));uncertain=True
+    if uncertain:revoke(engine)
+
+def submit(engine,primary,symbol,action,payload,decision_id=None):
+    """Internal trusted plan only; never call with arbitrary HTTP payload."""
+    if os.environ.get('FXII_DEMO_EXECUTION')!='1' or engine.store.get('demo_mode_v1','off') not in ('manual','auto'):raise ValueError('Demo transport locked')
+    e=evidence(engine,primary)
+    if e['version']!='1.010' or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor not enabled')
+    if symbol not in SYMBOLS or action not in ('OPEN','CLOSE'):raise ValueError('Invalid action')
+    if action=='OPEN' and e['orders']!=0:raise ValueError('Flat account required')
+    if action=='CLOSE' and e['orders']!=1:raise ValueError('Single owned position required')
+    now=time.time();account=primary['account'];root=engine.bridge.path/'demo_v040'
+    secret=engine.bridge.token()
+    if len(secret)!=64 or any(c not in '0123456789abcdefABCDEF' for c in secret):raise ValueError('Invalid token')
+    with engine.store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute("SELECT 1 FROM demo_transport WHERE status IN ('publishing','sent','unknown')").fetchone():raise ValueError('Unresolved request')
+        if action=='OPEN' and (type(decision_id)!=int or decision_id<=0):raise ValueError('Decision required')
+        if decision_id is not None and db.execute('SELECT 1 FROM demo_transport WHERE account=? AND server=? AND symbol=? AND decision_id=?',(account,SERVER,symbol,decision_id)).fetchone():raise ValueError('Decision already consumed')
+        i=db.execute('INSERT INTO demo_transport(account,server,symbol,action,decision_id,created,expires,status,payload) VALUES(?,?,?,?,?,?,?,?,?)',(account,SERVER,symbol,action,decision_id,now,now+15,'publishing',json.dumps(payload,allow_nan=False))).lastrowid
+    try:
+        atomic(root/'arm.txt',f'{account}|{SERVER}|{int(now+15)}\n')
+        fields=[i,secret,account,SERVER,symbol,action,payload.get('side','NONE'),payload.get('lots',0),payload.get('sl',0),payload.get('tp',0),payload.get('ticket',0),payload.get('loss',0),payload.get('equity',0),payload.get('notional',0),int(now+15)]
+        atomic(root/'command.csv','|'.join(map(str,fields))+'\n')
+        with engine.store.connect() as db:db.execute("UPDATE demo_transport SET status='sent' WHERE id=? AND status='publishing'",(i,))
+    except Exception:
+        with engine.store.connect() as db:db.execute("UPDATE demo_transport SET status='unknown',detail='Publish uncertain' WHERE id=?",(i,))
+        revoke(engine);raise
+    return i
