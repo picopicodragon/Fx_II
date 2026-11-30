@@ -15,7 +15,7 @@ def weekend_gap(last_open,seconds,broker_now,offset,now):
     # The currently forming candle is deliberately not part of this check.
     if start>=current_open or (current_open-start)%seconds:
         return False
-    return all(session(t-offset)=='weekend' for t in range(start,current_open,60))
+    return all(session(t-offset) in ('weekend','preopen') for t in range(start,current_open,60))
 
 def fresh(bridge,quote,bars,seconds):
     if len(bars)<65:return False
