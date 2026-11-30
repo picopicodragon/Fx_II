@@ -16,7 +16,7 @@ def test_arm_and_first_ack_stop(tmp_path,monkeypatch):
     monkeypatch.setenv('FXII_DEMO_EXECUTION','1')
     e=SimpleNamespace(store=Store(tmp_path/'db'),bridge=SimpleNamespace(path=tmp_path))
     q=dict(account=123,server=demo_transport.SERVER,balance=5000000)
-    monkeypatch.setattr(demo_transport,'evidence',lambda *a:dict(version='1.010',enabled=True,trade_allowed=True,orders=0))
+    monkeypatch.setattr(demo_transport,'evidence',lambda *a:dict(version=demo_transport.EXECUTOR_VERSION,enabled=True,trade_allowed=True,orders=0))
     demo_auto.arm(e,q,Settings())
     assert demo_auto.enabled(e)
     with e.store.connect() as db:

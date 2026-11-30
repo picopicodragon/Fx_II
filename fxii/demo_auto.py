@@ -5,7 +5,8 @@ After the first fill and close, halt until balance/history reconciliation.
 import json,math,os,time
 from . import demo_transport as transport
 from .broker_evidence import contract_from
-from .execution_plan import Limits,plan
+from .execution_plan import Limits,plan,TRIAL_CONFIDENCE
+from .demo_rank import estimate,ordered
 
 KEY='demo_arm_v2'
 def enabled(engine):
@@ -14,13 +15,14 @@ def enabled(engine):
 def arm(engine,primary,settings):
     if os.environ.get('FXII_DEMO_EXECUTION')!='1':raise ValueError('Process opt-in missing')
     e=transport.evidence(engine,primary)
-    if e['version']!='1.010' or not e['enabled'] or not e['trade_allowed'] or e['orders']!=0:raise ValueError('Enabled flat demo executor required')
+    if e['version']!=transport.EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed'] or e['orders']!=0:raise ValueError('Enabled flat demo executor required')
     if settings.virtual_capital_jpy not in (100000,150000):raise ValueError('Test capital must be 100000 or 150000 JPY')
     transport.poll(engine)
     with engine.store.connect() as db:
         if db.execute("SELECT 1 FROM demo_transport WHERE status IN ('publishing','sent','unknown','acknowledged')").fetchone():raise ValueError('Previous order requires reconciliation')
     if not math.isfinite(primary['balance']) or primary['balance']<=0:raise ValueError('Invalid balance')
     engine.store.set(KEY,json.dumps(dict(account=primary['account'],server=primary['server'],balance=primary['balance'],capital=settings.virtual_capital_jpy,at=time.time())))
+    engine.store.set('demo_rank_v1','{}')
     engine.store.set('demo_mode_v1','auto')
 
 def candidate(engine,primary,pairs,state,settings,symbol,now):
@@ -32,23 +34,28 @@ def candidate(engine,primary,pairs,state,settings,symbol,now):
     side=t.get('signal')
     if side not in ('BUY','SELL') or f.get('signal')!=side:raise ValueError('AI direction not aligned')
     conf=min(t.get('confidence',0),f.get('confidence',0))
-    if conf<max(.72,settings.min_confidence):raise ValueError('AI confidence insufficient')
+    if not math.isfinite(conf) or not max(TRIAL_CONFIDENCE,settings.min_confidence)<=conf<=1:raise ValueError('AI confidence insufficient')
     h,m=p['frames']['H1'],p['frames']['H4']
     consistent=all(v['ema20']!=v['ema50'] and (v['ema20']>v['ema50'])==(side=='BUY') for v in (h,m))
     d=engine.store.latest_decision('technical' if symbol=='USDJPY' else 'technical:'+symbol)
     fd=engine.store.latest_decision('fundamental' if symbol=='USDJPY' else 'fundamental:'+symbol)
     for row,decision in ((d,t),(fd,f)):
         if not row or row['signal']!=side or abs(row['at']-decision['at'])>30 or not 0<=now-row['at']<=7200:raise ValueError('Decision record missing or stale')
+        if not math.isclose(row['confidence'],decision['confidence'],rel_tol=0,abs_tol=1e-9):raise ValueError('Decision confidence mismatch')
         meta=json.loads(row['metadata'])
         if meta.get('account')!=primary['account'] or meta.get('symbol')!=symbol or meta.get('mode')!='observation':raise ValueError('Decision provenance mismatch')
     if json.loads(d['metadata']).get('suggested_leverage')!=t.get('suggested_leverage'):raise ValueError('Leverage mismatch')
+    with engine.store.connect() as db:
+        if db.execute('SELECT 1 FROM demo_transport WHERE account=? AND server=? AND symbol=? AND decision_id=?',(primary['account'],primary['server'],symbol,d['id'])).fetchone():raise ValueError('Decision already consumed')
     bridge=engine.bridges()[symbol];q=bridge.snapshot()
     if not q or (q['account'],q['server'])!=(primary['account'],primary['server']):raise ValueError('Quote identity mismatch')
     c=contract_from(bridge,q,primary)
     capital=settings.virtual_capital_jpy
-    limits=Limits(capital,primary['free_margin'],capital,capital,capital,leverage_cap=min(settings.portfolio_leverage_cap,1 if max(h['atr_ratio'],m['atr_ratio'])>1.5 else 2),risk_cap=settings.risk_per_trade_pct/100)
-    r=plan(c,limits,side,h['atr'],t.get('suggested_leverage'),conf,f['signal'],now-t['at'],now-f['at'],'open',demo=True,margin_verified=True,consistent=consistent,spread_cap_pips=min(2.5,settings.max_spread_pips))
-    return d['id'],dict(side=side,lots=r['lots'],sl=r['sl'],tp=r['tp'],loss=r['planned_loss_jpy'],equity=capital,notional=r['notional_jpy'])
+    limits=Limits(capital,primary['free_margin'],capital,capital,capital,leverage_cap=min(settings.portfolio_leverage_cap,(1 if symbol=='MXNJPY' else 2) if max(h['atr_ratio'],m['atr_ratio'])>1.5 else (2 if symbol=='MXNJPY' else 3)),risk_cap=settings.risk_per_trade_pct/100)
+    r=plan(c,limits,side,h['atr'],t.get('suggested_leverage'),conf,f['signal'],now-t['at'],now-f['at'],'open',demo=True,margin_verified=True,consistent=consistent,spread_cap_pips=min(2.5,settings.max_spread_pips),demo_trial=True)
+    rank=estimate(c,dict(r,equity=capital),side,conf,p['carry'],settings.swing_days)
+    if rank['expected_jpy']<=0 or rank['score_jpy']<=0:raise ValueError('Nonpositive scenario return or carry-weighted score')
+    return d['id'],dict(side=side,lots=r['lots'],sl=r['sl'],tp=r['tp'],loss=r['planned_loss_jpy'],equity=capital,notional=r['notional_jpy'],ranking=rank)
 
 def tick(engine,primary,pairs,state,settings,mode):
     if not enabled(engine):return
@@ -66,7 +73,7 @@ def tick(engine,primary,pairs,state,settings,mode):
         e=transport.evidence(engine,primary)
         b=json.loads(engine.store.get(KEY,'{}'))
         if (b.get('account'),b.get('server'),b.get('capital'))!=(primary['account'],primary['server'],settings.virtual_capital_jpy):raise ValueError('Arm identity changed')
-        if e['version']!='1.010' or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor disabled')
+        if e['version']!=transport.EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor disabled')
         with engine.store.connect() as db:
             if db.execute("SELECT 1 FROM demo_transport WHERE status IN ('publishing','sent','unknown')").fetchone():return
             if db.execute("SELECT 1 FROM demo_transport WHERE status='acknowledged'").fetchone():raise ValueError('First execution acknowledged; review before further entries')
@@ -81,14 +88,21 @@ def tick(engine,primary,pairs,state,settings,mode):
         with engine.store.connect() as db:
             last=db.execute("SELECT MAX(created) FROM demo_transport WHERE action='OPEN'").fetchone()[0]
         if last and now-last<max(180,settings.min_minutes_between_trades)*60:return
-        reasons=[]
+        reasons=[];candidates=[]
         for symbol in transport.SYMBOLS:
             try:
                 i,p=candidate(engine,primary,pairs,state,settings,symbol,now)
-                transport.submit(engine,primary,symbol,'OPEN',p,i)
-                engine.store.set('demo_block_v2','Order submitted; waiting for ACK')
-                return
+                candidates.append(dict(symbol=symbol,decision_id=i,payload=p,**p['ranking']))
             except (ValueError,OSError,KeyError,TypeError,OverflowError) as ex:reasons.append(symbol+': '+str(ex))
+        ranked=ordered(candidates)
+        engine.store.set('demo_rank_v1',json.dumps(dict(at=now,candidates=[{k:v for k,v in x.items() if k!='payload'} | dict(side=x['payload']['side'],lots=x['payload']['lots']) for x in ranked],excluded=reasons),allow_nan=False))
+        if ranked:
+            best=ranked[0]
+            # One attempt per cycle, no lower-ranked fallback after a transport failure.
+            transport.submit(engine,primary,best['symbol'],'OPEN',best['payload'],best['decision_id'])
+            engine.store.set('demo_block_v2',best['symbol']+': ranked first; order submitted; waiting for ACK')
+            engine.store.event('INFO','demo_execution',best['symbol']+' selected by carry-weighted scenario; score JPY '+str(round(best['score_jpy'],2)))
+            return
         engine.store.set('demo_block_v2',' | '.join(reasons)[:1000])
     except (ValueError,OSError,KeyError,TypeError,OverflowError) as ex:
         transport.revoke(engine)

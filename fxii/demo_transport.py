@@ -2,6 +2,7 @@
 import json, time, os
 from .bridge import rows
 SERVER='RakutenSecurities-Demo'
+EXECUTOR_VERSION='1.020'
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 
 def evidence(engine,primary):
@@ -14,7 +15,7 @@ def evidence(engine,primary):
     r=rows(p)
     if len(r)!=1 or len(r[0])!=8:raise ValueError('Malformed executor heartbeat')
     a,s,t,enabled,allowed,count,version,currency=r[0]
-    if (int(a),s,currency)!=(primary['account'],SERVER,'JPY') or abs(now-int(t))>15 or enabled not in ('0','1') or allowed not in ('0','1') or int(count)<0 or version not in ('1.000','1.010'):raise ValueError('Executor mismatch')
+    if (int(a),s,currency)!=(primary['account'],SERVER,'JPY') or abs(now-int(t))>15 or enabled not in ('0','1') or allowed not in ('0','1') or int(count)<0 or version not in ('1.000','1.010',EXECUTOR_VERSION):raise ValueError('Executor mismatch')
     return dict(connected=True,enabled=enabled=='1',trade_allowed=allowed=='1',orders=int(count),version=version)
 
 def status(engine,primary):
@@ -23,7 +24,7 @@ def status(engine,primary):
     with engine.store.connect() as db:
         orders=[dict(r) for r in db.execute('SELECT id,symbol,action,status,detail,ticket FROM demo_transport ORDER BY id DESC LIMIT 50')]
     mode=engine.store.get('demo_mode_v1','off')
-    return dict(mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')=='1.010' and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''))
+    return dict(mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')==EXECUTOR_VERSION and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''),ranking=json.loads(engine.store.get('demo_rank_v1','{}')),required_version=EXECUTOR_VERSION)
 
 def stop(engine):
     engine.store.set('paper_enabled_v1','false')
@@ -79,7 +80,7 @@ def submit(engine,primary,symbol,action,payload,decision_id=None):
     """Internal trusted plan only; never call with arbitrary HTTP payload."""
     if os.environ.get('FXII_DEMO_EXECUTION')!='1' or engine.store.get('demo_mode_v1','off') not in ('manual','auto'):raise ValueError('Demo transport locked')
     e=evidence(engine,primary)
-    if e['version']!='1.010' or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor not enabled')
+    if e['version']!=EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor not enabled')
     if symbol not in SYMBOLS or action not in ('OPEN','CLOSE'):raise ValueError('Invalid action')
     if action=='OPEN' and e['orders']!=0:raise ValueError('Flat account required')
     if action=='CLOSE' and e['orders']!=1:raise ValueError('Single owned position required')

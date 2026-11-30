@@ -1,5 +1,5 @@
 #property strict
-#property version "1.010"
+#property version "1.020"
 input bool EnableDemoExecution=false;
 input int PollSeconds=2;
 string ROOT="Fx_II\\demo_v040\\";
@@ -29,7 +29,7 @@ void Ack(long id,string action,string code,int ticket){
 void OnTimer(){
  if(!DemoOK())return;
  int f=FileOpen(ROOT+"executor.csv",FILE_WRITE|FILE_CSV|FILE_COMMON|FILE_ANSI,'|');
- if(f!=INVALID_HANDLE){FileWrite(f,AccountNumber(),AccountServer(),(int)TimeGMT(),EnableDemoExecution?"1":"0",IsTradeAllowed()?"1":"0",OrdersTotal(),"1.010",AccountCurrency());FileClose(f);}
+ if(f!=INVALID_HANDLE){FileWrite(f,AccountNumber(),AccountServer(),(int)TimeGMT(),EnableDemoExecution?"1":"0",IsTradeAllowed()?"1":"0",OrdersTotal(),"1.020",AccountCurrency());FileClose(f);}
  if(!EnableDemoExecution || !IsConnected() || !IsTradeAllowed() || !Armed())return;
  f=FileOpen(ROOT+"command.csv",FILE_READ|FILE_CSV|FILE_COMMON|FILE_ANSI,'|');if(f==INVALID_HANDLE)return;
  long id=StringToInteger(FileReadString(f));string token=FileReadString(f);int a=(int)StringToInteger(FileReadString(f));string server=FileReadString(f),sym=FileReadString(f),action=FileReadString(f),side=FileReadString(f);
@@ -60,7 +60,7 @@ void OnTimer(){
  double price=type==OP_BUY?ask:bid,dist=(MarketInfo(sym,MODE_STOPLEVEL)+2)*point;
  if((type==OP_BUY && (sl>=bid-dist || tp<=ask+dist)) || (type==OP_SELL && (sl<=ask+dist || tp>=bid-dist))){Ack(id,action,"REJECT_STOPS",0);return;}
  double risk=MathAbs(price-sl)*size*lots*conversion,gross=price*size*lots*conversion;
- if(risk>loss+.01 || risk>equity*(sym=="MXNJPY"?.005:.01) || gross>notional+.01 || gross>equity*(sym=="MXNJPY"?1:2) || MathAbs(tp-price)<1.3*MathAbs(price-sl)){Ack(id,action,"REJECT_RISK",0);return;}
+ if(risk>loss+.01 || risk>equity*(sym=="MXNJPY"?.01:.015) || gross>notional+.01 || gross>equity*(sym=="MXNJPY"?2:3) || MathAbs(tp-price)<1.3*MathAbs(price-sl)){Ack(id,action,"REJECT_RISK",0);return;}
  ResetLastError();double free=AccountFreeMarginCheck(sym,type,lots);
  if(GetLastError()!=0 || free<=0 || AccountFreeMargin()-free>equity*.5 || free<AccountEquity()*.5){Ack(id,action,"REJECT_MARGIN",0);return;}
  if(!Armed() || !DemoOK() || OrdersTotal()!=0){Ack(id,action,"REJECT_FINAL",0);return;}

@@ -151,7 +151,7 @@ class MultiEngine(Engine):
         unique={}
         from .news_relevance import currencies
         for a in pending+articles:unique.setdefault(a['title'].casefold(),dict(a,currencies=currencies(a)))
-        evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official','currencies') if k in a} for a in unique.values()])
+        evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),swing_days=settings.swing_days,pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official','currencies') if k in a} for a in unique.values()])
         if reason!='manual':
             state.update(attempted(state,now,reason))
             if reason=='preopen':state['preopen_day']=datetime.now(JST).date().isoformat()
