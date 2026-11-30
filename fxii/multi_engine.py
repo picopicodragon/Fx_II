@@ -70,6 +70,8 @@ class MultiEngine(Engine):
         poll(self)
         from .demo_auto import tick as demo_auto_tick
         demo_auto_tick(self,primary,pairs,get_state(self.store),settings,mode)
+        from .demo_settlement_capture import tick as settlement_tick
+        settlement_tick(self,primary)
         if primary:
             from .pair_history import capture
             capture(self.store,self.bridges(),primary)

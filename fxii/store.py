@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS demo_transport (
  expires REAL NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
  ticket INTEGER, UNIQUE(account,server,symbol,decision_id)
 );
+CREATE TABLE IF NOT EXISTS demo_settlement_evidence (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, account INTEGER NOT NULL, server TEXT NOT NULL,
+ at REAL NOT NULL, phase TEXT NOT NULL, decision_id INTEGER, order_id INTEGER, data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS demo_settlement_series ON demo_settlement_evidence(account,server,at);
 CREATE TABLE IF NOT EXISTS comparison_books (
  account INTEGER NOT NULL, server TEXT NOT NULL, book TEXT NOT NULL,
  capital REAL NOT NULL, started REAL NOT NULL, day TEXT NOT NULL,

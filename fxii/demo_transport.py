@@ -24,7 +24,9 @@ def status(engine,primary):
     with engine.store.connect() as db:
         orders=[dict(r) for r in db.execute('SELECT id,symbol,action,status,detail,ticket FROM demo_transport ORDER BY id DESC LIMIT 50')]
     mode=engine.store.get('demo_mode_v1','off')
-    return dict(mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')==EXECUTOR_VERSION and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''),ranking=json.loads(engine.store.get('demo_rank_v1','{}')),required_version=EXECUTOR_VERSION)
+    try:policy=json.loads(engine.store.get('demo_arm_v2','{}')).get('ranking_policy','verified_carry') if mode=='auto' else None
+    except (ValueError,TypeError,AttributeError):policy=None
+    return dict(ranking_policy=policy,mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')==EXECUTOR_VERSION and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''),ranking=json.loads(engine.store.get('demo_rank_v1','{}')),required_version=EXECUTOR_VERSION)
 
 def stop(engine):
     engine.store.set('paper_enabled_v1','false')

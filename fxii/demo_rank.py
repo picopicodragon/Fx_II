@@ -40,4 +40,8 @@ def scenario(c,r,side,confidence,swap,days):
 
 def ordered(candidates):
     # Stable lexical tie-break only after score, unweighted scenario and carry.
+    if any(x.get('swap_jpy') is None for x in candidates):
+        if not all(x.get('swap_jpy') is None and x.get('expected_jpy') is None for x in candidates):
+            raise ValueError('Mixed ranking bases')
+        return sorted(candidates,key=lambda x:(-x['score_jpy'],x['symbol']))
     return sorted(candidates,key=lambda x:(-x['score_jpy'],-x['expected_jpy'],-x['swap_jpy'],x['symbol']))

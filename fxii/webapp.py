@@ -266,9 +266,16 @@ def demo_auto_mode(body:dict):
         try:
             if not body['enabled']:revoke(engine)
             elif body.get('confirmation')=='RAKUTEN DEMO AUTO':arm(engine,engine.bridge.snapshot(),load_settings())
+            elif body.get('confirmation')=='RAKUTEN DEMO PRICE ONLY TRIAL':
+                arm(engine,engine.bridge.snapshot(),load_settings(),policy='price_only_trial')
             else:raise ValueError('Explicit demo confirmation required')
         except (ValueError,OSError,KeyError,TypeError) as ex:raise HTTPException(409,str(ex)) from ex
     return {'enabled':body['enabled']}
+
+@app.get('/api/settlement-evidence',dependencies=[Depends(auth)])
+def settlement_evidence():
+    from .demo_settlement_capture import status
+    return status(engine.store)
 
 @app.post('/api/execution/stop-all',dependencies=[Depends(auth)])
 def stop_all():

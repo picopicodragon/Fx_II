@@ -6,13 +6,18 @@ import json,math,os,time
 from . import demo_transport as transport
 from .broker_evidence import contract_from
 from .execution_plan import Limits,plan,TRIAL_CONFIDENCE
-from .demo_rank import estimate,ordered
+from .demo_rank import estimate,ordered,scenario
 
 KEY='demo_arm_v2'
+POLICIES=('verified_carry','price_only_trial')
 def enabled(engine):
     return os.environ.get('FXII_DEMO_EXECUTION')=='1' and engine.store.get('demo_mode_v1','off')=='auto'
 
-def arm(engine,primary,settings):
+def arm(engine,primary,settings,*,policy='verified_carry'):
+    if policy not in POLICIES:raise ValueError('Unknown demo ranking policy')
+    if policy=='price_only_trial':
+        from .manual_swap import identity
+        identity(primary)
     if os.environ.get('FXII_DEMO_EXECUTION')!='1':raise ValueError('Process opt-in missing')
     e=transport.evidence(engine,primary)
     if e['version']!=transport.EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed'] or e['orders']!=0:raise ValueError('Enabled flat demo executor required')
@@ -21,17 +26,29 @@ def arm(engine,primary,settings):
     with engine.store.connect() as db:
         if db.execute("SELECT 1 FROM demo_transport WHERE status IN ('publishing','sent','unknown','acknowledged')").fetchone():raise ValueError('Previous order requires reconciliation')
     if not math.isfinite(primary['balance']) or primary['balance']<=0:raise ValueError('Invalid balance')
-    engine.store.set(KEY,json.dumps(dict(account=primary['account'],server=primary['server'],balance=primary['balance'],capital=settings.virtual_capital_jpy,at=time.time())))
+    engine.store.set(KEY,json.dumps(dict(account=primary['account'],server=primary['server'],balance=primary['balance'],capital=settings.virtual_capital_jpy,at=time.time(),ranking_policy=policy)))
     engine.store.set('demo_rank_v1','{}')
     engine.store.set('demo_mode_v1','auto')
 
 def candidate(engine,primary,pairs,state,settings,symbol,now):
     p=pairs[symbol]
     if not p.get('ready') or p.get('positions')!=[]:raise ValueError('Pair not flat or ready')
-    if not p.get('carry',{}).get('verified') or p.get('swap_diagnostic',{}).get('zero_unverified'):raise ValueError('Carry unknown')
+    policy=json.loads(engine.store.get(KEY,'{}')).get('ranking_policy','verified_carry')
+    if policy not in POLICIES:raise ValueError('Unknown demo ranking policy')
+    if policy=='verified_carry':
+        if not p.get('carry',{}).get('verified') or p.get('swap_diagnostic',{}).get('zero_unverified') or p.get('swap_diagnostic',{}).get('audit_blocked'):raise ValueError('Carry unknown')
+    else:
+        from .manual_swap import identity
+        identity(primary)
     i,payload,c,r,conf=plan_candidate(engine,primary,pairs,state,settings,symbol,now)
-    rank=estimate(c,r,payload['side'],conf,p['carry'],settings.swing_days)
-    if rank['expected_jpy']<=0 or rank['score_jpy']<=0:raise ValueError('Nonpositive scenario return or carry-weighted score')
+    if policy=='price_only_trial':
+        rank=scenario(c,r,payload['side'],conf,None,settings.swing_days)
+        rank.update(ranking_policy=policy,settlement_verified=False,swap_included=False)
+        if rank['fx_scenario_jpy']<=0:raise ValueError('Nonpositive price-only scenario')
+    else:
+        rank=estimate(c,r,payload['side'],conf,p['carry'],settings.swing_days)
+        rank.update(ranking_policy=policy,settlement_verified=False,swap_included=True)
+        if rank['expected_jpy']<=0 or rank['score_jpy']<=0:raise ValueError('Nonpositive scenario return or carry-weighted score')
     return i,dict(payload,ranking=rank)
 
 def plan_candidate(engine,primary,pairs,state,settings,symbol,now):
@@ -46,6 +63,7 @@ def plan_candidate(engine,primary,pairs,state,settings,symbol,now):
     if not math.isfinite(conf) or not max(TRIAL_CONFIDENCE,settings.min_confidence)<=conf<=1:raise ValueError('AI confidence insufficient')
     h,m=p['frames']['H1'],p['frames']['H4']
     consistent=all(v['ema20']!=v['ema50'] and (v['ema20']>v['ema50'])==(side=='BUY') for v in (h,m))
+    if not consistent:raise ValueError('H1/H4 EMA trend inconsistent with AI direction')
     d=engine.store.latest_decision('technical' if symbol=='USDJPY' else 'technical:'+symbol)
     fd=engine.store.latest_decision('fundamental' if symbol=='USDJPY' else 'fundamental:'+symbol)
     for row,decision in ((d,t),(fd,f)):
@@ -79,6 +97,11 @@ def tick(engine,primary,pairs,state,settings,mode):
     try:
         e=transport.evidence(engine,primary)
         b=json.loads(engine.store.get(KEY,'{}'))
+        policy=b.get('ranking_policy','verified_carry')
+        if policy not in POLICIES:raise ValueError('Unknown armed ranking policy')
+        if policy=='price_only_trial':
+            from .manual_swap import identity
+            identity(primary)
         if (b.get('account'),b.get('server'),b.get('capital'))!=(primary['account'],primary['server'],settings.virtual_capital_jpy):raise ValueError('Arm identity changed')
         if e['version']!=transport.EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor disabled')
         with engine.store.connect() as db:
@@ -102,13 +125,16 @@ def tick(engine,primary,pairs,state,settings,mode):
                 candidates.append(dict(symbol=symbol,decision_id=i,payload=p,**p['ranking']))
             except (ValueError,OSError,KeyError,TypeError,OverflowError) as ex:reasons.append(symbol+': '+str(ex))
         ranked=ordered(candidates)
-        engine.store.set('demo_rank_v1',json.dumps(dict(at=now,candidates=[{k:v for k,v in x.items() if k!='payload'} | dict(side=x['payload']['side'],lots=x['payload']['lots']) for x in ranked],excluded=reasons),allow_nan=False))
+        engine.store.set('demo_rank_v1',json.dumps(dict(at=now,ranking_policy=policy,candidates=[{k:v for k,v in x.items() if k!='payload'} | dict(side=x['payload']['side'],lots=x['payload']['lots']) for x in ranked],excluded=reasons),allow_nan=False))
         if ranked:
             best=ranked[0]
             # One attempt per cycle, no lower-ranked fallback after a transport failure.
+            if policy=='price_only_trial':
+                from .demo_settlement_capture import record
+                record(engine,primary,now,phase='pre_entry',decision_id=best['decision_id'])
             transport.submit(engine,primary,best['symbol'],'OPEN',best['payload'],best['decision_id'])
             engine.store.set('demo_block_v2',best['symbol']+': ranked first; order submitted; waiting for ACK')
-            engine.store.event('INFO','demo_execution',best['symbol']+' selected by carry-weighted scenario; score JPY '+str(round(best['score_jpy'],2)))
+            engine.store.event('INFO','demo_execution',best['symbol']+' selected by '+policy+' scenario; score JPY '+str(round(best['score_jpy'],2)))
             return
         engine.store.set('demo_block_v2',' | '.join(reasons)[:1000])
     except (ValueError,OSError,KeyError,TypeError,OverflowError) as ex:
