@@ -164,6 +164,9 @@ def portfolio():
     try:primary=engine.bridge.snapshot()
     except (ValueError,OSError):primary=None
     if not primary or state.get('account')!=primary['account'] or state.get('server')!=primary['server']:state={}
+    from .official_swap import cached,decorate
+    official=cached(engine.store)
+    for p in out['pairs']:decorate(p,official,primary)
     from .pair_history import view
     for p in out['pairs']:
         s=p['symbol'];x=state.get('pairs',{}).get(s,{})
@@ -318,12 +321,15 @@ def research(days:int=1,symbol:str='USDJPY'):
     data=view(engine.store,s,symbol,days)
     from .broker_evidence import audusd_carry
     cv=audusd_carry(q,s) if symbol=='AUDUSD' else carry(q)
+    from .official_swap import cached,decorate
+    audit=decorate(dict(symbol=symbol,quote=q,carry=cv),cached(engine.store),s)
+    cv=audit['carry']
     return {'symbol':symbol,'feed_ready':ready,'pair_quote':{k:q[k] for k in ('bid','ask','spread_pips')} if ready else None,'clock_offset':offset,
         'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),
         'budget_breakdown':engine.store.budget_breakdown(now.strftime('%Y-%m'),settings.monthly_api_budget_jpy),
         'next_fundamental':next_fundamental(time.time()),
         'fundamental_monitor':dict({k:v for k,v in state.items() if k not in ('seen','pairs')},last_review_reasons=pair_state.get('review_reasons',[])),
-        'swap_view':swap_view(cv,settings.swing_days) if ready else {'verified':False,'reason':'通貨ペア未接続・相場情報古い'},
+        'official_swap':audit['official_swap'],'swap_view':swap_view(cv,settings.swing_days) if ready else {'verified':False,'reason':'通貨ペア未接続・相場情報古い'},
         'pending_triggers':pair_state.get('pending',[]),'last_triggers':pair_state.get('last_triggers',[]),
         'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],
         'pair_samples':data['samples'],'pair_performance':data['performance'],'pair_trades':data['trades'],'history_at':data.get('history_at'),

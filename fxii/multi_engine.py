@@ -49,11 +49,16 @@ class MultiEngine(Engine):
         if not s or s.get('age_seconds',999)>35:return None,{}
         from .broker_evidence import inspect_audusd
         pairs={k:(inspect_audusd(b,s) if k=='AUDUSD' else inspect(b,s['account'],s['server'])) for k,b in self.bridges().items()}
+        from .official_swap import cached,decorate
+        snapshot=cached(self.store)
+        for p in pairs.values():decorate(p,snapshot,s)
         return s,pairs
     def _schedule(self):
         from .market import market_state,trading,record_health,reason as market_reason
         from .news import OFFICIAL_FEEDS
         settings=load_settings();now=time.time();mode=market_state(self.store,now)
+        from .official_swap import refresh
+        refresh(self.store,now)
         primary,pairs=self.collect()
         if not pairs:pairs={s:dict(ready=False,error='Primary bridge unavailable') for s in SYMBOLS}
         record_health(self.store,pairs,mode,now)
