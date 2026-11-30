@@ -260,6 +260,9 @@ def _tick(store,send,now,reader):
         from .gmail_notify import schema as gmail_schema
         gmail_schema(db)
         db.execute("UPDATE line_outbox SET status='gmail_unknown',detail='Gmail結果未確定' WHERE status='pending' AND id IN (SELECT g.outbox_id FROM gmail_items g JOIN gmail_log l ON l.id=g.batch_id WHERE l.status IN ('sending','unknown','accepted'))")
+        from .notification_policy import active
+        if active(db):
+            db.execute("UPDATE line_outbox SET status='expired',detail='通知方式変更' WHERE status='pending' AND body NOT LIKE '【Fx_II ポジション変化】%'")
         row=None
         for candidate in db.execute("SELECT * FROM line_outbox WHERE status='pending' AND next_at<=? ORDER BY CASE WHEN body LIKE '【Fx_II 警告・異常】%' THEN 0 ELSE 1 END,id",(now,)):
             already=db.execute('SELECT 1 FROM line_quota WHERE outbox_id=? AND day=?',(candidate['id'],day)).fetchone()
@@ -296,6 +299,14 @@ class Worker:
     def loop(self):
         while not self.stop_event.is_set():
             try:
+                from .notification_policy import active,tick_mail
+                with self.store.connect() as db:primary=active(db)
+                if primary:
+                    tick_mail(self.store)
+                    tick(self.store)
+                    self.last_error=None
+                    self.stop_event.wait(15)
+                    continue
                 tick(self.store)
                 from .gmail_notify import fallback
                 s=status(self.store)

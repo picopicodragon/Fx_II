@@ -71,9 +71,25 @@ for(const id of ['showEma','showBB','showLevels','showMACD','showRSI','showATR',
 el('exportDecisions').onclick=()=>{if(!researchData)return;const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const rows=[['at','kind','signal','confidence','explanation','metadata'],...researchData.decisions.map(x=>[stamp(x.at),x.kind,x.signal,x.confidence,x.explanation,x.metadata])];const blob=new Blob(['\ufeff'+rows.map(r=>r.map(v=>q(/^[=+@-]/.test(String(v))?"'"+v:v)).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fxii-decisions.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 
 el('assetRange').onchange=refreshResearch;
-el('tabs').addEventListener('click',e=>{const tab=e.target.dataset.tab;if(!tab)return;el('pairToolbar').hidden=tab==='history';document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==tab);document.querySelectorAll('[data-tab]').forEach(p=>p.setAttribute('aria-pressed',String(p.dataset.tab===tab)));drawResearch()});
+el('tabs').addEventListener('click',e=>{const tab=e.target.dataset.tab;if(!tab)return;el('pairToolbar').hidden=tab==='history'||tab==='journal';document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==tab);document.querySelectorAll('[data-tab]').forEach(p=>p.setAttribute('aria-pressed',String(p.dataset.tab===tab)));if(tab==='journal'){journalBefore=0;void refreshJournal()}else drawResearch()});
 
 el('pricechart').addEventListener('pointermove',e=>{const c=el('pricechart'),r=c.getBoundingClientRect();hover={x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height};drawResearch()});
 el('pricechart').addEventListener('pointerleave',()=>{hover=null;drawResearch()});
 
 el('pairSelect').onchange=()=>{hover=null;const symbol=el('pairSelect').value;el('quoteSymbol').textContent=symbol;el('quote').textContent='--';el('spread').textContent='取得中';el('swaps').textContent='Swap 取得中';el('chartTitle').textContent=symbol+' チャート / 指標マップ';el('assetPairTitle').textContent=symbol+' 通貨別損益';for(const id of ['pricechart','macdchart','rsichart','atrchart','adxchart','pnlchart','realizedchart','lotchart'])plot(id,[]);for(const id of ['indicatorMap','chartDetail','carryView','triggerView','pairAssetSummary','pairAssetStatus','performance','technical','fundamental','technicalReason','fundamentalReason'])el(id).textContent='取得中';el('positions').innerHTML='<tr><td colspan="7">取得中</td></tr>';el('closedtrades').innerHTML='<tr><td colspan="7">取得中</td></tr>';void refreshAll();};
+
+let journalBefore=0,journalNext=null,journalData=[],journalSeq=0;
+function drawJournal(){
+ const q=el('journalSearch').value.toLowerCase();const root=el('journalRows');root.replaceChildren();
+ for(const x of journalData.filter(r=>JSON.stringify(r).toLowerCase().includes(q))){const row=document.createElement('div');row.className='entry';row.textContent=fullJst(x.at)+' '+x.level+' ['+x.kind+'] '+x.message;root.append(row)}
+ if(!root.children.length)root.textContent='該当ログなし';
+}
+async function refreshJournal(){
+ const seq=++journalSeq;
+ try{const d=await api('journal?limit=500&level='+encodeURIComponent(el('journalLevel').value)+'&before='+journalBefore);if(seq!==journalSeq)return;journalData=d.events;journalNext=d.next_before;el('journalOlder').disabled=!journalNext;el('journalStatus').textContent=(journalBefore?'過去':'最新')+' '+journalData.length+'件 / JST';drawJournal()}
+ catch(e){if(seq===journalSeq){el('journalStatus').textContent='取得失敗: '+e.message;el('journalRows').textContent='';el('journalOlder').disabled=true}}
+}
+el('journalReload').onclick=()=>{journalBefore=0;void refreshJournal()};
+el('journalLevel').onchange=()=>{journalBefore=0;void refreshJournal()};
+el('journalOlder').onclick=()=>{if(journalNext){journalBefore=journalNext;void refreshJournal()}};
+el('journalSearch').oninput=drawJournal;

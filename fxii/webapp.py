@@ -17,6 +17,8 @@ async def lifespan(application):
     from .demo_transport import revoke
     revoke(engine)
     application.state.stopping=False
+    from .notification_policy import activate
+    activate(engine.store)
     engine.store.event('INFO','system','Fx_II local dashboard started (demo mode only)')
     from .line_notify import Worker
     worker=Worker(engine.store)
@@ -123,8 +125,23 @@ def line_status():
 
 @app.post('/api/line/test',dependencies=[Depends(auth)])
 def line_test():
-    from .line_notify import test_send
-    return test_send(engine.store)
+    raise HTTPException(409,'LINEはポジション変化専用です。接続テストはGmailを使用してください。')
+
+@app.get('/api/journal',dependencies=[Depends(auth)])
+def journal(limit:int=500,level:str='ALL',before:int=0):
+    from .line_notify import safe_text
+    if not 1<=limit<=1000 or before<0 or level not in ('ALL','INFO','WARN','ERROR','CRITICAL'):raise HTTPException(422,'Invalid journal filter')
+    clauses=[];params=[]
+    if before:clauses.append('id<?');params.append(before)
+    if level!='ALL':
+        clauses.append("level IN ('WARN','WARNING')" if level=='WARN' else 'level=?')
+        if level!='WARN':params.append(level)
+    where=' WHERE '+' AND '.join(clauses) if clauses else ''
+    with engine.store.connect() as db:
+        rows=[dict(r) for r in db.execute('SELECT id,at,level,kind,message FROM events'+where+' ORDER BY id DESC LIMIT ?',(*params,limit+1))]
+    more=len(rows)>limit;rows=rows[:limit]
+    for r in rows:r['message']=safe_text(r['message'])
+    return {'events':rows,'next_before':rows[-1]['id'] if more else None}
 
 @app.get('/api/portfolio',dependencies=[Depends(auth)])
 def portfolio():

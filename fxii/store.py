@@ -87,7 +87,8 @@ class Store:
         with self.connect() as db:
             db.execute('INSERT INTO events(at,level,kind,message) VALUES(?,?,?,?)', (time.time(), level, kind, message[:1500]))
             from .line_notify import event_hook
-            event_hook(db,level,kind,message)
+            from . import notification_policy as policy
+            (policy.event_hook if policy.active(db) else event_hook)(db,level,kind,message)
 
     def record_sample(self,s,positions):
         at=int(time.time()//60)*60
@@ -101,6 +102,8 @@ class Store:
             db.execute('INSERT OR REPLACE INTO pair_samples VALUES(?,?,?,?,?,?,?,?)',(*key,at,sum(p['lots'] for p in positions if p['side']=='BUY'),sum(p['lots'] for p in positions if p['side']=='SELL'),sum(p['pnl'] for p in positions),sum(p['swap'] for p in positions)))
             for t in trades or []:
                 db.execute('INSERT OR IGNORE INTO pair_trades VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(*key,*(t[k] for k in ('ticket','side','lots','open_price','close_price','pnl','swap','commission','net','open_time','close_time'))))
+            from .notification_policy import position_hook
+            position_hook(db,s,positions,trades)
             if trades is not None:
                 db.execute('INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',('pair_history:'+json.dumps(key),str(time.time())))
 
@@ -153,7 +156,8 @@ class Store:
             db.execute('INSERT INTO decisions(at,kind,signal,confidence,explanation,metadata) VALUES(?,?,?,?,?,?)',
                        (time.time(), kind, signal, confidence, explanation[:1200], json.dumps(metadata, ensure_ascii=False)))
             from .line_notify import decision_hook
-            decision_hook(db,kind,signal,confidence,metadata)
+            from . import notification_policy as policy
+            (policy.decision_hook if policy.active(db) else decision_hook)(db,kind,signal,confidence,metadata)
 
     def latest_decision(self, kind):
         with self.connect() as db:
