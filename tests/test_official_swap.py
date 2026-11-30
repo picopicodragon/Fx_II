@@ -31,7 +31,8 @@ def test_decorate():
     p=dict(symbol='USDJPY',ready=True,carry={'verified':True})
     s.decorate(p,None,None)
     assert p['ready'] and p['mt4_carry']['verified'] and not p['carry']['verified']
-    assert p['swap_diagnostic']['zero_unverified']
+    assert p['swap_diagnostic']['audit_blocked']
+    assert not p['swap_diagnostic'].get('zero_unverified')
 def test_cache(system,monkeypatch):
     store,_,_=system
     monkeypatch.delenv('FXII_OFFICIAL_SWAP_POLL',raising=False)

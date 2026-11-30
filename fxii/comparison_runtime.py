@@ -27,7 +27,7 @@ def tick(engine,primary,pairs,state,settings,mode):
     mark,entry=feeds(engine,primary);candidates={}
     if (state.get('account'),state.get('server'))==(primary['account'],primary['server']) and all(not p.get('positions') for p in pairs.values()):
         for sym,p in pairs.items():
-            if not p.get('ready') or p.get('swap_diagnostic',{}).get('zero_unverified'):continue
+            if not p.get('ready') or (p.get('swap_diagnostic',{}).get('zero_unverified') or p.get('swap_diagnostic',{}).get('audit_blocked')):continue
             x=state.get('pairs',{}).get(sym,{})
             t=x.get('technical') or {};f=x.get('fundamental') or {}
             side=t.get('signal')

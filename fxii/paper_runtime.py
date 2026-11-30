@@ -49,7 +49,7 @@ def tick(engine,primary,pairs,state,settings,mode):
         # The paper simulation uses directional agreement only; not eligible for broker execution.
         side=tech.get('signal')
         if side not in ('BUY','SELL') or side!=fund.get('signal') or min(tech.get('confidence',0),fund.get('confidence',0))<max(.72,settings.min_confidence):continue
-        if p.get('swap_diagnostic',{}).get('zero_unverified'):continue
+        if (p.get('swap_diagnostic',{}).get('zero_unverified') or p.get('swap_diagnostic',{}).get('audit_blocked')):continue
         try:
             b=bridges[symbol];q=b.snapshot()
             if (q['account'],q['server'])!=(account,server):continue

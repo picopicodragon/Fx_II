@@ -322,7 +322,7 @@ def research(days:int=1,symbol:str='USDJPY'):
     from .broker_evidence import audusd_carry
     cv=audusd_carry(q,s) if symbol=='AUDUSD' else carry(q)
     from .official_swap import cached,decorate
-    audit=decorate(dict(symbol=symbol,quote=q,carry=cv),cached(engine.store),s)
+    audit=decorate(dict(symbol=symbol,quote=q if ready else None,carry=cv),cached(engine.store),s)
     cv=audit['carry']
     return {'symbol':symbol,'feed_ready':ready,'pair_quote':{k:q[k] for k in ('bid','ask','spread_pips')} if ready else None,'clock_offset':offset,
         'budget_view':budget_view(engine.store.daily_spend(now.strftime('%Y-%m')),now),

@@ -63,8 +63,10 @@ def refresh(store, now=None, fetch=fetch_raw):
     """Disabled by default. Explicit opt-in only after terms are confirmed."""
     if os.environ.get('FXII_OFFICIAL_SWAP_POLL') != '1': return
     now=time.time() if now is None else now
-    prior=json.loads(store.get(KEY,'{}'))
-    if 0 <= now-prior.get('attempt',0)<POLL_SECONDS: return
+    try:
+        prior=json.loads(store.get(KEY,'{}'))
+        if 0 <= now-prior.get('attempt',0)<POLL_SECONDS: return
+    except (ValueError,TypeError,AttributeError): pass
     state={'attempt':now}
     try:
         raw=fetch()
@@ -128,7 +130,7 @@ def decorate(pair, snapshot, primary):
     # from new automated entries. Keep quote/candle readiness independent.
     pair['carry']={'verified':False,'reason':'Official swap audit only; settlement/day basis unverified',
                    'settlement_verified':False,'production_approved':False}
-    pair.setdefault('swap_diagnostic',{})['zero_unverified']=True
+    pair.setdefault('swap_diagnostic',{})['audit_blocked']=True
     return pair
 
 def main():
