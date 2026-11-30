@@ -140,3 +140,28 @@ el('comparisonOff').onclick=()=>submit('execution/comparison-mode',{enabled:fals
 el('stopAll').onclick=()=>{if(confirm('全仮想新規売買を停止します。既存の仮想ポジションのSL/TP監視は継続します。'))submit('execution/stop-all',{})};
 
 el('demoAutoOn').onclick=()=>{if(confirm('楽天デモ口座限定。期待損益・スワップ加重で最大1ポジションを発注します。信頼度下限65%、予定損失上限1.5%（MXN1%）。設定値が厳しい場合はそちらを優先します。開始しますか？'))submit('execution/demo-auto',{enabled:true,confirmation:'RAKUTEN DEMO AUTO'})};el('demoAutoOff').onclick=()=>submit('execution/demo-auto',{enabled:false});
+
+const swapRefSymbols=['USDJPY','MXNJPY','AUDJPY','AUDUSD'];
+el('swapRefDate').value=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+for(const s of swapRefSymbols){
+ const row=document.createElement('div');row.className='entry';
+ row.append(document.createTextNode(s+'（'+(s==='AUDUSD'?'USD':'JPY')+'） '));
+ for(const side of ['buy','sell']){
+  const label=document.createElement('label');label.textContent=side==='buy'?'買い ':' 売り ';
+  const input=document.createElement('input');input.id='swapRef_'+s+'_'+side;input.type='text';input.inputMode='decimal';input.maxLength=10;label.append(input);row.append(label);
+ }
+ el('swapRefInputs').append(row);
+}
+function showSwapRef(ref){
+ el('swapRefStatus').textContent=ref?'登録済み '+ref.date+' JST / '+(ref.basis==='assume_daily'?'1日仮定':'付与日数不明')+' / 発注不可':'有効な登録なし';
+ if(ref){el('swapRefDate').value=ref.date;el('swapRefBasis').value=ref.basis;}
+ for(const s of swapRefSymbols)for(const side of ['buy','sell'])el('swapRef_'+s+'_'+side).value=ref?.pairs?.[s]?.[side]??'';
+ el('swapRefResult').textContent='';
+}
+el('swapRefLoad').onclick=async()=>{try{showSwapRef((await api('swap-reference')).reference)}catch(e){el('swapRefStatus').textContent=e.message}};
+el('swapRefSave').onclick=async()=>{try{const pairs=Object.fromEntries(swapRefSymbols.map(s=>[s,Object.fromEntries(['buy','sell'].map(side=>[side,el('swapRef_'+s+'_'+side).value.trim()]))]));showSwapRef((await api('swap-reference','POST',{date:el('swapRefDate').value,basis:el('swapRefBasis').value,pairs})).reference)}catch(e){el('swapRefStatus').textContent=e.message}};
+el('swapRefClear').onclick=async()=>{try{showSwapRef((await api('swap-reference','POST',{clear:true})).reference)}catch(e){el('swapRefStatus').textContent=e.message}};
+el('swapRefPreview').onclick=async()=>{try{
+ const x=await api('swap-reference/preview');
+ el('swapRefResult').textContent=(x.ranking_basis==='daily_assumption'?'通常1日仮定・加重順位':'為替損益のみ・Swap不明')+' / 発注なし\n'+x.candidates.map((r,i)=>(i+1)+'. '+r.symbol+' '+r.side+' '+r.lots+'Lot / 為替 ¥'+num(r.fx_scenario_jpy)+' / 表示額1回仮定 ¥'+(r.single_rollover_scenario_jpy??'不明')+' / 期間Swap '+(r.swap_jpy===null?'不明':'¥'+num(r.swap_jpy))+' / スコア ¥'+num(r.score_jpy)).concat(x.excluded).join('\n');
+ }catch(e){el('swapRefResult').textContent=e.message}};

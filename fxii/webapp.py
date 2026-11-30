@@ -219,6 +219,36 @@ def market_closures(body:dict):
     return {'count':len(rows)}
 
 
+@app.get('/api/swap-reference',dependencies=[Depends(auth)])
+def swap_reference():
+    from .manual_swap import current
+    with engine.lock:
+        try:primary=engine.bridge.snapshot()
+        except (ValueError,OSError):primary=None
+        return {'reference':current(engine.store,primary),'execution_enabled':False}
+
+@app.post('/api/swap-reference',dependencies=[Depends(auth)])
+def save_swap_reference(body:dict):
+    from .manual_swap import register,KEY
+    with engine.lock:
+        if body=={'clear':True}:
+            engine.store.set(KEY,'{}')
+            return {'reference':None,'execution_enabled':False}
+        try:value=register(engine.store,engine.bridge.snapshot(),body)
+        except (ValueError,OSError,TypeError,KeyError,ArithmeticError) as ex:raise HTTPException(422,str(ex)) from ex
+        return {'reference':value,'execution_enabled':False}
+
+@app.get('/api/swap-reference/preview',dependencies=[Depends(auth)])
+def swap_reference_preview():
+    from .manual_swap import preview
+    from .market import market_state
+    from .config import load_settings
+    import time
+    with engine.lock:
+        primary,pairs=engine.collect()
+        now=time.time()
+        return preview(engine,primary,pairs,get_state(engine.store),load_settings(),market_state(engine.store,now),now)
+
 @app.get('/api/execution/demo',dependencies=[Depends(auth)])
 def demo_preflight():
     from .demo_transport import status

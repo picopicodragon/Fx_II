@@ -29,6 +29,15 @@ def candidate(engine,primary,pairs,state,settings,symbol,now):
     p=pairs[symbol]
     if not p.get('ready') or p.get('positions')!=[]:raise ValueError('Pair not flat or ready')
     if not p.get('carry',{}).get('verified') or p.get('swap_diagnostic',{}).get('zero_unverified'):raise ValueError('Carry unknown')
+    i,payload,c,r,conf=plan_candidate(engine,primary,pairs,state,settings,symbol,now)
+    rank=estimate(c,r,payload['side'],conf,p['carry'],settings.swing_days)
+    if rank['expected_jpy']<=0 or rank['score_jpy']<=0:raise ValueError('Nonpositive scenario return or carry-weighted score')
+    return i,dict(payload,ranking=rank)
+
+def plan_candidate(engine,primary,pairs,state,settings,symbol,now):
+    """Existing risk/provenance checks shared with non-dispatch previews."""
+    p=pairs[symbol]
+    if not p.get('ready') or p.get('positions')!=[]:raise ValueError('Pair not flat or ready')
     x=state.get('pairs',{}).get(symbol,{})
     t=x.get('technical') or {};f=x.get('fundamental') or {}
     side=t.get('signal')
@@ -53,9 +62,7 @@ def candidate(engine,primary,pairs,state,settings,symbol,now):
     capital=settings.virtual_capital_jpy
     limits=Limits(capital,primary['free_margin'],capital,capital,capital,leverage_cap=min(settings.portfolio_leverage_cap,(1 if symbol=='MXNJPY' else 2) if max(h['atr_ratio'],m['atr_ratio'])>1.5 else (2 if symbol=='MXNJPY' else 3)),risk_cap=settings.risk_per_trade_pct/100)
     r=plan(c,limits,side,h['atr'],t.get('suggested_leverage'),conf,f['signal'],now-t['at'],now-f['at'],'open',demo=True,margin_verified=True,consistent=consistent,spread_cap_pips=min(2.5,settings.max_spread_pips),demo_trial=True)
-    rank=estimate(c,dict(r,equity=capital),side,conf,p['carry'],settings.swing_days)
-    if rank['expected_jpy']<=0 or rank['score_jpy']<=0:raise ValueError('Nonpositive scenario return or carry-weighted score')
-    return d['id'],dict(side=side,lots=r['lots'],sl=r['sl'],tp=r['tp'],loss=r['planned_loss_jpy'],equity=capital,notional=r['notional_jpy'],ranking=rank)
+    return d['id'],dict(side=side,lots=r['lots'],sl=r['sl'],tp=r['tp'],loss=r['planned_loss_jpy'],equity=capital,notional=r['notional_jpy']),c,dict(r,equity=capital),conf
 
 def tick(engine,primary,pairs,state,settings,mode):
     if not enabled(engine):return

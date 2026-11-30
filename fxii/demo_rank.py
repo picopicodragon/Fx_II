@@ -12,6 +12,15 @@ def estimate(c,r,side,confidence,carry,days):
         raise ValueError('Carry unknown')
     daily=carry['buy_per_lot_day' if side=='BUY' else 'sell_per_lot_day']
     if type(daily) not in (int,float) or not math.isfinite(daily):raise ValueError('Invalid carry')
+    return scenario(c,r,side,confidence,daily*r['lots']*days,days)
+
+def scenario(c,r,side,confidence,swap,days):
+    """Pure scenario; callers must provide explicit carry basis. No order IO."""
+    if side not in ('BUY','SELL') or type(confidence) not in (float,int) or not .65<=confidence<=1:
+        raise ValueError('Invalid ranking confidence')
+    if type(days)!=int or not 1<=days<=30:raise ValueError('Invalid carry horizon')
+    if swap is not None and (type(swap) not in (float,int) or not math.isfinite(swap)):
+        raise ValueError('Invalid scenario swap')
     # TP/SL distances measured from executable entry already include entry spread.
     # Do not deduct the same spread again; commissions and slippage are not verified.
     price=c.ask if side=='BUY' else c.bid
@@ -21,14 +30,13 @@ def estimate(c,r,side,confidence,carry,days):
     # Shrink model confidence toward 0.5. This is a hypothetical probability,
     # not a calibrated hit rate; the two-outcome model ignores intermediate exits.
     p=.5+(confidence-.5)*.5
-    swap=daily*r['lots']*days
     fx=p*gain-(1-p)*loss
-    ev=fx+swap
-    score=fx+SWAP_WEIGHT*swap
-    if not all(math.isfinite(v) for v in (gain,loss,swap,fx,ev,score)):raise ValueError('Nonfinite ranking')
+    ev=fx+swap if swap is not None else None
+    score=fx+SWAP_WEIGHT*swap if swap is not None else fx
+    if not all(math.isfinite(v) for v in (gain,loss,fx,score)) or (ev is not None and not math.isfinite(ev)):raise ValueError('Nonfinite ranking')
     return dict(probability_proxy=p,confidence=confidence,tp_gain_jpy=gain,sl_loss_jpy=loss,
                 fx_scenario_jpy=fx,swap_jpy=swap,days=days,expected_jpy=ev,score_jpy=score,
-                swap_weight=SWAP_WEIGHT,return_pct=100*ev/r['equity'] if 'equity' in r else None)
+                swap_weight=SWAP_WEIGHT,return_pct=100*ev/r['equity'] if 'equity' in r and ev is not None else None)
 
 def ordered(candidates):
     # Stable lexical tie-break only after score, unweighted scenario and carry.
