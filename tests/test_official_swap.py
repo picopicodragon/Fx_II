@@ -39,6 +39,11 @@ def test_cache(system,monkeypatch):
     s.refresh(store,NOW,lambda: pytest.fail('Network while disabled'))
     assert s.cached(store,NOW) is None
     monkeypatch.setenv('FXII_OFFICIAL_SWAP_POLL','1')
+    monkeypatch.delenv('FXII_OFFICIAL_SWAP_PERMISSION',raising=False)
+    s.refresh(store,NOW,lambda:pytest.fail('Network without permission'))
+    assert s.cached(store,NOW) is None
+    with pytest.raises(PermissionError): s.fetch_raw()
+    monkeypatch.setenv('FXII_OFFICIAL_SWAP_PERMISSION','1')
     s.refresh(store,NOW,lambda:RAW)
     assert s.cached(store,NOW)
     s.refresh(store,NOW+1,lambda:pytest.fail('Repeated fetch'))

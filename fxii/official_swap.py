@@ -51,7 +51,13 @@ def parse(raw, now):
     return dict(source_url=URL,feed_timestamp_jst_assumed=stamp.isoformat(),
                 pairs=result,settlement_verified=False,production_approved=False)
 
+def authorized():
+    # The linked Rakuten data policy requires explicit permission. An environment
+    # flag records operator attestation; it does not itself grant permission.
+    return os.environ.get('FXII_OFFICIAL_SWAP_PERMISSION') == '1'
+
 def fetch_raw():
+    if not authorized(): raise PermissionError('Explicit Rakuten permission not recorded; network disabled')
     req = Request(URL, headers={'User-Agent':'Fx_II public swap audit/1','Accept':'text/plain'})
     with build_opener(NoRedirect()).open(req, timeout=8) as r:
         if r.geturl() != URL: raise ValueError('Unexpected source URL')
@@ -61,7 +67,7 @@ def fetch_raw():
 
 def refresh(store, now=None, fetch=fetch_raw):
     """Disabled by default. Explicit opt-in only after terms are confirmed."""
-    if os.environ.get('FXII_OFFICIAL_SWAP_POLL') != '1': return
+    if not authorized() or os.environ.get('FXII_OFFICIAL_SWAP_POLL') != '1': return
     now=time.time() if now is None else now
     try:
         prior=json.loads(store.get(KEY,'{}'))
@@ -79,7 +85,7 @@ def refresh(store, now=None, fetch=fetch_raw):
 def cached(store, now=None):
     now=time.time() if now is None else now
     try:
-        if os.environ.get('FXII_OFFICIAL_SWAP_POLL') != '1':
+        if not authorized() or os.environ.get('FXII_OFFICIAL_SWAP_POLL') != '1':
             return None
         state=json.loads(store.get(KEY,'{}'))
         if not 0 <= now-state['observed'] <= MAX_CACHE_SECONDS: return None
@@ -137,6 +143,9 @@ def main():
     from .bridge import Bridge
     from .portfolio import Observer,inspect
     from .broker_evidence import AUDUSDObserver,inspect_audusd
+    if not authorized():
+        print(json.dumps({'status':'PERMISSION_REQUIRED','production_approved':False,'network_requested':False}))
+        return 2
     now=time.time()
     snapshot=parse(fetch_raw(),now)
     bridge=Bridge()
