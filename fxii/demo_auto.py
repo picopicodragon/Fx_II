@@ -52,6 +52,16 @@ def candidate(engine,primary,pairs,state,settings,symbol,now):
 
 def tick(engine,primary,pairs,state,settings,mode):
     if not enabled(engine):return
+    # Scheduled pauses issue no lease, and do not erase explicit operator consent.
+    # Actual identity conflicts still disarm immediately, even during closure.
+    if mode in ('weekend','preopen','maintenance','special_closed'):
+        if primary and (primary.get('demo')!=1 or primary.get('server')!=transport.SERVER or primary.get('currency')!='JPY'):
+            transport.revoke(engine)
+            engine.store.set('demo_block_v2','Rakuten JPY demo required')
+            return
+        (engine.bridge.path/'demo_v040'/'arm.txt').unlink(missing_ok=True)
+        engine.store.set('demo_block_v2','Scheduled market pause; no orders')
+        return
     try:
         e=transport.evidence(engine,primary)
         b=json.loads(engine.store.get(KEY,'{}'))
@@ -64,7 +74,9 @@ def tick(engine,primary,pairs,state,settings,mode):
         if e['orders']!=0:raise ValueError('Account not flat')
         if mode!='open':return
         if (state.get('account'),state.get('server'))!=(primary['account'],primary['server']):return
-        if not pairs or not all(p.get('ready') and p.get('positions')==[] for p in pairs.values()):return
+        if set(pairs)!=set(transport.SYMBOLS) or not all(p.get('ready') and p.get('positions')==[] for p in pairs.values()):
+            engine.store.set('demo_block_v2','Incomplete portfolio evidence')
+            return
         now=time.time()
         with engine.store.connect() as db:
             last=db.execute("SELECT MAX(created) FROM demo_transport WHERE action='OPEN'").fetchone()[0]

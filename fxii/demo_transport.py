@@ -5,7 +5,9 @@ SERVER='RakutenSecurities-Demo'
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 
 def evidence(engine,primary):
-    if not primary or primary.get('demo')!=1 or primary.get('server')!=SERVER or primary.get('currency')!='JPY' or primary.get('age_seconds',999)>35:raise ValueError('Rakuten JPY demo required')
+    if not primary:raise ValueError('Primary snapshot unavailable')
+    if primary.get('demo')!=1 or primary.get('server')!=SERVER or primary.get('currency')!='JPY':raise ValueError('Rakuten JPY demo required')
+    if primary.get('age_seconds',999)>35:raise ValueError('Primary snapshot stale')
     p=engine.bridge.path/'demo_v040'/'executor.csv'
     now=time.time()
     if not -5<=now-p.stat().st_mtime<=15:raise ValueError('Stale executor heartbeat')

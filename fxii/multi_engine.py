@@ -107,6 +107,9 @@ class MultiEngine(Engine):
             current['LIVE']=live_state((q['bid']+q['ask'])/2,m['close'],m,settings.rapid_move_pct)
             current['SWAP']={k:('UNKNOWN' if not p['carry'].get('verified') or p.get('swap_diagnostic',{}).get('zero_unverified') else 'PLUS' if p['carry'][k]>0 else 'MINUS' if p['carry'][k]<0 else 'ZERO') for k in ('buy_per_lot_day','sell_per_lot_day')}
             pending=[e for e in x.get('pending',[]) if now-e['at']<3600]
+            # Refresh absent or stale technical decisions after recovery even without a transition.
+            if now-(x.get('technical') or {}).get('at',0)>7200 and not any(e.get('indicator')=='analysis_freshness' for e in pending):
+                pending.append(dict(frame='H1',indicator='analysis_freshness',before='STALE',after='REVIEW',at=now))
             for tf,new in current.items():
                 pending.extend(dict(frame=tf,at=now,**e) for e in transitions(old.get(tf,{}),new))
             x.update(states=current,pending=pending[-30:])

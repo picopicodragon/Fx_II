@@ -111,6 +111,7 @@ def audusd_carry(q,usd):
 
 def inspect_audusd(bridge,primary):
     from .monitor import FRAMES,metrics
+    from .candle_freshness import fresh
     out=dict(symbol='AUDUSD',risk_pct_plan=1.,execution_enabled=False,ready=False,frames={})
     try:
         q=bridge.snapshot()
@@ -123,7 +124,7 @@ def inspect_audusd(bridge,primary):
         out['swap_diagnostic']=dict(raw_long=q['swap_long'],raw_short=q['swap_short'],raw_type=q['swap_type'],zero_unverified=q['swap_long']==q['swap_short']==0,settlement_verified=False)
         for tf,seconds in FRAMES.items():
             b=bridge.bars(tf)
-            if len(b)>=65 and 0<=q['epoch']-b[-1]['t']<=3*seconds:out['frames'][tf]=metrics(b)
+            if fresh(bridge,q,b,seconds):out['frames'][tf]=metrics(b)
         out['positions']=bridge.positions()
         out['ready']=len(out['frames'])==len(FRAMES)
         if not out['ready']:out['error']='AUDUSD closed candles incomplete'

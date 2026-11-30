@@ -3,6 +3,7 @@ import math,time
 from .bridge import Bridge,rows,STATE_FIELDS,FLOATS,INTS
 from .units import contract,SYMBOLS
 from .monitor import carry,metrics,FRAMES
+from .candle_freshness import fresh
 from .config import shared
 RISK_PCT={'USDJPY':1.0,'MXNJPY':.5,'AUDJPY':1.0,'AUDUSD':1.0}
 PORTFOLIO_CAP=3.0
@@ -59,7 +60,7 @@ def inspect(bridge,account=None,server=None):
         out['swap_diagnostic']=dict(raw_long=s['swap_long'],raw_short=s['swap_short'],raw_type=s['swap_type'],zero_unverified=s['swap_long']==0 and s['swap_short']==0,settlement_verified=False)
         for tf,seconds in FRAMES.items():
             b=bridge.bars(tf)
-            if len(b)>=65 and 0<=s['epoch']-b[-1]['t']<=3*seconds:
+            if fresh(bridge,s,b,seconds):
                 out['frames'][tf]=metrics(b)
         out['positions']=bridge.positions()
         out['ready']=out['carry']['verified'] and len(out['frames'])==len(FRAMES)
