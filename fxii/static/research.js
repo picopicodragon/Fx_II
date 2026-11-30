@@ -3,6 +3,10 @@ let researchData=null;
 let hover=null,priceGeometry=null;
 const fullJst=t=>new Date(t*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 function chartTime(t,broker){const o=researchData?.clock_offset;return broker?(Number.isFinite(o)?fullJst(t-o)+' JST推定':new Date(t*1000).toISOString().slice(0,16).replace('T',' ')+' srv'):fullJst(t)+' JST'}
+function candleEnd(t,frame){
+ if(frame==='MN1'){const d=new Date(t*1000);return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)/1000}
+ return t+({M5:300,M15:900,H1:3600,H4:14400,D1:86400,W1:604800}[frame]||0);
+}
 function plot(id,series,bars=[],markers=[],times=[],broker=false){
  const c=el(id),ctx=c.getContext('2d'),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);
  const vals=series.flatMap(s=>s.values).concat(bars.flatMap(b=>[b.h,b.l])).filter(Number.isFinite);
@@ -17,7 +21,7 @@ function plot(id,series,bars=[],markers=[],times=[],broker=false){
  bars.forEach((b,i)=>{ctx.strokeStyle=ctx.fillStyle=b.c>=b.o?'#47d6b3':'#ff838a';ctx.beginPath();ctx.moveTo(x(i),y(b.h));ctx.lineTo(x(i),y(b.l));ctx.stroke();ctx.fillRect(x(i)-2,Math.min(y(b.o),y(b.c)),4,Math.max(1,Math.abs(y(b.o)-y(b.c))))});
  series.forEach((s,j)=>{ctx.strokeStyle=ctx.fillStyle=s.color;ctx.fillText(s.name,105+j*150,15);if(s.hist){s.values.forEach((v,i)=>{if(!Number.isFinite(v))return;ctx.fillStyle=v>=0?'#47d6b3':'#ff838a';ctx.fillRect(x(i)-2,Math.min(y(v),y(0)),4,Math.max(1,Math.abs(y(v)-y(0))))});return}ctx.beginPath();let started=false;s.values.forEach((v,i)=>{if(!Number.isFinite(v)){started=false;return}if(!started){ctx.moveTo(x(i),y(v));started=true}else ctx.lineTo(x(i),y(v))});ctx.stroke()});
  for(const m of markers){
-   const i=bars.findIndex((b,i)=>b.t<=m.t&&m.t<(bars[i+1]?.t??b.t+({M5:300,M15:900,H1:3600,H4:14400,D1:86400}[el('frame').value])));
+   const i=bars.findIndex((b,i)=>b.t<=m.t&&m.t<Math.min(bars[i+1]?.t??Infinity,candleEnd(b.t,el('frame').value)));
    if(i<0||m.price<lo||m.price>hi)continue;
    ctx.fillStyle=m.kind==='close'?'#f9c876':m.side==='BUY'?'#47d6b3':'#ff838a';ctx.font='bold 16px sans-serif';ctx.fillText(m.kind==='close'?'×':m.side==='BUY'?'▲':'▼',x(i)-6,y(m.price));
  }
@@ -27,6 +31,7 @@ function plot(id,series,bars=[],markers=[],times=[],broker=false){
 }
 function moving(b,n){let v=b[0]?.c||0;return b.map(x=>v+=(x.c-v)*2/(n+1))}
 function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect').value)return;const d=researchData,all=d.charts[el('frame').value]?.bars||[],count=Number(el('chartCount').value),b=all.slice(-count),s=d.samples||[];
+ el('chartCoverage').textContent=el('frame').value+' 確定足 '+all.length+'本 / 表示 '+b.length+'本'+(all.length===0?'（履歴未取得・EA更新/MT4履歴を確認）':all.length<65?'（指標計算には65本以上必要）':'');
  const series=[],values=(d.charts[el('frame').value]?.series||[]).slice(-count);
  const line=(key,name,color)=>({name,color,values:values.map(v=>v?.[key]??null)});
  if(el('showEma').checked)series.push(line('ema20','EMA20','#f9c876'),line('ema50','EMA50','#68b4ff'));

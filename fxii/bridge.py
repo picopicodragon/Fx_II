@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from .config import shared
 
+CHART_FRAMES = ('M5','M15','H1','H4','D1','W1','MN1')
+
 STATE_FIELDS = ('epoch','account','demo','server','symbol','digits','point','bid','ask',
                 'tick_value','tick_size','lot_step','min_lot','max_lot','stop_level',
                 'swap_long','swap_short','swap_type','balance','equity','free_margin','trade_allowed','quote_epoch','magic','currency','contract_size','tick_price_size','margin_currency')
@@ -94,7 +96,7 @@ class Bridge:
         return out
 
     def bars(self, timeframe):
-        if timeframe not in ('M5','M15','H1','H4','D1'): raise ValueError('bad timeframe')
+        if timeframe not in CHART_FRAMES: raise ValueError('bad timeframe')
         path = self.path / f'bars_{timeframe}.csv'
         if not path.exists(): return []
         out=[]

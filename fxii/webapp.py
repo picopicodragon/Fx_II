@@ -82,7 +82,7 @@ async def stream(request:Request):
         # File mtimes and SQLite latest ids; no AI or network calls.
         files=[]
         for b in engine.bridges().values():
-            for name in ('state.csv','positions.csv','clock.csv','bars_M5.csv','bars_M15.csv','bars_H1.csv','bars_H4.csv','bars_D1.csv'):
+            for name in ('state.csv','positions.csv','clock.csv','bars_M5.csv','bars_M15.csv','bars_H1.csv','bars_H4.csv','bars_D1.csv','bars_W1.csv','bars_MN1.csv'):
                 try:files.append((str(b.path/name),(b.path/name).stat().st_mtime_ns))
                 except OSError:files.append((str(b.path/name),0))
         with engine.store.connect() as db:
@@ -282,7 +282,8 @@ def resource_history():
 
 @app.get('/api/research',dependencies=[Depends(auth)])
 def research(days:int=1,symbol:str='USDJPY'):
-    from .monitor import FRAMES,metrics,indicator_series,carry,states
+    from .monitor import metrics,indicator_series,carry,states
+    from .bridge import CHART_FRAMES
     from .presentation import budget_view,next_fundamental,swap_view,JST
     from .config import load_settings
     from datetime import datetime
@@ -300,11 +301,15 @@ def research(days:int=1,symbol:str='USDJPY'):
     ready=same_account(q,s,symbol)
     if not s or state.get('account')!=s['account'] or state.get('server')!=s['server']:state={};pair_state={}
     charts={}
-    for tf in FRAMES:
+    for tf in CHART_FRAMES:
         try:
-            bars=chart_bridge.bars(tf) if ready else []
-            charts[tf]={'bars':bars,'metrics':metrics(bars) if len(bars)>=65 else None,'series':indicator_series(bars),'states':states(metrics(bars)) if len(bars)>=65 else {}}
-        except (ValueError,OSError):charts[tf]={'bars':[],'metrics':None}
+            path=chart_bridge.path/f'bars_{tf}.csv'
+            # Long frames are optional display-only data; do not reuse a stale export.
+            available=ready and (tf not in ('W1','MN1') or (path.exists() and 0<=time.time()-path.stat().st_mtime<=180))
+            bars=chart_bridge.bars(tf) if available else []
+            m=metrics(bars) if len(bars)>=65 else None
+            charts[tf]={'bars':bars,'metrics':m,'series':indicator_series(bars),'states':states(m) if m else {}}
+        except (ValueError,OSError):charts[tf]={'bars':[],'metrics':None,'series':[],'states':{}}
     try:positions=chart_bridge.positions() if ready else None
     except (ValueError,OSError):positions=None
     now=datetime.now(JST)

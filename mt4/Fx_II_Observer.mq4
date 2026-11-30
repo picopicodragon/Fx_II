@@ -3,7 +3,7 @@
 //| Executes at most once per persisted command id.                  |
 //+------------------------------------------------------------------+
 #property strict
-#property version "1.040"
+#property version "1.050"
 #property description "Fx_II read-only demo observer for AUDJPY, MXNJPY or AUDUSD"
 
 input int MagicNumber = 260112;
@@ -150,7 +150,7 @@ void ExportOne(string suffix,int timeframe)
    }
    FileClose(f);
 }
-void ExportBars(){ExportOne("M5",PERIOD_M5);ExportOne("M15",PERIOD_M15);ExportOne("H1",PERIOD_H1);ExportOne("H4",PERIOD_H4);ExportOne("D1",PERIOD_D1);}
+void ExportBars(){ExportOne("M5",PERIOD_M5);ExportOne("M15",PERIOD_M15);ExportOne("H1",PERIOD_H1);ExportOne("H4",PERIOD_H4);ExportOne("D1",PERIOD_D1);ExportOne("W1",PERIOD_W1);ExportOne("MN1",PERIOD_MN1);}
 
 
 
