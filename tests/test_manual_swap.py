@@ -67,3 +67,29 @@ def test_preview_never_dispatches(system,monkeypatch):
     assert len(x['candidates'])==1 and len(x['excluded'])==3
     assert x['candidates'][0]['swap_jpy'] is None and not x['execution_enabled']
     assert not m.preview(e,q,pairs,state,Settings(),'weekend',NOW)['candidates']
+
+def test_authenticated_reference_api(system,monkeypatch):
+    import time
+    from fastapi.testclient import TestClient
+    from fxii import webapp
+    from fxii.multi_engine import MultiEngine
+    store,b,_=system
+    monkeypatch.setattr(webapp,'engine',MultiEngine(store,b))
+    monkeypatch.setattr(demo_transport,'submit',lambda *a,**k:pytest.fail('Unexpected order submission'))
+    monkeypatch.setattr(demo_transport,'arm',lambda *a,**k:pytest.fail('Unexpected arming'),raising=False)
+    client=TestClient(webapp.app,base_url='http://127.0.0.1:8765')
+    # No lifespan: exercise authenticated routes without starting scheduler or workers.
+    assert client.get('/api/swap-reference').status_code==401
+    headers={'X-FXII-Token':client.get('/api/bootstrap').json()['token']}
+    assert client.get('/api/swap-reference',headers=headers).json()['reference'] is None
+    value=body();value['date']=m.day(time.time())
+    assert client.post('/api/swap-reference',headers=headers,json=dict(value,basis='invalid')).status_code==422
+    response=client.post('/api/swap-reference',headers=headers,json=value)
+    assert response.status_code==200 and response.json()['reference']==value
+    assert not response.json()['execution_enabled']
+    p=client.get('/api/swap-reference/preview',headers=headers).json()
+    assert p['reference']==value and not p['execution_enabled']
+    assert not p['candidates'] and p['excluded']
+    assert client.post('/api/swap-reference',headers=headers,json={'clear':True}).json()['reference'] is None
+    assert not (b.path/'command.csv').exists()
+    assert not (b.path/'demo_v040'/'command.csv').exists()
