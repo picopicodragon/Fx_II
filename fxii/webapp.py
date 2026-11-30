@@ -275,7 +275,10 @@ def demo_auto_mode(body:dict):
 @app.get('/api/settlement-evidence',dependencies=[Depends(auth)])
 def settlement_evidence():
     from .demo_settlement_capture import status
-    return status(engine.store)
+    try:primary=engine.bridge.snapshot()
+    except (OSError,ValueError):primary=None
+    if primary is None:return {'samples':0,'last_status':'PRIMARY_UNAVAILABLE','settlement_verified':False,'production_approved':False}
+    return status(engine.store,primary)
 
 @app.post('/api/execution/stop-all',dependencies=[Depends(auth)])
 def stop_all():

@@ -167,4 +167,4 @@ el('swapRefPreview').onclick=async()=>{try{
  }catch(e){el('swapRefResult').textContent=e.message}};
 
 el('demoPriceOn').onclick=()=>{if(confirm('楽天デモ口座限定・単一ポジションの為替損益検証です。Swapは不明のまま順位に含めません（費用が発生しない意味ではありません）。実付与の証拠を保存します。既存リスク上限と初回約定後停止を維持します。開始しますか？'))submit('execution/demo-auto',{enabled:true,confirmation:'RAKUTEN DEMO PRICE ONLY TRIAL'})};
-el('settlementStatusLoad').onclick=async()=>{try{const x=await api('settlement-evidence');el('settlementStatus').textContent='保存 '+x.samples+'件 / '+(x.last_status||'未取得')+' / 実付与未検証';}catch(e){el('settlementStatus').textContent=e.message}};
+el('settlementStatusLoad').onclick=async()=>{try{const x=await api('settlement-evidence');el('settlementStatus').textContent='保存 '+x.samples+'件 / '+(x.last_status||'未取得')+' / 残高調整増分 '+(x.new_adjustment_count??'不明')+'件（口座全体・未帰属） / 実付与未検証';}catch(e){el('settlementStatus').textContent=e.message}};

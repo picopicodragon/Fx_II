@@ -54,7 +54,7 @@ def test_trial_requires_preentry_evidence(system,monkeypatch,failure):
 def test_record_and_rate_limit(system,monkeypatch):
     e,q=setup(system,monkeypatch);now=time.time()
     def sample(bridge):
-        return dict(account=q['account'],server=q['server'],currency='JPY',pairs={'USDJPY':dict(positions=[])},balance_adjustments=[],settlement_verified=False)
+        return dict(account=q['account'],server=q['server'],currency='JPY',balance=q['balance'],pairs={'USDJPY':dict(positions=[],history=[])},balance_adjustments=[],settlement_verified=False)
     monkeypatch.setattr(sc,'capture',sample)
     sc.record(e,q,now,phase='pre_entry',decision_id=1)
     with e.store.connect() as db:
@@ -69,3 +69,20 @@ def test_mixed_basis_rejected():
     x=dict(symbol='USDJPY',score_jpy=1,expected_jpy=None,swap_jpy=None)
     assert ordered([x,dict(x,symbol='AUDJPY')])[0]['symbol']=='AUDJPY'
     with pytest.raises(ValueError):ordered([x,dict(x,expected_jpy=1,swap_jpy=0)])
+
+def test_baseline_balance_and_private_summary(system,monkeypatch):
+    e,q=setup(system,monkeypatch);now=time.time()
+    sample=dict(account=q['account'],server=q['server'],currency='JPY',balance=q['balance']+1,
+        pairs={'USDJPY':dict(positions=[],history=[])},balance_adjustments=[],settlement_verified=False)
+    monkeypatch.setattr(sc,'capture',lambda bridge:sample)
+    with pytest.raises(ValueError,match='Balance changed'):sc.record(e,q,now,phase='pre_entry',decision_id=1)
+    assert sc.status(e.store,q)['samples']==0
+    sample['balance']=q['balance']
+    sc.record(e,q,now,phase='pre_entry',decision_id=1)
+    sample['balance_adjustments']=[[str(q['account']),'987654321','123','13','6','private comment']]
+    sc.record(e,q,now+1,phase='followup',decision_id=1,order_id=7)
+    result=sc.status(e.store,q)
+    assert result['samples']==2 and result['new_adjustment_count']==1
+    assert not result['settlement_verified'] and not result['history_discontinuity']
+    assert '987654321' not in json.dumps(result) and 'private comment' not in json.dumps(result)
+    assert sc.status(e.store,dict(q,account=q['account']+1))['samples']==0
