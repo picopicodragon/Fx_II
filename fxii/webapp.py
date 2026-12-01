@@ -230,13 +230,20 @@ def swap_reference():
 @app.post('/api/swap-reference',dependencies=[Depends(auth)])
 def save_swap_reference(body:dict):
     from .manual_swap import register,KEY,history_view
+    from .demo_transport import revoke
+    import json
     with engine.lock:
+        policy=json.loads(engine.store.get('demo_arm_v2','{}')).get('ranking_policy')
         if body=={'clear':True}:
             engine.store.set(KEY,'{}')
+            if policy=='manual_swap_trial' and engine.store.get('demo_mode_v1')=='auto':revoke(engine)
             return {'reference':None,'execution_enabled':False}
-        try:value=register(engine.store,engine.bridge.snapshot(),body)
+        try:
+            primary=engine.bridge.snapshot()
+            value=register(engine.store,primary,body)
+            if value['basis']=='unknown' and policy=='manual_swap_trial' and engine.store.get('demo_mode_v1')=='auto':revoke(engine)
+            return history_view(engine.store,primary)
         except (ValueError,OSError,TypeError,KeyError,ArithmeticError) as ex:raise HTTPException(422,str(ex)) from ex
-        return history_view(engine.store,engine.bridge.snapshot())
 
 @app.get('/api/swap-reference/preview',dependencies=[Depends(auth)])
 def swap_reference_preview():

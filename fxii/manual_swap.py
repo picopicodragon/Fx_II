@@ -1,6 +1,6 @@
-"""Operator-entered swap references and non-dispatch scenario ranking.
+"""Operator-entered swap references for previews and explicitly armed demo trials.
 
-No network, no automatic order permission, no inferred actual rollover schedule.
+No network, no live execution, no inferred actual rollover schedule.
 """
 import json, re, time
 from datetime import datetime,timedelta

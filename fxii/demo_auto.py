@@ -2,7 +2,7 @@
 No live accounts. No arbitrary order payload from HTTP. No forced test trade.
 After the first fill and close, halt until balance/history reconciliation.
 """
-import json,math,os,time
+import json,math,os,time,sqlite3
 from . import demo_transport as transport
 from .broker_evidence import contract_from
 from .execution_plan import Limits,plan,TRIAL_CONFIDENCE
@@ -156,6 +156,6 @@ def tick(engine,primary,pairs,state,settings,mode):
             engine.store.event('INFO','demo_execution',best['symbol']+' selected by '+policy+' scenario; score JPY '+str(round(best['score_jpy'],2)))
             return
         engine.store.set('demo_block_v2',' | '.join(reasons)[:1000])
-    except (ValueError,OSError,KeyError,TypeError,ArithmeticError) as ex:
+    except (ValueError,OSError,KeyError,TypeError,ArithmeticError,sqlite3.Error) as ex:
         transport.revoke(engine)
         engine.store.set('demo_block_v2',str(ex))

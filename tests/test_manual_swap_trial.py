@@ -100,3 +100,34 @@ def test_manual_capture(system,monkeypatch):
     with e.store.connect() as db:
         data=json.loads(db.execute('SELECT data FROM demo_settlement_evidence ORDER BY id LIMIT 1').fetchone()[0])
     assert data['operator_reference']==value
+
+def test_transport_rejects_changed_reference(system,monkeypatch):
+    e,q=setup(system,monkeypatch);now=time.time();value=ref(now)
+    m.register(e.store,q,value,now);a.arm(e,q,Settings(),policy='manual_swap_trial')
+    m.register(e.store,q,ref(now,buy='136'),now)
+    p=dict(ranking=dict(ranking_policy='manual_swap_trial',operator_reference=value))
+    with pytest.raises(ValueError,match='reference mismatch'):t.submit(e,q,'USDJPY','OPEN',p,1)
+    assert not (e.bridge.path/'demo_v040'/'command.csv').exists()
+
+def test_authenticated_manual_mode(system,monkeypatch):
+    from fastapi.testclient import TestClient
+    from fxii import webapp
+    from fxii.multi_engine import MultiEngine
+    e,q=setup(system,monkeypatch)
+    monkeypatch.setattr(webapp,'engine',MultiEngine(e.store,e.bridge))
+    monkeypatch.setattr(t,'submit',lambda *args:pytest.fail('Unexpected dispatch'))
+    client=TestClient(webapp.app,base_url='http://127.0.0.1:8765')
+    headers={'X-FXII-Token':client.get('/api/bootstrap').json()['token']}
+    url='/api/execution/demo-auto'
+    body=dict(enabled=True,confirmation='RAKUTEN DEMO MANUAL SWAP TRIAL')
+    assert client.post(url,headers=headers,json=body).status_code==409
+    value=ref(time.time())
+    response=client.post('/api/swap-reference',headers=headers,json=value)
+    assert response.status_code==200 and response.json()['eligible']
+    assert not a.enabled(webapp.engine)
+    assert client.post(url,headers=headers,json=body).status_code==200
+    assert a.enabled(webapp.engine)
+    assert t.status(webapp.engine,q)['ranking_policy']=='manual_swap_trial'
+    assert client.post('/api/swap-reference',headers=headers,json={'clear':True}).status_code==200
+    assert not a.enabled(webapp.engine)
+    assert not (e.bridge.path/'demo_v040'/'command.csv').exists()

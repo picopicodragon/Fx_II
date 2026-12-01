@@ -85,6 +85,14 @@ def status(store,primary=None):
                             (account,server,latest['decision_id'],latest['id'])).fetchone()
         if baseline is None:return out
         old=json.loads(baseline['data']);new=json.loads(latest['data'])
+        if latest['order_id'] is not None:
+            order=db.execute("SELECT symbol,payload FROM demo_transport WHERE account=? AND server=? AND id=?",(account,server,latest['order_id'])).fetchone()
+            if order:
+                ranking=json.loads(order['payload']).get('ranking',{})
+                if ranking.get('ranking_policy')=='manual_swap_trial':
+                    ref=ranking.get('operator_reference',{})
+                    out['trial_scenario']=dict(symbol=order['symbol'],swap_jpy=ranking.get('swap_jpy'),days=ranking.get('days'),reference_date=ref.get('date'),basis=ref.get('basis'))
+                    out['settlement_comparison_status']='ATTRIBUTION_AND_DAY_BASIS_REQUIRED'
     before={r[1]:r for r in old['balance_adjustments']}
     after={r[1]:r for r in new['balance_adjustments']}
     out['new_adjustment_count']=len(after.keys()-before.keys())
