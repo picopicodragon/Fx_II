@@ -207,3 +207,11 @@ def test_lead_and_reversal_candidate_with_neutral_context(system):
     assert a['eligible'] and a['swap_jpy']==0
     assert z['eligible'] and z['net_jpy']>0
     assert not r.evaluate('A_TREND','USDJPY','BUY',p,c,ctx,None,ref,q,Settings(),l,now)['eligible']
+
+def test_deployment_embedded_python_compiles():
+    import re
+    from pathlib import Path
+    script=(Path(__file__).resolve().parents[1]/'scripts'/'deploy-strategy-research.ps1').read_text(encoding='utf-8')
+    snippets=re.findall(r"@'\n(.*?)\n'@",script,re.S)
+    assert len(snippets)==2
+    for code in snippets:compile(code,'deployment_probe','exec')

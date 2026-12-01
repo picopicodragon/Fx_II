@@ -82,6 +82,10 @@ try {
     Check-Exit 'Full regression failed'
 } finally { Restore-Env $saved; Set-Location $Root }
 Write-Host 'ALL TESTS PASS'
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    & node --check (Join-Path $stage 'fxii\static\app.js')
+    Check-Exit 'Dashboard JavaScript syntax failed'
+}
 
 Write-Host "`n=== 3. LIVE READ-ONLY RESEARCH PROBE (NO ORDERS) ==="
 $saved = Save-Env $keys
@@ -107,7 +111,11 @@ src=home()/'fxii.sqlite3'
 dst=Path(sys.argv[1])/'research_probe.sqlite3'
 if not src.is_file() or dst.exists():raise SystemExit('Invalid production or probe DB')
 with closing(sqlite3.connect(src.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as a:
-    with closing(sqlite3.connect(dst)) as b:a.backup(b)
+    with closing(sqlite3.connect(dst)) as b:
+        deadline=time.monotonic()+30
+        def progress(status,remaining,total):
+            if time.monotonic()>deadline:raise TimeoutError('Read-only backup timeout')
+        a.backup(b,pages=100,progress=progress,sleep=.05)
 store=Store(dst)
 store.set('strategy_research_enabled_v1','true')
 engine=MultiEngine(store,Bridge())

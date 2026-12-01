@@ -14,5 +14,14 @@ jobs:
           python-version: '3.12'
       - name: Install
         run: python -m pip install -r requirements-dev.txt
+      - name: Validate deployment and browser syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/deploy-strategy-research.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Host; throw 'PowerShell syntax failure' }
+          node --check fxii/static/app.js
+          if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax failure' }
       - name: Test
         run: python -m pytest -q
