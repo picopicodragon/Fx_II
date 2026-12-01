@@ -23,7 +23,7 @@ SYSTEM = '''You are a skeptical demo FX analyst for the supplied USDJPY, MXNJPY,
 
 # Keep the legacy action signal for the existing executor. Research gets a
 # separate direction and explicit evidence classification, including when held.
-CONTEXT_PROMPT=" Also return market_direction independently of the legacy action and whether a position is held. BUY/SELL mean directional outlook; NEUTRAL means sufficiently supported range/no directional bias; UNKNOWN means insufficient or conflicting evidence. market_assessment is sufficient, insufficient, or conflicting. UNKNOWN must be used for insufficient/conflicting. Do not call an uncertain HOLD a confirmed range. A KEEP or CLOSE action can have any independently supported market direction."
+CONTEXT_PROMPT=" Also return market_direction independently of the legacy action and whether a position is held. BUY/SELL mean directional outlook; NEUTRAL means sufficiently supported range/no directional bias; UNKNOWN means insufficient or conflicting evidence. market_assessment is sufficient, insufficient, or conflicting. UNKNOWN must be used for insufficient/conflicting. Do not call an uncertain HOLD a confirmed range. Cross-market and lead-lag hypotheses, if supplied, are experimental and not proof of causality or calibrated probability. Never invent unavailable index observations. A KEEP or CLOSE action can have any independently supported market direction."
 def add_market_context(schema):
     schema['properties'].update(market_direction={'type':'string','enum':['BUY','SELL','NEUTRAL','UNKNOWN']},
                                 market_assessment={'type':'string','enum':['sufficient','insufficient','conflicting']})

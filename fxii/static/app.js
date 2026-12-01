@@ -188,8 +188,9 @@ async function refreshStrategies(){
  try{
   const x=await api('strategy-research');
   const lines=[(x.enabled?'仮想検証有効':'仮想新規停止')+' / 実注文なし / '+(x.latest?.at?new Date(x.latest.at*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'評価待ち')];
-  for(const b of x.books||[])lines.push(b.strategy+' 元本 '+num(b.capital)+'円 / 決済 '+b.closed+' / 保有 '+b.open+' / 為替実績 '+num(b.price_pnl)+'円 / 仮定Swap '+num(b.hypothetical_swap)+'円 / 勝率（為替） '+(b.win_rate===null?'不明':num(b.win_rate)+'%')+' / 最大DD（観測為替） '+num(b.max_dd)+'%');
-  for(const f of x.forecasts||[])lines.push(f.symbol+' '+f.horizon+'h 予測検証 '+f.count+'件 / MAE '+(f.mae_bp===null?'不明':num(f.mae_bp)+'bp')+' / 方向一致 '+(f.hit_pct===null?'不明':num(f.hit_pct)+'%'));
+  for(const b of x.books||[])lines.push(b.strategy+' 元本 '+num(b.capital)+'円 / 決済 '+b.closed+' / 保有 '+b.open+' / 為替実績 '+num(b.price_pnl)+'円 / 仮定Swap '+num(b.hypothetical_swap)+'円 / 仮定合計 '+num(b.hypothetical_net)+'円 / 観測時刻の見送り '+b.wait_hours_30d+'/'+b.observed_hours_30d+' / 勝率（為替） '+(b.win_rate===null?'不明':num(b.win_rate)+'%')+' / 最大DD（観測為替） '+num(b.max_dd)+'%');
+  lines.push('戦略比較：'+(x.selection?.strategy||'選択なし')+' / '+(x.selection?.status||'データ不足')+' / 実発注不可');
+  for(const f of x.forecasts||[])lines.push(f.symbol+' '+f.horizon+'h '+f.family+' 予測検証 '+f.count+'件 / MAE '+(f.mae_bp===null?'不明':num(f.mae_bp)+'bp')+' / 方向一致 '+(f.hit_pct===null?'不明':num(f.hit_pct)+'%'));
   if(x.latest){
    lines.push('時刻別評価保存 '+(x.evaluation_hours??0)+'件 / 相場方向と売買操作を分離（旧HOLDは方向不明）');
    for(const [s,v] of Object.entries(x.latest.directions||{}))lines.push(s+' 相場判断 '+v.fundamental.direction+'('+v.fundamental.assessment+') / '+v.technical.direction+'('+v.technical.assessment+') / 旧操作 '+v.fundamental.signal+'・'+v.technical.signal+' / 実保有 '+(x.latest.positions?.[s]||'UNKNOWN'));

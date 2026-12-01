@@ -162,7 +162,8 @@ class MultiEngine(Engine):
         from .news_relevance import currencies
         for a in pending+articles:unique.setdefault(a['title'].casefold(),dict(a,currencies=currencies(a)))
         evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),swing_days=settings.swing_days,pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official','currencies') if k in a} for a in unique.values()])
-        from .strategy_research import ai_carry
+        from .strategy_research import ai_carry,context_for_ai
+        evidence['cross_market_context']=context_for_ai(self.store,primary,now)
         for s,p in evidence['pairs'].items():
             if p['feed_ready']:p['carry']=ai_carry(self.store,primary,s,pairs[s],now)
         if reason!='manual':
@@ -193,8 +194,9 @@ class MultiEngine(Engine):
         offset=self.bridges()[symbol].clock_offset(primary['account'])
         frames=utc_evidence(p['frames'],offset,time.time())
         evidence=dict(symbol=symbol,indicators=frames,clock_offset_seconds=offset,bid=p['quote']['bid'],ask=p['quote']['ask'],carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),swing_days=settings.swing_days,positions=p['positions'],fundamental=fund,triggers=pending,risk_pct_plan=RISK_PCT[symbol],mode='observation_only')
-        from .strategy_research import ai_carry
+        from .strategy_research import ai_carry,context_for_ai
         evidence['carry']=ai_carry(self.store,primary,symbol,p,time.time())
+        evidence['cross_market_context']=context_for_ai(self.store,primary,time.time(),symbol)
         result=analyze(self.store,settings,'technical',evidence,primary['bid'],client=client)
         self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],suggested_leverage=result.get('suggested_leverage'),market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),usage=result['usage'],account=primary['account'],mode='observation'))
         self.store.event('INFO','multi_technical',symbol+' '+result['signal']+' observation only')

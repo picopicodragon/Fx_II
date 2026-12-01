@@ -30,6 +30,39 @@ def ai_carry(store,primary,symbol,p,now):
                     buy_per_lot_day=lot_buy,sell_per_lot_day=lot_sell)
     except (ValueError,KeyError,TypeError,ArithmeticError):return out
 
+def cross_features(pairs):
+    out={}
+    for s,p in pairs.items():
+        if not p.get('ready'):continue
+        try:
+            out[s]={tf:dict(change_pct=round(p['frames'][tf]['change_pct'],4),adx=round(p['frames'][tf]['adx'],2),
+                            ema_direction='UP' if p['frames'][tf]['ema20']>p['frames'][tf]['ema50'] else 'DOWN' if p['frames'][tf]['ema20']<p['frames'][tf]['ema50'] else 'FLAT')
+                    for tf in ('H1','H4','D1')}
+        except (ValueError,KeyError,TypeError,ArithmeticError):continue
+    return out
+
+def context_for_ai(store,primary,now,symbol=None):
+    try:key=(identity(primary),primary['server'])
+    except (ValueError,KeyError,TypeError):return {'status':'unavailable'}
+    with store.connect() as db:
+        row=db.execute('SELECT at,data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
+    if not row or not 0<=now-row['at']<=120:return {'status':'stale_or_missing'}
+    x=json.loads(row['data'])
+    if x.get('market')!='open':return {'status':'market_not_open'}
+    out=dict(status='experimental',asof_utc=row['at'],cross_fx=x.get('cross_fx',{}),forecast_hypotheses=[])
+    # Only fresh, holdout-gated hypotheses, limited to one chosen model per symbol/horizon.
+    seen=set()
+    for m in x.get('models',[]):
+        k=(m['symbol'],m['horizon'])
+        if k in seen or not m.get('usable') or (symbol and m['symbol']!=symbol) or not 0<=now-m.get('close_utc',0)<=300:continue
+        seen.add(k)
+        # Fundamental batch keeps its input budget bounded: at most one-hour models.
+        if not symbol and m['horizon']!=1:continue
+        out['forecast_hypotheses'].append(dict(symbol=m['symbol'],family=m['family'],predictor=m['predictor'],
+                    horizon_hours=m['horizon'],predicted_log_bp=round(m['predicted_bp'],3),
+                    holdout_count=m['test_count'],holdout_hit=round(m['holdout_hit'],3),origin_utc=m['close_utc']))
+    return out
+
 def direction(signal):
     return {'BUY':'BUY','SELL':'SELL','NEUTRAL':'NEUTRAL'}.get(signal,'UNKNOWN')
 
@@ -319,10 +352,27 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
             db.execute('INSERT OR IGNORE INTO strategy_evaluations VALUES(?,?,?,?,?)',(*key,hour,now,json.dumps(dict(candidates=candidates,directions=contexts),allow_nan=False)))
         # Persist latest complete candidate set; books/trades/forecasts keep longitudinal history.
         db.execute('INSERT INTO strategy_cycles VALUES(?,?,?,?) ON CONFLICT(account,server) DO UPDATE SET at=excluded.at,data=excluded.data',
-                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts,positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
+                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts,cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
+
+def advisory(books,now):
+    """A deliberately conservative research comparison, never an order permission."""
+    out=dict(status='insufficient_comparable_evidence',strategy=None,execution_enabled=False,
+             minimum_closed=30,minimum_elapsed_days=20,
+             basis='price_only_positive_and_stressed_hypothetical_net; no verified settlement or full costs')
+    if len(books)!=4 or any(b['closed']<30 or now-b['started']<20*86400 for b in books):return out
+    if len({b['capital'] for b in books})!=1 or max(b['started'] for b in books)-min(b['started'] for b in books)>60:return out
+    eligible=[]
+    for b in books:
+        swap=b['hypothetical_swap']
+        net=b['price_pnl']+(swap*.5 if swap>0 else swap)
+        if b['price_pnl']>0 and net>0 and b['max_dd']<=8:
+            eligible.append((net/b['capital']/max(1,b['max_dd']),b['strategy']))
+    if eligible:out.update(status='research_comparison_only',strategy=max(eligible)[1])
+    else:out['status']='no_eligible_strategy'
+    return out
 
 def report(store,primary):
-    out=dict(enabled=store.get('strategy_research_enabled_v1')=='true',execution_enabled=False,books=[],forecasts=[],latest=None,external_status='not_connected')
+    out=dict(enabled=store.get('strategy_research_enabled_v1')=='true',execution_enabled=False,books=[],forecasts=[],latest=None,external_status='not_connected',selection=advisory([],time.time()))
     try:key=(identity(primary),primary['server'])
     except (ValueError,KeyError,TypeError):return out
     with store.connect() as db:
@@ -332,11 +382,17 @@ def report(store,primary):
         out['evaluation_hours']=db.execute('SELECT COUNT(*) FROM strategy_evaluations WHERE account=? AND server=?',key).fetchone()[0]
         cycle=db.execute('SELECT data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
         if cycle:out['latest']=json.loads(cycle['data'])
+        counts={}
+        for row in db.execute("SELECT json_extract(j.value,'$.strategy') AS strategy, e.hour, MAX(CASE WHEN json_extract(j.value,'$.eligible') THEN 1 ELSE 0 END) AS eligible FROM strategy_evaluations e,json_each(e.data,'$.candidates') j WHERE e.account=? AND e.server=? AND e.hour>=? GROUP BY strategy,e.hour",(*key,time.time()-30*86400)):
+            n,w=counts.get(row['strategy'],(0,0));counts[row['strategy']]=(n+1,w+(not row['eligible']))
         for b in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? ORDER BY strategy',key):
             closed,opened,pnl,swap,wins=db.execute('SELECT COUNT(closed),COUNT(*)-COUNT(closed),COALESCE(SUM(pnl),0),COALESCE(SUM(hypothetical_swap),0),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',(*key,b['strategy'])).fetchone()
-            out['books'].append(dict(strategy=b['strategy'],capital=b['capital'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],settlement_verified=False))
+            out['books'].append(dict(strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
         for s in SYMBOLS:
             for h in HORIZONS:
                 n,mae,hit=db.execute("SELECT COUNT(*),AVG(ABS(predicted-actual)),AVG(CASE WHEN predicted*actual>0 THEN 100.0 ELSE 0.0 END) FROM strategy_forecasts WHERE account=? AND server=? AND symbol=? AND horizon=? AND status='observed'",(*key,s,h)).fetchone()
-                out['forecasts'].append(dict(symbol=s,horizon=h,count=n,mae_bp=mae,hit_pct=hit))
+                out['forecasts'].append(dict(symbol=s,horizon=h,family='MT4_FX',count=n,mae_bp=mae,hit_pct=hit))
+        for row in db.execute("SELECT symbol,horizon,family,COUNT(*) AS n,AVG(ABS(predicted-actual)) AS mae,AVG(CASE WHEN predicted*actual>0 THEN 100.0 ELSE 0.0 END) AS hit FROM strategy_external_forecasts WHERE account=? AND server=? AND status='observed' GROUP BY symbol,horizon,family",key):
+            out['forecasts'].append(dict(symbol=row['symbol'],horizon=row['horizon'],family=row['family'],count=row['n'],mae_bp=row['mae'],hit_pct=row['hit']))
+    out['selection']=advisory(out['books'],time.time())
     return out

@@ -148,3 +148,34 @@ def test_uncertain_hold_not_a_range():
     p={'frames':{'H1':dict(atr=.03,atr_ratio=1,adx=15,ema20=150,ema50=150),'H4':dict(atr_ratio=1,adx=15,ema20=150,ema50=150),'M15':{}}}
     ctx={'fundamental':dict(signal='HOLD',direction='UNKNOWN',assessment='insufficient',confidence=.8),'technical':dict(signal='HOLD',direction='NEUTRAL',assessment='sufficient',confidence=.8)}
     with pytest.raises(ValueError,match='AI context insufficient'):r.hypothesis('D_CARRY','BUY',p,ctx,None)
+
+def test_advisory_requires_matched_evidence():
+    now=time.time()
+    b=[dict(strategy=s,capital=150000,started=now-21*86400,closed=30,price_pnl=100,hypothetical_swap=0,max_dd=2) for s in r.STRATEGIES]
+    assert r.advisory(b[:-1],now)['strategy'] is None
+    b[1]['closed']=29
+    assert r.advisory(b,now)['strategy'] is None
+    b[1].update(closed=30,price_pnl=1000)
+    result=r.advisory(b,now)
+    assert result['strategy']=='B_LEAD' and not result['execution_enabled']
+    b[1]['price_pnl']=-1000
+    assert r.advisory(b,now)['strategy']!='B_LEAD'
+
+def test_authenticated_research_routes(system,monkeypatch):
+    from fastapi.testclient import TestClient
+    from fxii import webapp,demo_transport
+    from fxii.multi_engine import MultiEngine
+    store,b,_=system
+    monkeypatch.setattr(webapp,'engine',MultiEngine(store,b))
+    monkeypatch.setattr(demo_transport,'submit',lambda *a,**k:pytest.fail('Research API dispatched'))
+    client=TestClient(webapp.app,base_url='http://127.0.0.1:8765')
+    assert client.get('/api/strategy-research').status_code==401
+    headers={'X-FXII-Token':client.get('/api/bootstrap').json()['token']}
+    url='/api/strategy-research/mode'
+    assert client.post(url,headers=headers,json=dict(enabled=True,confirmation='bad')).status_code==422
+    assert client.post(url,headers=headers,json=dict(enabled=True,confirmation='STRATEGY RESEARCH PAPER ONLY')).json()['enabled']
+    assert not client.get('/api/strategy-research',headers=headers).json()['execution_enabled']
+    assert client.post('/api/strategy-research/external',headers=headers,json={}).status_code==422
+    assert client.post('/api/execution/stop-all',headers=headers,json={}).status_code==200
+    assert not client.get('/api/strategy-research',headers=headers).json()['enabled']
+    assert not (b.path/'demo_v040'/'command.csv').exists()
