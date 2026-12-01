@@ -1,0 +1,240 @@
+param(
+    [Parameter(Mandatory=$true)][string]$Root,
+    [Parameter(Mandatory=$true)][string]$Expected,
+    [switch]$StartPaper
+)
+$ErrorActionPreference = 'Stop'
+$env:GIT_PAGER = 'cat'
+$production = 'develop/v0.4.0'
+$branch = 'develop/v0.4.0-strategy-research'
+$url = 'http://127.0.0.1:8765'
+Set-Location $Root
+$python = Join-Path $Root '.venv\Scripts\python.exe'
+function Check-Exit([string]$Message) {
+    if ($LASTEXITCODE -ne 0) { throw $Message }
+}
+function Assert-Clean {
+    if (git status --porcelain --untracked-files=no) { throw 'Tracked files modified; deployment stopped' }
+    Check-Exit 'Git status failed'
+}
+function Get-Revision([string]$Ref) {
+    $v = (git rev-parse $Ref).Trim()
+    Check-Exit "Cannot resolve $Ref"
+    return $v
+}
+function Get-Token {
+    return (Invoke-RestMethod "$url/api/bootstrap" -TimeoutSec 15).token
+}
+function Get-DemoState {
+    Invoke-RestMethod "$url/api/execution/demo" -Headers $headers -TimeoutSec 30
+}
+function Assert-Flat($State) {
+    if ($State.executor.connected -ne $true -or $null -eq $State.executor.orders) { throw 'Executor evidence unavailable' }
+    if ($State.executor.orders -ne 0) { throw 'MT4 positions or pending orders exist; do not deploy' }
+    if (@($State.orders | Where-Object { $_.status -in @('publishing','sent','unknown') }).Count -gt 0) { throw 'Unresolved demo order; do not deploy' }
+}
+function Save-Env($Names) {
+    $saved = @{}
+    foreach ($name in $Names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
+    return $saved
+}
+function Restore-Env($Saved) {
+    foreach ($name in $Saved.Keys) { [Environment]::SetEnvironmentVariable($name,$Saved[$name],'Process') }
+}
+Write-Host "`n=== 1. PRECHECK AND VERIFIED DOWNLOAD ==="
+if ($Expected -notmatch '^[0-9a-f]{40}$') { throw 'Full commit SHA required' }
+if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
+if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
+Assert-Clean
+$current = Get-Revision 'HEAD'
+if ($current -ne 'd3d5e184680fe1bb56ad049f34e4f0140c5cb29e') { throw 'Unexpected installed version; inspect before deploying' }
+git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
+Check-Exit 'Fetch failed'
+if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
+$remote = Get-Revision "origin/$production"
+foreach ($parent in @($current,$remote)) {
+    git merge-base --is-ancestor $parent $Expected
+    Check-Exit 'Branch divergence; do not force push'
+}
+Write-Host "COMMIT VERIFICATION PASS: $Expected"
+$stage = Join-Path $env:LOCALAPPDATA ('Fx_II\StrategyValidation\' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '_' + [guid]::NewGuid().ToString('N').Substring(0,8))
+New-Item -ItemType Directory -Path (Split-Path $stage -Parent) -Force | Out-Null
+git --no-pager worktree add --detach $stage $Expected
+Check-Exit 'Isolated checkout failed'
+Write-Host "`n=== 2. ISOLATED BUILD AND FULL REGRESSION ==="
+$keys = @('FXII_HOME','FXII_BRIDGE_DIR','FXII_DEMO_EXECUTION','FXII_OFFICIAL_SWAP_POLL','FXII_OFFICIAL_SWAP_PERMISSION','FXII_EXTERNAL_INDEX_PERMISSION','FXII_EXTERNAL_INDEX_FILE','OPENAI_API_KEY','PYTHONPATH')
+$saved = Save-Env $keys
+try {
+    Set-Location $stage
+    $env:FXII_HOME = Join-Path $stage '.audit-home'
+    $env:FXII_BRIDGE_DIR = Join-Path $stage '.audit-bridge'
+    $env:FXII_DEMO_EXECUTION='0'
+    $env:FXII_OFFICIAL_SWAP_POLL='0'
+    $env:FXII_OFFICIAL_SWAP_PERMISSION='0'
+    $env:FXII_EXTERNAL_INDEX_PERMISSION='0'
+    $env:PYTHONPATH=$stage
+    Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
+    & $python -m compileall -q fxii tests
+    Check-Exit 'Build failed'
+    & $python -m pytest -q tests/test_strategy_research.py
+    Check-Exit 'Research tests failed'
+    & $python -m pytest -q
+    Check-Exit 'Full regression failed'
+} finally { Restore-Env $saved; Set-Location $Root }
+Write-Host 'ALL TESTS PASS'
+
+Write-Host "`n=== 3. LIVE READ-ONLY RESEARCH PROBE (NO ORDERS) ==="
+$saved = Save-Env $keys
+try {
+    Set-Location $stage
+    $env:FXII_DEMO_EXECUTION='0'
+    $env:FXII_OFFICIAL_SWAP_POLL='0'
+    $env:FXII_OFFICIAL_SWAP_PERMISSION='0'
+    $env:FXII_EXTERNAL_INDEX_PERMISSION='0'
+    $env:PYTHONPATH=$stage
+    Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
+    $probe = @'
+import json, sqlite3, sys, time
+from pathlib import Path
+from contextlib import closing
+from fxii.config import home, load_settings
+from fxii.store import Store
+from fxii.bridge import Bridge
+from fxii.multi_engine import MultiEngine, get_state
+from fxii.market import market_state
+from fxii.strategy_research import tick, report
+src=home()/'fxii.sqlite3'
+dst=Path(sys.argv[1])/'research_probe.sqlite3'
+if not src.is_file() or dst.exists():raise SystemExit('Invalid production or probe DB')
+with closing(sqlite3.connect(src.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as a:
+    with closing(sqlite3.connect(dst)) as b:a.backup(b)
+store=Store(dst)
+store.set('strategy_research_enabled_v1','true')
+engine=MultiEngine(store,Bridge())
+primary,pairs=engine.collect()
+if not primary:raise SystemExit('Fresh MT4 demo data unavailable')
+now=time.time()
+tick(engine,primary,pairs,get_state(store),load_settings(),market_state(store,now),now)
+x=report(store,primary)
+assert not x['execution_enabled'] and len(x['books'])==4
+assert len(x['latest']['candidates'])==32
+print(json.dumps(dict(read_only_production=True,execution_enabled=False,market=x['latest']['market'],books=len(x['books']),candidates=len(x['latest']['candidates']),eligible=sum(v['eligible'] for v in x['latest']['candidates']),models=len(x['latest']['models']),usable_models=sum(v['usable'] for v in x['latest']['models']),pair_ready={s:p.get('ready',False) for s,p in pairs.items()}),indent=2))
+'@
+    $probe | & $python - $stage
+    Check-Exit 'Live read-only probe failed; production unchanged'
+} finally { Restore-Env $saved; Set-Location $Root }
+Write-Host 'LIVE RESEARCH PROBE PASS'
+
+Write-Host "`n=== 4. SAFE STOP PREFLIGHT ==="
+$headers = @{'X-FXII-Token'=(Get-Token)}
+$demo = Get-DemoState
+$demoOptIn = $demo.process_opt_in -eq $true
+Assert-Flat $demo
+Invoke-RestMethod "$url/api/execution/demo-auto" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"enabled":false}' -TimeoutSec 90 | Out-Null
+Start-Sleep -Seconds 16
+$demo=Get-DemoState
+Assert-Flat $demo
+if ($demo.execution_enabled) { throw 'Demo execution not revoked' }
+$owners=@(Get-NetTCPConnection -LocalPort 8765 -State Listen | Select-Object -ExpandProperty OwningProcess -Unique)
+if ($owners.Count -ne 1) { throw 'Cannot identify one Fx_II listener' }
+Write-Host "`n=== 5. STOP CURRENT FX_II ==="
+Write-Host 'Press Ctrl+C in the existing Fx_II startup window. KEEP MT4 RUNNING.' -ForegroundColor Yellow
+Read-Host 'Press Enter here AFTER Fx_II has stopped' | Out-Null
+$deadline=(Get-Date).AddSeconds(120)
+do {
+    $running=@($owners | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
+    if ($running.Count -eq 0) { break }
+    Start-Sleep -Seconds 1
+} while ((Get-Date) -lt $deadline)
+if ($running.Count -gt 0 -or @(Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue).Count -gt 0) { throw 'Old Fx_II still running; deployment stopped' }
+
+Write-Host "`n=== 6. DATABASE BACKUP ==="
+$backup=Join-Path $stage 'production_backup'
+New-Item -ItemType Directory -Path $backup -Force | Out-Null
+$backupCode=@'
+import sqlite3,sys,shutil
+from pathlib import Path
+from contextlib import closing
+from fxii.config import home
+target=Path(sys.argv[1]);source=home()/'fxii.sqlite3'
+if not source.is_file():raise SystemExit('Production DB missing')
+with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as src:
+    if src.execute("SELECT COUNT(*) FROM demo_transport WHERE status IN ('publishing','sent','unknown')").fetchone()[0]:raise SystemExit('Unresolved database order')
+    with closing(sqlite3.connect(target/'fxii.sqlite3')) as dst:
+        src.backup(dst)
+        if dst.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise SystemExit('Backup integrity failed')
+p=home()/'config.json'
+if p.is_file():shutil.copy2(p,target/'config.json')
+print('DATABASE BACKUP PASS')
+'@
+$backupCode | & $python - $backup
+Check-Exit 'Database backup failed'
+Write-Host "Backup: $backup"
+
+Write-Host "`n=== 7. PRODUCTION DEPLOYMENT ==="
+if ((Get-Revision 'HEAD') -ne $current) { throw 'Installed version changed' }
+Assert-Clean
+git --no-pager merge --ff-only $Expected
+Check-Exit 'Fast-forward deployment failed'
+if ((Get-Revision 'HEAD') -ne $Expected) { throw 'Deployed version mismatch' }
+& $python -m compileall -q fxii
+Check-Exit 'Production build failed'
+Write-Host 'PRODUCTION BUILD PASS'
+
+Write-Host "`n=== 8. RESTART FX_II ==="
+$launch=Save-Env @('FXII_DEMO_EXECUTION','FXII_OFFICIAL_SWAP_POLL','FXII_OFFICIAL_SWAP_PERMISSION','FXII_EXTERNAL_INDEX_PERMISSION','PYTHONPATH')
+try {
+    $env:FXII_DEMO_EXECUTION=if ($demoOptIn) {'1'} else {'0'}
+    $env:FXII_OFFICIAL_SWAP_POLL='0'
+    $env:FXII_OFFICIAL_SWAP_PERMISSION='0'
+    $env:FXII_EXTERNAL_INDEX_PERMISSION='0'
+    $env:PYTHONPATH=$Root
+    $process=Start-Process -FilePath $python -ArgumentList @('-m','fxii','start') -WorkingDirectory $Root -PassThru
+} finally { Restore-Env $launch }
+$deadline=(Get-Date).AddSeconds(120);$token=$null
+while ((Get-Date) -lt $deadline) {
+    if ($process.HasExited) { throw 'Fx_II startup exited; inspect its console' }
+    try { $token=Get-Token; if ($token) { break } } catch {}
+    Start-Sleep -Seconds 2
+}
+if (-not $token) { throw 'Startup unverified; inspect Fx_II console' }
+$headers=@{'X-FXII-Token'=$token}
+$demo=Get-DemoState
+if ($demo.execution_enabled -or $demo.process_opt_in -ne $demoOptIn) { throw 'Unexpected demo permission state after startup' }
+$swap=Invoke-RestMethod "$url/api/swap-reference" -Headers $headers -TimeoutSec 30
+if ($swap.validity_hours -ne 48) { throw '48-hour swap policy missing' }
+$html=(Invoke-WebRequest "$url/" -UseBasicParsing -TimeoutSec 15).Content
+foreach ($id in @('strategyStart','strategyStop','strategyResearch','strategyExternalSave','demoManualOn')) {
+    if ($html -notmatch ('id="'+$id+'"')) { throw "Missing dashboard element $id" }
+}
+$research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
+if ($research.execution_enabled -ne $false) { throw 'Research must be paper-only' }
+Write-Host 'STARTUP VERIFICATION PASS'
+
+Write-Host "`n=== 9. GITHUB SYNCHRONIZATION ==="
+git --no-pager push origin HEAD:refs/heads/develop/v0.4.0
+Check-Exit 'GitHub sync failed; local deployment completed. Do not force push.'
+
+Write-Host "`n=== 10. START PAPER RESEARCH (NO MT4 ORDERS) ==="
+if ($StartPaper) {
+    $result=Invoke-RestMethod "$url/api/strategy-research/mode" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"enabled":true,"confirmation":"STRATEGY RESEARCH PAPER ONLY"}' -TimeoutSec 30
+    if ($result.enabled -ne $true -or $result.execution_enabled -ne $false) { throw 'Paper research start not verified' }
+}
+$research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
+$demo=Get-DemoState
+if ($demo.execution_enabled -or $research.execution_enabled -ne $false) { throw 'Unexpected order permission' }
+[pscustomobject]@{
+    version=(Get-Revision 'HEAD')
+    demo_execution_enabled=$demo.execution_enabled
+    demo_process_opt_in=$demo.process_opt_in
+    executor_connected=$demo.executor.connected
+    manual_swap_ready=$demo.manual_swap_ready
+    validity_hours=$swap.validity_hours
+    research_enabled=$research.enabled
+    research_execution_enabled=$research.execution_enabled
+    research_books=@($research.books).Count
+    backup=$backup
+} | ConvertTo-Json
+git --no-pager status -sb
+Write-Host "Dashboard: $url"
+Write-Host 'DEPLOYMENT COMPLETE'
