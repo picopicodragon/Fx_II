@@ -61,6 +61,18 @@ CREATE TABLE IF NOT EXISTS strategy_cycles (
  account INTEGER NOT NULL, server TEXT NOT NULL, at REAL NOT NULL, data TEXT NOT NULL,
  PRIMARY KEY(account,server)
 );
+CREATE TABLE IF NOT EXISTS strategy_aligned (
+ account INTEGER NOT NULL, server TEXT NOT NULL, symbol TEXT NOT NULL,
+ close_utc INTEGER NOT NULL, observed REAL NOT NULL, value REAL NOT NULL,
+ PRIMARY KEY(account,server,symbol,close_utc)
+);
+CREATE TABLE IF NOT EXISTS strategy_external_forecasts (
+ account INTEGER NOT NULL, server TEXT NOT NULL, symbol TEXT NOT NULL,
+ bar INTEGER NOT NULL, horizon INTEGER NOT NULL, issued REAL NOT NULL,
+ base_price REAL NOT NULL, predicted REAL NOT NULL, detail TEXT NOT NULL,
+ actual REAL, observed REAL, status TEXT NOT NULL DEFAULT 'pending',
+ PRIMARY KEY(account,server,symbol,bar,horizon)
+);
 CREATE TABLE IF NOT EXISTS strategy_external (
  series TEXT NOT NULL, close_utc INTEGER NOT NULL, observed REAL NOT NULL,
  source TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY(series,close_utc)

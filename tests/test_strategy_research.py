@@ -59,7 +59,7 @@ def test_four_books_no_dispatch(system,monkeypatch):
     e=SimpleNamespace(store=store,bridge=b)
     monkeypatch.setattr(demo_transport,'submit',lambda *a,**k:pytest.fail('Order from research'))
     monkeypatch.setattr(r,'feeds',lambda *a:({},{}))
-    monkeypatch.setattr(r,'evidence',lambda *a:{})
+    monkeypatch.setattr(r,'evidence',lambda *a:({},{}) )
     store.set('strategy_research_enabled_v1','true')
     r.tick(e,q,{}, {},Settings(),'open',now)
     out=r.report(store,q)
@@ -78,3 +78,21 @@ def test_forecast_outcome(system):
         r.settle_forecasts(db,key,{'USDJPY':{3600:100,7200:101}},8000)
     f=next(x for x in r.report(store,q)['forecasts'] if x['symbol']=='USDJPY' and x['horizon']==1)
     assert f['count']==1 and f['hit_pct']==100 and f['mae_bp']==pytest.approx(math.log(1.01)*10000-10)
+
+def test_external_permissions_and_no_backdating(system):
+    from fxii import strategy_external as x
+    store,b,_=system
+    now=1796086800
+    from datetime import datetime,timezone
+    t=now//3600*3600
+    body=dict(series='VIX',source='permitted provider',value=20.,close_utc=datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:00:00Z'),permission_confirmed=True)
+    with pytest.raises(ValueError):x.register(store,dict(body,permission_confirmed=False),t+1)
+    with pytest.raises(ValueError):x.register(store,body,t+301)
+    assert not x.register(store,body,t+1)['execution_enabled']
+    with pytest.raises(ValueError):x.register(store,dict(body,value=21),t+2)
+    with pytest.raises(ValueError):x.register(store,dict(body,source='other'),t+2)
+    q=b.snapshot();key=(q['account'],q['server'])
+    with store.connect() as db:
+        x.cycle(db,key,{'USDJPY':(t,t+3600,150)},t+2,r.forecast)
+        assert x.summary(db,key)['aligned']==1
+        assert x.summary(db,key)['evaluated']==0

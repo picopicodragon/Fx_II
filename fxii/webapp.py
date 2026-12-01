@@ -290,6 +290,13 @@ def strategy_research():
     except (ValueError,OSError):primary=None
     return report(engine.store,primary)
 
+@app.post('/api/strategy-research/external',dependencies=[Depends(auth)])
+def strategy_external(body:dict):
+    from .strategy_external import register
+    with engine.lock:
+        try:return register(engine.store,body)
+        except (ValueError,KeyError,TypeError,ArithmeticError) as ex:raise HTTPException(422,str(ex)) from ex
+
 @app.post('/api/strategy-research/mode',dependencies=[Depends(auth)])
 def strategy_research_mode(body:dict):
     if type(body.get('enabled')) is not bool or body.get('confirmation')!='STRATEGY RESEARCH PAPER ONLY':raise HTTPException(422,'Explicit paper-only confirmation required')
@@ -307,7 +314,9 @@ def settlement_evidence():
 @app.post('/api/execution/stop-all',dependencies=[Depends(auth)])
 def stop_all():
     from .demo_transport import stop
-    with engine.lock:stop(engine)
+    with engine.lock:
+        stop(engine)
+        engine.store.set('strategy_research_enabled_v1','false')
     return {'execution_enabled':False,'paper_entries':False,'comparison_entries':False}
 
 @app.post('/api/execution/comparison-mode',dependencies=[Depends(auth)])

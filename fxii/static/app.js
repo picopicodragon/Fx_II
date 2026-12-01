@@ -195,7 +195,7 @@ async function refreshStrategies(){
    for(const c of x.latest.candidates||[])lines.push(c.strategy+' '+c.symbol+' '+c.side+' '+(c.eligible?'候補 '+num(c.net_jpy)+'円（仮定）':c.reason));
    for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason));
   }
-  lines.push('外部指数は許諾・実測データ未確認。現在はMT4内の関連通貨のみ。');
+  lines.push('外部指数：許諾済み時刻付き観測のみ。登録数 '+(x.external?.samples??0)+' / FX整列数 '+(x.external?.aligned??0)+' / 検証済予測数 '+(x.external?.evaluated??0));
   el('strategyResearch').textContent=lines.join('\n');
  }catch(e){el('strategyResearch').textContent=e.message}
 }
@@ -203,3 +203,5 @@ el('strategyStart').onclick=async()=>{if(confirm('4戦略の独立した仮想�
 el('strategyStop').onclick=async()=>{await submit('strategy-research/mode',{enabled:false,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()};
 el('strategyRefresh').onclick=refreshStrategies;
 window.addEventListener('load',()=>setInterval(()=>{if(token)void refreshStrategies()},60000));
+
+el('strategyExternalSave').onclick=async()=>{try{await api('strategy-research/external','POST',{series:el('strategyExternalSeries').value,close_utc:el('strategyExternalAt').value,value:Number(el('strategyExternalValue').value),source:el('strategyExternalSource').value,permission_confirmed:el('strategyExternalPermission').checked});notice('外部指数登録完了（仮想研究のみ）');await refreshStrategies()}catch(e){notice(e.message)}};

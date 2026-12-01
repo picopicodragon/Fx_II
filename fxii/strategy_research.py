@@ -6,7 +6,7 @@ import json,math,time,statistics
 from datetime import datetime
 from .official_swap import JST
 from .manual_swap import identity,current,DAILY_BASES,cash
-from .execution_plan import Limits,research_plan,TRIAL_CONFIDENCE
+from .execution_plan import Limits,research_plan,TRIAL_CONFIDENCE,TRIAL_RISK
 from .demo_rank import scenario,SWAP_WEIGHT
 from .comparison_runtime import feeds
 
@@ -23,9 +23,10 @@ def ai_carry(store,primary,symbol,p,now):
     try:
         size=p['quote']['contract_size']
         buy,sell=(cash(ref,symbol,s,10000/size,size,primary) for s in ('BUY','SELL'))
+        lot_buy,lot_sell=(cash(ref,symbol,s,1,size,primary) for s in ('BUY','SELL'))
         return dict(verified=True,zero_unverified=False,settlement_verified=False,source='operator_reference',
                     basis=ref['basis'],date=ref['date'],currency='JPY',buy_per_10000_day=buy,sell_per_10000_day=sell,
-                    buy_per_lot_day=buy*size/10000,sell_per_lot_day=sell*size/10000)
+                    buy_per_lot_day=lot_buy,sell_per_lot_day=lot_sell)
     except (ValueError,KeyError,TypeError,ArithmeticError):return out
 
 def direction(signal):
@@ -57,11 +58,13 @@ def forecast(symbol,history,hours):
     target=history[symbol];last=max(target);delta=hours*3600
     base=dict(symbol=symbol,horizon=hours,bar=last,usable=False)
     choices=[]
+    run={}
+    for t in sorted(target,reverse=True):run[t]=1+run.get(t+3600,0)
     for name,other in history.items():
         if name==symbol or max(other)!=last or last-3600 not in other:continue
         rows=[(t,logret(other[t-3600],other[t]),logret(target[t],target[t+delta]))
               for t in sorted(target) if t+delta<=last and t in other and t-3600 in other and t+delta in target
-              and all(t+k*3600 in target for k in range(hours+1))]
+              and run[t]>hours]
         if len(rows)<80:continue
         cut=rows[int(len(rows)*.7)][0]
         train=[r for r in rows if r[0]+delta<cut];test=[r for r in rows if r[0]>=cut]
@@ -83,7 +86,7 @@ def forecast(symbol,history,hours):
                 predicted_bp=pred*10000,usable=usable,reason='' if usable else 'Holdout gate not met')
 
 def evidence(engine,primary,pairs,now):
-    history={}
+    history={};closes={};common_offset=None
     for symbol,b in engine.bridges().items():
         try:
             if symbol not in SYMBOLS or not pairs.get(symbol,{}).get('ready'):continue
@@ -93,9 +96,12 @@ def evidence(engine,primary,pairs,now):
             values=series(b.bars('H1'))
             last=max(values)
             if not 0<=now-(last+3600-offset)<=7200 or last!=pairs[symbol]['frames']['H1']['t']:continue
+            if common_offset is None:common_offset=offset
+            if offset!=common_offset:continue
             history[symbol]=values
+            closes[symbol]=(last+3600-offset,last,values[last])
         except (ValueError,OSError,KeyError,TypeError,ArithmeticError):continue
-    return history
+    return history,closes
 
 def ai_context(store,primary,state,symbol,now):
     x=state.get('pairs',{}).get(symbol,{})
@@ -122,6 +128,7 @@ def hypothesis(strategy,side,p,ctx,model):
         return None
     # Independent numerical hypotheses, not relaxation of the broker dispatch gate.
     if strong_adverse:raise ValueError('Strong adverse trend')
+    if any(v.get('direction')=='UNKNOWN' or v.get('risk_flags') for v in (f,t)):raise ValueError('AI context has unresolved risk or action-only signal')
     if f.get('direction')==opposing and f.get('confidence',0)>=.65:raise ValueError('Opposing macro direction')
     if strategy=='B_LEAD':
         if not model or not model.get('usable') or sign*model['predicted_bp']<=0:raise ValueError('No validated-direction lead hypothesis')
@@ -163,7 +170,8 @@ def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limit
         stress=fx+(swap*.5 if strategy=='D_CARRY' and swap>0 else swap)
         net=fx+swap;score=fx+SWAP_WEIGHT*swap
         if stress<=0 or net<=0 or score<=0:raise ValueError('Nonpositive unweighted/stress scenario')
-        if r['planned_loss_jpy']+max(0,-swap)>limits.equity*limits.risk_cap+1e-8:raise ValueError('Combined risk exceeds limit')
+        downside=max(0,-daily)*max(1,credits)
+        if r['planned_loss_jpy']+downside>limits.equity*min(limits.risk_cap,TRIAL_RISK[symbol])+1e-8:raise ValueError('Combined risk exceeds limit')
         return dict(base,eligible=True,bar=h['t'],plan=r,net_jpy=net,fx_jpy=fx,swap_jpy=swap,score_jpy=score,
                     daily_swap=daily,hours=hours,reference=reference,stress_jpy=stress,confidence_proxy=conf,settlement_verified=False)
     except (ValueError,KeyError,TypeError,ArithmeticError) as ex:return dict(base,reason=str(ex))
@@ -190,8 +198,8 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
     if last and 0<=now-last['at']<INTERVAL:return
     marks,contracts=feeds(engine,primary)
     # No entries or model observations on closed/stale markets.
-    hist=evidence(engine,primary,pairs,now) if mode=='open' else {}
-    models=[forecast(s,hist,h) for s in hist for h in HORIZONS]
+    hist,closes=evidence(engine,primary,pairs,now) if mode=='open' else ({},{})
+    models=[dict(forecast(s,hist,h),family='MT4_FX') for s in hist for h in HORIZONS]
     lookup={(v['symbol'],v['horizon']):v for v in models}
     ref=current(store,primary,now)
     contexts={}
@@ -204,11 +212,17 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         if mode=='open':
+            from .strategy_external import cycle as external_cycle
+            external=external_cycle(db,key,closes,now,forecast)
+            for model in external:
+                k=(model['symbol'],model['horizon'])
+                if model['usable'] and not lookup.get(k,{}).get('usable'):lookup[k]=model
             settle_forecasts(db,key,hist,now)
             for m in models:
                 if m['usable']:
                     db.execute('INSERT OR IGNORE INTO strategy_forecasts(account,server,symbol,bar,horizon,issued,base_price,predicted,detail) VALUES(?,?,?,?,?,?,?,?,?)',
                                (*key,m['symbol'],m['bar'],m['horizon'],now,hist[m['symbol']][m['bar']],m['predicted_bp'],json.dumps(m,allow_nan=False)))
+        else:external=[]
         for strategy in STRATEGIES:
             bkey=(*key,strategy)
             book=db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? AND strategy=?',bkey).fetchone()
@@ -265,13 +279,16 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
             candidates.extend(local)
         # Persist latest complete candidate set; books/trades/forecasts keep longitudinal history.
         db.execute('INSERT INTO strategy_cycles VALUES(?,?,?,?) ON CONFLICT(account,server) DO UPDATE SET at=excluded.at,data=excluded.data',
-                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models,market=mode,directions=contexts),allow_nan=False)))
+                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts),allow_nan=False)))
 
 def report(store,primary):
     out=dict(enabled=store.get('strategy_research_enabled_v1')=='true',execution_enabled=False,books=[],forecasts=[],latest=None,external_status='not_connected')
     try:key=(identity(primary),primary['server'])
     except (ValueError,KeyError,TypeError):return out
     with store.connect() as db:
+        from .strategy_external import summary as external_summary
+        out['external']=external_summary(db,key)
+        out['external_status']='prospective_inputs_only'
         cycle=db.execute('SELECT data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
         if cycle:out['latest']=json.loads(cycle['data'])
         for b in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? ORDER BY strategy',key):
