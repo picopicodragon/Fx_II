@@ -179,3 +179,31 @@ def test_authenticated_research_routes(system,monkeypatch):
     assert client.post('/api/execution/stop-all',headers=headers,json={}).status_code==200
     assert not client.get('/api/strategy-research',headers=headers).json()['enabled']
     assert not (b.path/'demo_v040'/'command.csv').exists()
+
+def test_local_provider_file_requires_optin(system,monkeypatch,tmp_path):
+    from fxii import strategy_external as x
+    from datetime import datetime,timezone
+    store,_,_=system;t=1796086800//3600*3600
+    f=tmp_path/'index.json'
+    f.write_text(json.dumps([dict(series='DXY',source='permitted provider',value=100,close_utc=datetime.fromtimestamp(t,timezone.utc).strftime('%Y-%m-%dT%H:00:00Z'),permission_confirmed=True)]))
+    monkeypatch.setenv('FXII_EXTERNAL_INDEX_FILE',str(f));monkeypatch.delenv('FXII_EXTERNAL_INDEX_PERMISSION',raising=False)
+    assert x.ingest_local(store,t+10)['status']=='disabled'
+    monkeypatch.setenv('FXII_EXTERNAL_INDEX_PERMISSION','1')
+    assert x.ingest_local(store,t+10)['accepted']==1
+    assert x.ingest_local(store,t+301)['rejected']==1
+    with store.connect() as db:assert db.execute('SELECT COUNT(*) FROM strategy_external').fetchone()[0]==1
+
+def test_lead_and_reversal_candidate_with_neutral_context(system):
+    from fxii import manual_swap as m
+    store,b,_=system;q=b.snapshot();now=time.time()
+    c=Contract('USDJPY',150,150.005,100000,.001,100,.01,20,.01,1,1,1,600000,0)
+    l=Limits(150000,150000,150000,150000,150000,leverage_cap=3,risk_cap=.015)
+    p={'frames':{'H1':dict(t=3600,atr=.03,atr_ratio=1,adx=15,ema20=150,ema50=150,close=150.0025,rsi=30,bb_lower=150.003,bb_upper=150.08,bb_middle=150.06),'H4':dict(atr_ratio=1,adx=15,ema20=150,ema50=150),'M15':dict(change_pct=.01,macd=.02,macd_signal=.01)}}
+    ctx={k:dict(direction='NEUTRAL',assessment='sufficient',confidence=.8,signal='HOLD',leverage=0) for k in ('fundamental','technical')}
+    ref=dict(date=m.day(now),basis='assume_daily',pairs={s:dict(buy='135',sell='-140') if s!='AUDUSD' else dict(buy='0.01',sell='-0.31') for s in r.SYMBOLS})
+    model=dict(usable=True,predicted_bp=20,close_utc=now,horizon=1)
+    a=r.evaluate('B_LEAD','USDJPY','BUY',p,c,ctx,model,ref,q,Settings(),l,now)
+    z=r.evaluate('C_REVERSAL','USDJPY','BUY',p,c,ctx,None,ref,q,Settings(),l,now)
+    assert a['eligible'] and a['swap_jpy']==0
+    assert z['eligible'] and z['net_jpy']>0
+    assert not r.evaluate('A_TREND','USDJPY','BUY',p,c,ctx,None,ref,q,Settings(),l,now)['eligible']

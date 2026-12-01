@@ -285,6 +285,8 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                     mark_book(db,(*key,book['strategy']),book,marks,mode,now,day)
         return
     marks,contracts=feeds(engine,primary)
+    from .strategy_external import ingest_local
+    local_input=ingest_local(store,now) if mode=='open' else dict(status='market_not_open',accepted=0,rejected=0)
     # No entries or model observations on closed/stale markets.
     hist,closes=evidence(engine,primary,pairs,now) if mode=='open' else ({},{})
     models=[]
@@ -352,14 +354,14 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
             db.execute('INSERT OR IGNORE INTO strategy_evaluations VALUES(?,?,?,?,?)',(*key,hour,now,json.dumps(dict(candidates=candidates,directions=contexts),allow_nan=False)))
         # Persist latest complete candidate set; books/trades/forecasts keep longitudinal history.
         db.execute('INSERT INTO strategy_cycles VALUES(?,?,?,?) ON CONFLICT(account,server) DO UPDATE SET at=excluded.at,data=excluded.data',
-                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts,cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
+                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts,local_external_input=local_input,cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
 
 def advisory(books,now):
     """A deliberately conservative research comparison, never an order permission."""
     out=dict(status='insufficient_comparable_evidence',strategy=None,execution_enabled=False,
              minimum_closed=30,minimum_elapsed_days=20,
              basis='price_only_positive_and_stressed_hypothetical_net; no verified settlement or full costs')
-    if len(books)!=4 or any(b['closed']<30 or now-b['started']<20*86400 for b in books):return out
+    if len(books)!=4 or any(b['closed']<30 or b.get('open',0) or now-b['started']<20*86400 for b in books):return out
     if len({b['capital'] for b in books})!=1 or max(b['started'] for b in books)-min(b['started'] for b in books)>60:return out
     eligible=[]
     for b in books:
@@ -388,6 +390,7 @@ def report(store,primary):
         for b in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? ORDER BY strategy',key):
             closed,opened,pnl,swap,wins=db.execute('SELECT COUNT(closed),COUNT(*)-COUNT(closed),COALESCE(SUM(pnl),0),COALESCE(SUM(hypothetical_swap),0),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',(*key,b['strategy'])).fetchone()
             out['books'].append(dict(strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
+        out['recent_trades']=[dict(row) for row in db.execute('SELECT strategy,symbol,side,lots,opened,entry,sl,tp,closed,exit,pnl,hypothetical_swap,reason FROM strategy_trades WHERE account=? AND server=? ORDER BY id DESC LIMIT 20',key)]
         for s in SYMBOLS:
             for h in HORIZONS:
                 n,mae,hit=db.execute("SELECT COUNT(*),AVG(ABS(predicted-actual)),AVG(CASE WHEN predicted*actual>0 THEN 100.0 ELSE 0.0 END) FROM strategy_forecasts WHERE account=? AND server=? AND symbol=? AND horizon=? AND status='observed'",(*key,s,h)).fetchone()

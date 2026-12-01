@@ -1,5 +1,6 @@
 """Prospective operator-approved H1 input; no network or historical availability claims."""
-import math,time,re,json
+import math,time,re,json,os
+from pathlib import Path
 from datetime import datetime
 from .official_swap import JST
 SERIES=('DXY','US2Y','US10Y','JP10Y','AU10Y','MX10Y','VIX','SP500','NASDAQ100','NIKKEI225','WTI','COPPER','IRONORE','CHINA_INDEX','USDMXN')
@@ -24,6 +25,26 @@ def register(store,body,now=None):
         if row and row['value']!=v:raise ValueError('Immutable observation conflict')
         db.execute('INSERT OR IGNORE INTO strategy_external VALUES(?,?,?,?,?)',(s,t,now,source,v))
     return dict(series=s,close_utc=t,execution_enabled=False)
+
+def ingest_local(store,now):
+    """Optional local provider-produced JSON snapshot, never requests a data service."""
+    raw=os.environ.get('FXII_EXTERNAL_INDEX_FILE','')
+    if os.environ.get('FXII_EXTERNAL_INDEX_PERMISSION')!='1' or not raw:
+        return dict(status='disabled',accepted=0,rejected=0)
+    try:
+        path=Path(raw)
+        if not path.is_absolute() or raw.startswith(('\\\\','//')):raise ValueError('Local absolute file path required')
+        with path.open('rb') as fh:data=fh.read(65537)
+        if len(data)>65536:raise ValueError('Snapshot too large')
+        values=json.loads(data)
+        if not isinstance(values,list) or not 1<=len(values)<=len(SERIES):raise ValueError('Invalid snapshot list')
+    except (OSError,ValueError,TypeError):
+        return dict(status='unavailable_or_invalid',accepted=0,rejected=0)
+    accepted=rejected=0
+    for value in values:
+        try:register(store,value,now);accepted+=1
+        except (ValueError,TypeError,KeyError,ArithmeticError):rejected+=1
+    return dict(status='local_snapshot',accepted=accepted,rejected=rejected)
 
 def cycle(db,key,closes,now,forecast):
     # A verified clock sample, not today's offset applied to historical bars.
