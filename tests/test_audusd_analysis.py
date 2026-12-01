@@ -12,7 +12,7 @@ def test_four_batch(tmp_path):
         def create(self,**kw):
             symbols=kw['text']['format']['schema']['required']
             assert 'AUDUSD' in symbols and len(symbols)==4
-            return SimpleNamespace(status='completed',output_text=json.dumps({s:dict(signal='HOLD',confidence=.7,reason='test',risk_flags=[]) for s in symbols}),usage=SimpleNamespace(input_tokens=1000,output_tokens=200))
+            return SimpleNamespace(status='completed',output_text=json.dumps({s:dict(signal='HOLD',confidence=.7,reason='test',risk_flags=[],market_direction='UNKNOWN',market_assessment='insufficient') for s in symbols}),usage=SimpleNamespace(input_tokens=1000,output_tokens=200))
     db=Store(tmp_path/'x.db')
     r,u,_=analyze_fundamentals(db,Settings(),{'headlines':[],'pairs':{'AUDUSD':{}}},159,Fake())
     assert len(r)==4 and u['shared']

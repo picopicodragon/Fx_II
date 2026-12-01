@@ -2,12 +2,13 @@
 import copy,json,math,os
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from .ai import SCHEMA,SYSTEM,BudgetExceeded
+from .ai import SCHEMA,SYSTEM,BudgetExceeded,CONTEXT_PROMPT,add_market_context,checked_market_context
 from .units import SYMBOLS
 
 def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
     schema=copy.deepcopy(SCHEMA)
     schema['properties']['signal']['enum']=['BUY','SELL','HOLD']
+    add_market_context(schema)
     symbols=tuple(SYMBOLS)+(('AUDUSD',) if 'AUDUSD' in evidence.get('pairs',{}) else ())
     batch={'type':'object','additionalProperties':False,'required':list(symbols),'properties':{s:schema for s in symbols}}
     payload=dict(evidence)
@@ -26,12 +27,13 @@ def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
         if client is None:
             from openai import OpenAI
             client=OpenAI(timeout=25,max_retries=0)
-        response=client.responses.create(model=settings.model,instructions=SYSTEM+' Produce an independent fundamental decision for every requested symbol. Consider Banxico for MXN, RBA and China for AUD, Fed for USD and BOJ for JPY pairs; AUDUSD is AUD against USD, not JPY. Give positive estimated carry meaningful weight over the supplied swing_days, including the possibility of a small adverse price move, but never choose a direction unsupported by macro evidence. HOLD where symbol-specific evidence is insufficient. Null prices mean unavailable; never invent live quotes. Closed-market decisions are reference only. Return only the requested objects.',input=data,temperature=.1,max_output_tokens=1600 if len(symbols)==4 else 1200,store=False,text={'format':{'type':'json_schema','name':'fxii_three_fundamentals','strict':True,'schema':batch}})
+        response=client.responses.create(model=settings.model,instructions=SYSTEM+CONTEXT_PROMPT+' Produce an independent fundamental decision for every requested symbol. Consider Banxico for MXN, RBA and China for AUD, Fed for USD and BOJ for JPY pairs; AUDUSD is AUD against USD, not JPY. Give positive estimated carry meaningful weight over the supplied swing_days, including the possibility of a small adverse price move, but never choose a direction unsupported by macro evidence. HOLD where symbol-specific evidence is insufficient. Null prices mean unavailable; never invent live quotes. Closed-market decisions are reference only. Return only the requested objects.',input=data,temperature=.1,max_output_tokens=2000 if len(symbols)==4 else 1500,store=False,text={'format':{'type':'json_schema','name':'fxii_three_fundamentals','strict':True,'schema':batch}})
         if response.status!='completed':raise ValueError('Incomplete batch response')
         result=json.loads(response.output_text)
         if set(result)!=set(symbols):raise ValueError('Unexpected batch symbols')
         for s,v in result.items():
             if set(v)!=set(schema['required']) or v['signal'] not in ('BUY','SELL','HOLD') or type(v['confidence']) not in (int,float) or not math.isfinite(v['confidence']) or not 0<=v['confidence']<=1 or not isinstance(v['reason'],str) or not isinstance(v['risk_flags'],list) or not all(isinstance(x,str) for x in v['risk_flags']):raise ValueError('Invalid batch decision '+s)
+            checked_market_context(v)
         u=response.usage
         ti=int(u.input_tokens) if u else 0;to=int(u.output_tokens) if u else 0
         yen=(ti*settings.api_price_input_usd_per_m+to*settings.api_price_output_usd_per_m)/1e6*max(settings.fx_conversion_floor_usd_jpy,usd_bid)*settings.api_cost_safety_factor if u else reserve

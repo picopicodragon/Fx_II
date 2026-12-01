@@ -6,7 +6,7 @@ from fxii.config import Settings
 from fxii.execution_plan import Contract,Limits,research_plan
 
 def test_neutral_separate_from_position():
-    assert r.direction('HOLD')=='NEUTRAL'
+    assert r.direction('HOLD')=='UNKNOWN'
     assert r.direction('KEEP')=='UNKNOWN'
     assert r.direction('CLOSE')=='UNKNOWN'
 
@@ -30,7 +30,7 @@ def test_regime_and_risk():
     p={'frames':{'H1':dict(atr=.03,atr_ratio=1,adx=15,ema20=150,ema50=150,close=149.98,rsi=30,bb_lower=149.99,bb_upper=150.05,bb_middle=150.02),
                  'H4':dict(atr_ratio=1,adx=15,ema20=150,ema50=150),
                  'M15':dict(change_pct=.01,macd=.02,macd_signal=.01)}}
-    ctx={'fundamental':dict(direction='NEUTRAL',confidence=.8),'technical':dict(direction='NEUTRAL',confidence=.8,leverage=0)}
+    ctx={'fundamental':dict(direction='NEUTRAL',assessment='sufficient',confidence=.8),'technical':dict(direction='NEUTRAL',assessment='sufficient',confidence=.8,leverage=0)}
     assert r.hypothesis('D_CARRY','BUY',p,ctx,None)<0
     assert r.hypothesis('C_REVERSAL','BUY',p,ctx,None)>0
     with pytest.raises(ValueError):r.hypothesis('A_TREND','BUY',p,ctx,None)
@@ -108,7 +108,7 @@ def test_paper_trade_and_protection_when_stopped(system,monkeypatch):
     pairs={'USDJPY':dict(ready=True,frames=frames,positions=[])}
     monkeypatch.setattr(r,'feeds',lambda *a:({'USDJPY':c},{'USDJPY':c}))
     monkeypatch.setattr(r,'evidence',lambda *a:({'USDJPY':{3600:150}}, {'USDJPY':(int(now//3600)*3600,3600,150)}))
-    ctx={'fundamental':dict(direction='NEUTRAL',confidence=.8),'technical':dict(direction='NEUTRAL',confidence=.8,leverage=0)}
+    ctx={'fundamental':dict(direction='NEUTRAL',assessment='sufficient',confidence=.8),'technical':dict(direction='NEUTRAL',assessment='sufficient',confidence=.8,leverage=0)}
     monkeypatch.setattr(r,'ai_context',lambda *a:ctx)
     ref=dict(date=m.day(now),basis='assume_daily',pairs={s:dict(buy='135',sell='-140') if s!='AUDUSD' else dict(buy='0.01',sell='-0.31') for s in r.SYMBOLS})
     m.register(store,q,ref,now)
@@ -127,3 +127,24 @@ def test_paper_trade_and_protection_when_stopped(system,monkeypatch):
     assert book['open']==0 and book['closed']==1 and book['price_pnl']<0
     assert book['hypothetical_swap']==0
     assert not (b.path/'demo_v040'/'command.csv').exists()
+
+def test_independent_context_with_position(system):
+    from fxii.ai import analyze,checked_market_context
+    store,_,_=system
+    class Model:
+        responses=None
+        def __init__(self):self.responses=self
+        def create(self,**kw):
+            schema=kw['text']['format']['schema']
+            assert schema['properties']['signal']['enum']==['KEEP','CLOSE','HOLD']
+            assert 'market_direction' in schema['required']
+            v=dict(signal='KEEP',confidence=.8,reason='test',risk_flags=[],suggested_leverage=0,market_direction='SELL',market_assessment='sufficient')
+            return SimpleNamespace(status='completed',output_text=json.dumps(v),usage=SimpleNamespace(input_tokens=100,output_tokens=50))
+    result=analyze(store,Settings(),'technical',dict(mode='observation_only',positions=[dict(ticket=1,side='BUY')]),150,Model())
+    assert result['signal']=='KEEP' and result['market_direction']=='SELL'
+    with pytest.raises(ValueError):checked_market_context(dict(market_direction='NEUTRAL',market_assessment='insufficient'))
+
+def test_uncertain_hold_not_a_range():
+    p={'frames':{'H1':dict(atr=.03,atr_ratio=1,adx=15,ema20=150,ema50=150),'H4':dict(atr_ratio=1,adx=15,ema20=150,ema50=150),'M15':{}}}
+    ctx={'fundamental':dict(signal='HOLD',direction='UNKNOWN',assessment='insufficient',confidence=.8),'technical':dict(signal='HOLD',direction='NEUTRAL',assessment='sufficient',confidence=.8)}
+    with pytest.raises(ValueError,match='AI context insufficient'):r.hypothesis('D_CARRY','BUY',p,ctx,None)

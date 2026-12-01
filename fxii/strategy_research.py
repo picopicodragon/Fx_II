@@ -31,7 +31,7 @@ def ai_carry(store,primary,symbol,p,now):
     except (ValueError,KeyError,TypeError,ArithmeticError):return out
 
 def direction(signal):
-    return {'BUY':'BUY','SELL':'SELL','HOLD':'NEUTRAL','NEUTRAL':'NEUTRAL'}.get(signal,'UNKNOWN')
+    return {'BUY':'BUY','SELL':'SELL','NEUTRAL':'NEUTRAL'}.get(signal,'UNKNOWN')
 
 def series(bars):
     out={}
@@ -112,7 +112,14 @@ def ai_context(store,primary,state,symbol,now):
         if not row or not 0<=now-row['at']<=7200 or abs(row['at']-d.get('at',0))>30 or row['signal']!=d.get('signal') or row['confidence']!=d.get('confidence'):raise ValueError('AI observation stale or missing')
         meta=json.loads(row['metadata'])
         if meta.get('account')!=primary['account'] or meta.get('mode')!='observation' or meta.get('symbol')!=symbol:raise ValueError('AI provenance mismatch')
-        result[kind]=dict(direction=direction(row['signal']),confidence=row['confidence'],leverage=meta.get('suggested_leverage'),risk_flags=meta.get('risk_flags',[]))
+        from .ai import checked_market_context
+        try:
+            mc=checked_market_context(meta)
+            if any(mc[k]!=d.get(k) for k in mc):raise ValueError('Context provenance mismatch')
+        except ValueError:
+            mc=dict(market_direction='UNKNOWN',market_assessment='insufficient')
+        result[kind]=dict(signal=row['signal'],direction=mc['market_direction'],assessment=mc['market_assessment'],
+                          confidence=row['confidence'],leverage=meta.get('suggested_leverage'),risk_flags=meta.get('risk_flags',[]))
     return result
 
 def hypothesis(strategy,side,p,ctx,model):
@@ -125,12 +132,12 @@ def hypothesis(strategy,side,p,ctx,model):
     strong_adverse=any(v['adx']>=25 and sign*(v['ema20']-v['ema50'])<0 for v in (h,m))
     aligned=all(sign*(v['ema20']-v['ema50'])>0 for v in (h,m))
     if strategy=='A_TREND':
-        if f.get('direction')!=side or t.get('direction')!=side or not aligned:raise ValueError('AI/EMA direction not aligned')
+        if f.get('signal',f.get('direction'))!=side or t.get('signal',t.get('direction'))!=side or not aligned:raise ValueError('AI/EMA direction not aligned')
         return None
     # Independent numerical hypotheses, not relaxation of the broker dispatch gate.
     if atr_ratio>1.5:raise ValueError('High volatility')
     if strong_adverse:raise ValueError('Strong adverse trend')
-    if any(v.get('direction')=='UNKNOWN' or v.get('risk_flags') for v in (f,t)):raise ValueError('AI context has unresolved risk or action-only signal')
+    if any(v.get('direction')=='UNKNOWN' or v.get('assessment')!='sufficient' or v.get('risk_flags') for v in (f,t)):raise ValueError('AI context insufficient, conflicting or unresolved risk')
     if f.get('direction')==opposing and f.get('confidence',0)>=.65:raise ValueError('Opposing macro direction')
     if strategy=='B_LEAD':
         if not model or not model.get('usable') or sign*model['predicted_bp']<=0:raise ValueError('No validated-direction lead hypothesis')

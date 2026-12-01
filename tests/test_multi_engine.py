@@ -11,7 +11,7 @@ class Fake:
     def create(self,**kw):
         assert set(kw['text']['format']['schema']['properties'])==set(SYMBOLS)
         assert isinstance(json.loads(kw['input']),dict)
-        x={s:dict(signal='HOLD',confidence=.7,reason='test',risk_flags=[]) for s in SYMBOLS}
+        x={s:dict(signal='HOLD',confidence=.7,reason='test',risk_flags=[],market_direction='UNKNOWN',market_assessment='insufficient') for s in SYMBOLS}
         if self.bad:x['AUDJPY']['signal']='KEEP'
         return SimpleNamespace(status='completed',output_text=json.dumps(x),usage=SimpleNamespace(input_tokens=1000,output_tokens=200))
 

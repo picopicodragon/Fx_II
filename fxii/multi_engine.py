@@ -150,7 +150,7 @@ class MultiEngine(Engine):
             try:
                 result=self.technical_pair(primary,p,symbol,pending,fund)
             except Exception as ex:self.store.event('WARN','multi_technical',symbol+': '+str(ex));continue
-            x['last_triggers']=pending;x['pending']=[];x['technical']=dict(signal=result['signal'],confidence=result['confidence'],suggested_leverage=result.get('suggested_leverage'),at=time.time())
+            x['last_triggers']=pending;x['pending']=[];x['technical']=dict(signal=result['signal'],confidence=result['confidence'],suggested_leverage=result.get('suggested_leverage'),market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),at=time.time())
             save_state(self.store,state)
     def fundamental_batch(self,primary,pairs,state,reason,client=None):
         now=time.time();settings=load_settings()
@@ -179,7 +179,7 @@ class MultiEngine(Engine):
                 x['pending']=(x.get('pending',[])+[dict(frame='NEWS',indicator='fundamental',before=(x.get('anchor') or {}).get('signal','NONE'),after=result['signal']+' '+','.join(reasons),at=time.time())])[-30:]
                 x['anchor']=current
             else:x['anchor']=dict(x['anchor'],at=time.time())
-            self.store.put_decision(decision_key('fundamental',s),result['signal'],result['confidence'],result['reason'],dict(symbol=s,evidence=submitted,risk_flags=result['risk_flags'],usage=usage,account=primary['account'],mode='observation'))
+            self.store.put_decision(decision_key('fundamental',s),result['signal'],result['confidence'],result['reason'],dict(symbol=s,evidence=submitted,risk_flags=result['risk_flags'],market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),usage=usage,account=primary['account'],mode='observation'))
         state['last_success']=time.time();state['last_reason']=reason
         # Retain unsubmitted event headlines rather than claiming all were reviewed.
         sent={a['title'].casefold() for a in submitted['headlines']}
@@ -196,7 +196,7 @@ class MultiEngine(Engine):
         from .strategy_research import ai_carry
         evidence['carry']=ai_carry(self.store,primary,symbol,p,time.time())
         result=analyze(self.store,settings,'technical',evidence,primary['bid'],client=client)
-        self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],suggested_leverage=result.get('suggested_leverage'),usage=result['usage'],account=primary['account'],mode='observation'))
+        self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],suggested_leverage=result.get('suggested_leverage'),market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),usage=result['usage'],account=primary['account'],mode='observation'))
         self.store.event('INFO','multi_technical',symbol+' '+result['signal']+' observation only')
         return result
     def run_analysis(self,kind,place_order=False,client=None,news_context=None,symbol='USDJPY'):
@@ -217,6 +217,6 @@ class MultiEngine(Engine):
             if not fund or time.time()-fund['at']>MAX_AGE:raise ValueError('Fresh pair fundamental required')
             if time.time()-x.get('last_technical',0)<60:raise ValueError('Recent analysis; duplicate suppressed')
             result=self.technical_pair(primary,pairs[symbol],symbol,[],fund,client)
-            x['technical']=dict(signal=result['signal'],confidence=result['confidence'],suggested_leverage=result.get('suggested_leverage'),at=time.time())
+            x['technical']=dict(signal=result['signal'],confidence=result['confidence'],suggested_leverage=result.get('suggested_leverage'),market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),at=time.time())
             x['last_technical']=time.time();save_state(self.store,state)
             return result
