@@ -31,7 +31,8 @@ def test_history_and_draft(system):
     assert x['averages']['7']['count']==2 and x['averages']['7']['pairs']['USDJPY']['buy']==122.5
     assert x['changes']['USDJPY']['buy']['delta']==25
     assert x['changes']['USDJPY']['buy']['confirmed_basis']
-    y=m.history_view(store,q,NOW+86400)
+    assert m.history_view(store,q,NOW+86400)['reference']==ref()
+    y=m.history_view(store,q,NOW+48*3600)
     assert y['reference'] is None and y['draft']==ref() and not y['eligible']
     assert m.history_view(store,dict(q,account=q['account']+1),NOW)['draft'] is None
     store.set(m.KEY,'{}')
@@ -52,7 +53,7 @@ def test_manual_trial_candidate(system,monkeypatch,basis):
     assert r['swap_jpy']==13*Settings().swing_days and r['operator_reference']==value
     assert r['score_jpy']==pytest.approx(r['fx_scenario_jpy']+3*r['swap_jpy'])
     assert not r['settlement_verified'] and r['ranking_policy']=='manual_swap_trial'
-    with pytest.raises(ValueError,match='Current manual'):a.candidate(e,q,p,{},Settings(),'USDJPY',now+86400)
+    with pytest.raises(ValueError,match='Current manual'):a.candidate(e,q,p,{},Settings(),'USDJPY',now+48*3600)
     with pytest.raises(ValueError):a.arm(e,dict(q,demo=0),Settings(),policy='manual_swap_trial')
 def test_no_fallback_and_preentry(system,monkeypatch):
     e,q=setup(system,monkeypatch);now=time.time();value=ref(now)

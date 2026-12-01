@@ -104,7 +104,7 @@ def tick(engine,primary,pairs,state,settings,mode):
             transport.revoke(engine)
             engine.store.set('demo_block_v2','Rakuten JPY demo required')
             return
-        # Expiry also revokes consent during the scheduled rollover pause.
+        # The 48-hour expiry also revokes consent during scheduled pauses.
         # Do not require a fresh quote during maintenance for this clock check.
         from .manual_swap import active_record,DAILY_BASES
         try:policy=json.loads(engine.store.get(KEY,'{}')).get('ranking_policy')

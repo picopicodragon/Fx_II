@@ -26,13 +26,13 @@ def status(engine,primary):
     mode=engine.store.get('demo_mode_v1','off')
     try:policy=json.loads(engine.store.get('demo_arm_v2','{}')).get('ranking_policy','verified_carry') if mode=='auto' else None
     except (ValueError,TypeError,AttributeError):policy=None
-    from .manual_swap import current_record,expiry_jst,DAILY_BASES,next_rollover,JST
+    from .manual_swap import current_record,expiry_jst,DAILY_BASES,next_rollover,JST,VALIDITY_HOURS
     from datetime import datetime
     now=time.time()
     saved=current_record(engine.store,primary,now)
     ref=saved['value'] if saved else None
     manual_ready=bool(ref and ref['basis'] in DAILY_BASES)
-    return dict(manual_swap_expires_at_jst=expiry_jst(saved),manual_swap_next_rollover_jst=datetime.fromtimestamp(next_rollover(now),JST).isoformat(),manual_swap_ready=manual_ready,manual_swap_date=ref['date'] if ref else None,manual_swap_basis=ref['basis'] if ref else None,ranking_policy=policy,mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and (policy!='manual_swap_trial' or manual_ready) and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')==EXECUTOR_VERSION and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''),ranking=json.loads(engine.store.get('demo_rank_v1','{}')),required_version=EXECUTOR_VERSION)
+    return dict(manual_swap_validity_hours=VALIDITY_HOURS,manual_swap_expires_at_jst=expiry_jst(saved),manual_swap_next_rollover_jst=datetime.fromtimestamp(next_rollover(now),JST).isoformat(),manual_swap_ready=manual_ready,manual_swap_date=ref['date'] if ref else None,manual_swap_basis=ref['basis'] if ref else None,ranking_policy=policy,mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and (policy!='manual_swap_trial' or manual_ready) and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')==EXECUTOR_VERSION and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''),ranking=json.loads(engine.store.get('demo_rank_v1','{}')),required_version=EXECUTOR_VERSION)
 
 def stop(engine):
     engine.store.set('paper_enabled_v1','false')

@@ -14,6 +14,8 @@ KEY='manual_swap_reference_v1'
 CURRENCIES={'USDJPY':'JPY','MXNJPY':'JPY','AUDJPY':'JPY','AUDUSD':'USD'}
 BASES=('unknown','assume_daily','confirmed_daily')
 DAILY_BASES=('assume_daily','confirmed_daily')
+VALIDITY_HOURS=48
+VALIDITY_SECONDS=VALIDITY_HOURS*3600
 
 def identity(q):
     if not q or q.get('demo')!=1 or q.get('server')!='RakutenSecurities-Demo' or q.get('currency')!='JPY' or type(q.get('account')) is not int or q['account']<=0:
@@ -25,11 +27,11 @@ def day(now):
     return datetime.fromtimestamp(now,JST).date().isoformat()
 
 def next_rollover(now):
-    """Next nominal Rakuten MT4 rollover cutoff, including closed days.
+    """Informational next nominal Rakuten MT4 rollover, including closed days.
 
     Tokyo morning corresponds to the preceding New York afternoon.
     Evaluate DST for the candidate cutoff itself, not the registration date.
-    Do not extend a reference across weekends, holidays, or special sessions.
+    This is not the manual reference validity boundary.
     """
     d=datetime.fromtimestamp(now,JST)
     for offset in (0,1):
@@ -78,7 +80,7 @@ def active_record(store,now):
         if type(at) not in (float,int) or not 0<=now-at:return None
         # Derive expiry from original registration even for pre-upgrade records.
         # No re-registration, renewal or change to the stored history date.
-        expires=next_rollover(at)
+        expires=at+VALIDITY_SECONDS
         if now>=expires:return None
         return dict(account=saved['account'],value=validate(saved['value'],at),expires_at=expires)
     except (ValueError,TypeError,KeyError,ArithmeticError,OSError):return None
@@ -108,7 +110,7 @@ def history_view(store,primary,now=None):
     saved=current_record(store,primary,now)
     active=saved['value'] if saved else None
     out=dict(reference=active,previous=None,draft=None,history_days=0,averages={},changes={},
-             expires_at_jst=expiry_jst(saved),next_rollover_jst=datetime.fromtimestamp(next_rollover(now),JST).isoformat(),
+             validity_hours=VALIDITY_HOURS,expires_at_jst=expiry_jst(saved),next_rollover_jst=datetime.fromtimestamp(next_rollover(now),JST).isoformat(),
              current_date=day(now),eligible=bool(active and active['basis'] in DAILY_BASES),
              settlement_verified=False,execution_enabled=False)
     try:account=identity(primary)
