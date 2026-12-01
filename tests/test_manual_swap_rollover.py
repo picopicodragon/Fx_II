@@ -86,3 +86,29 @@ def test_dashboard_expiry_display():
     root=Path(__file__).resolve().parents[1]/'fxii'/'static'
     assert 'id="swapRefExpiry"' in (root/'index.html').read_text(encoding='utf-8')
     assert 'manual_swap_expires_at_jst' in (root/'app.js').read_text(encoding='utf-8')
+
+def test_reregistration_after_expiry_requires_new_consent(system,monkeypatch):
+    from fastapi.testclient import TestClient
+    from fxii import webapp
+    from fxii.multi_engine import MultiEngine
+    store,b,_=system;q=b.snapshot()
+    start=ts(12,1,12);end=ts(12,2,7)
+    m.register(store,q,ref(start),start)
+    e=MultiEngine(store,b)
+    monkeypatch.setattr(webapp,'engine',e)
+    monkeypatch.setenv('FXII_DEMO_EXECUTION','1')
+    monkeypatch.setattr(t,'evidence',lambda *args:dict(version=t.EXECUTOR_VERSION,enabled=True,trade_allowed=True,orders=0))
+    monkeypatch.setattr(time,'time',lambda:start)
+    a.arm(e,q,Settings(),policy='manual_swap_trial')
+    monkeypatch.setattr(b,'snapshot',lambda:q)
+    monkeypatch.setattr(t,'submit',lambda *args:pytest.fail('Unexpected dispatch'))
+    client=TestClient(webapp.app,base_url='http://127.0.0.1:8765')
+    headers={'X-FXII-Token':client.get('/api/bootstrap').json()['token']}
+    monkeypatch.setattr(time,'time',lambda:end)
+    assert not t.status(e,q)['execution_enabled']
+    assert a.enabled(e) # no scheduler tick yet
+    result=client.post('/api/swap-reference',headers=headers,json=ref(end))
+    assert result.status_code==200 and result.json()['eligible']
+    assert result.json()['expires_at_jst']=='2026-12-03T07:00:00+09:00'
+    assert not a.enabled(e)
+    assert not (b.path/'demo_v040'/'command.csv').exists()

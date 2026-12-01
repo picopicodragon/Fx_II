@@ -231,7 +231,7 @@ def swap_reference():
 def save_swap_reference(body:dict):
     from .manual_swap import register,KEY,history_view,current,DAILY_BASES
     from .demo_transport import revoke
-    import json
+    import json,time
     with engine.lock:
         policy=json.loads(engine.store.get('demo_arm_v2','{}')).get('ranking_policy')
         if body=={'clear':True}:
@@ -240,8 +240,9 @@ def save_swap_reference(body:dict):
             return {'reference':None,'execution_enabled':False}
         try:
             primary=engine.bridge.snapshot()
-            prior=current(engine.store,primary)
-            value=register(engine.store,primary,body)
+            now=time.time()
+            prior=current(engine.store,primary,now)
+            value=register(engine.store,primary,body,now)
             if policy=='manual_swap_trial' and engine.store.get('demo_mode_v1')=='auto' and (not prior or prior['basis'] not in DAILY_BASES or value['basis']=='unknown'):revoke(engine)
             return history_view(engine.store,primary)
         except (ValueError,OSError,TypeError,KeyError,ArithmeticError) as ex:raise HTTPException(422,str(ex)) from ex
