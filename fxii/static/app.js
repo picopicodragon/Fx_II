@@ -190,13 +190,16 @@ async function refreshStrategies(){
   const lines=[(x.enabled?'仮想検証有効':'仮想新規停止')+' / 実注文なし / '+(x.latest?.at?new Date(x.latest.at*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'評価待ち')];
   for(const b of x.books||[])lines.push(b.strategy+' 元本 '+num(b.capital)+'円 / 決済 '+b.closed+' / 保有 '+b.open+' / 為替実績 '+num(b.price_pnl)+'円 / 仮定Swap '+num(b.hypothetical_swap)+'円 / 仮定合計 '+num(b.hypothetical_net)+'円 / 観測時刻の見送り '+b.wait_hours_30d+'/'+b.observed_hours_30d+' / 勝率（為替） '+(b.win_rate===null?'不明':num(b.win_rate)+'%')+' / 最大DD（観測為替） '+num(b.max_dd)+'%');
   lines.push('戦略比較：'+(x.selection?.strategy||'選択なし')+' / '+(x.selection?.status||'データ不足')+' / 実発注不可');
-  for(const f of x.forecasts||[])lines.push(f.symbol+' '+f.horizon+'h '+f.family+' 予測検証 '+f.count+'件 / MAE '+(f.mae_bp===null?'不明':num(f.mae_bp)+'bp')+' / 方向一致 '+(f.hit_pct===null?'不明':num(f.hit_pct)+'%'));
+  if((x.books||[]).some(b=>b.mixed_policy))lines.push('旧研究条件の取引を含むため自動比較選択は保留（履歴は保持）');
+  for(const f of (x.forecasts||[]).filter(f=>f.count>0))lines.push(f.symbol+' '+f.horizon+'h '+f.family+' 予測検証 '+f.count+'件 / MAE '+(f.mae_bp===null?'不明':num(f.mae_bp)+'bp')+' / 方向一致 '+(f.hit_pct===null?'不明':num(f.hit_pct)+'%'));
   if(x.latest){
    if(x.latest.paper_margin_model)lines.push('研究専用証拠金：建玉金額の '+num(x.latest.paper_margin_model.rate*100)+'%（仮定） / MT4実口座余力と独立 / 実発注不可');
    lines.push('時刻別評価保存 '+(x.evaluation_hours??0)+'件 / 相場方向と売買操作を分離（旧HOLDは方向不明）');
    for(const [s,v] of Object.entries(x.latest.directions||{}))lines.push(s+' 相場判断 '+v.fundamental.direction+'('+v.fundamental.assessment+') / '+v.technical.direction+'('+v.technical.assessment+') / 旧操作 '+v.fundamental.signal+'・'+v.technical.signal+' / 実保有 '+(x.latest.positions?.[s]||'UNKNOWN'));
+   const reasons={};for(const c of x.latest.candidates||[]){const k=c.eligible?'適合':c.reason;reasons[k]=(reasons[k]||0)+1;}
+   lines.push('候補集計：'+Object.entries(reasons).map(([k,v])=>k+' '+v+'件').join(' / '));
    lines.push('候補（最大32件） / 待機理由');
-   for(const c of x.latest.candidates||[])lines.push(c.strategy+' '+c.symbol+' '+c.side+' '+(c.eligible?'候補 '+num(c.net_jpy)+'円（仮定）':c.reason));
+   for(const c of x.latest.candidates||[])lines.push(c.strategy+' '+c.symbol+' '+c.side+' '+(c.eligible?'候補 '+num(c.net_jpy)+'円（仮定）':c.reason)+(c.context_blockers?.length?' / 未解決: '+c.context_blockers.join('、'):'')+(c.context_observations?.length?' / 観測: '+c.context_observations.join('、'):''));
    for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+p.family+' '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason));
   }
   lines.push('外部指数：許諾済み時刻付き観測のみ。登録数 '+(x.external?.samples??0)+' / FX整列数 '+(x.external?.aligned??0)+' / 検証済予測数 '+(x.external?.evaluated??0)+' / ローカル取込 '+(x.latest?.local_external_input?.status||'未確認'));

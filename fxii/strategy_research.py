@@ -15,6 +15,19 @@ STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY')
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 HORIZONS=(1,4,24,168)
 INTERVAL=60
+RESEARCH_POLICY='independent_context_v2'
+# Exact descriptive observations only, not a broad substring/AI severity override.
+OBSERVATION_FLAGS=frozenset(('日足強い下落トレンド','日足強い上昇トレンド','日足弱気','日足強気','日足弱含み','短期反発不持続','短期反落不持続','OBS_TREND_UP','OBS_TREND_DOWN'))
+
+def context_blockers(ctx):
+    blockers=[];observations=[]
+    for kind in ('fundamental','technical'):
+        v=ctx.get(kind,{})
+        if v.get('direction') not in ('BUY','SELL','NEUTRAL') or v.get('assessment')!='sufficient':blockers.append(kind+': insufficient/conflicting direction')
+        for flag in v.get('risk_flags',[]):
+            if flag in OBSERVATION_FLAGS:observations.append(kind+': '+flag)
+            else:blockers.append(kind+': '+flag)
+    return blockers,observations
 
 def ai_carry(store,primary,symbol,p,now):
     """Use dated manual cash or unknown; never pass disputed MT4 raw cash to AI."""
@@ -165,12 +178,13 @@ def hypothesis(strategy,side,p,ctx,model):
     strong_adverse=any(v['adx']>=25 and sign*(v['ema20']-v['ema50'])<0 for v in (h,m))
     aligned=all(sign*(v['ema20']-v['ema50'])>0 for v in (h,m))
     if strategy=='A_TREND':
-        if f.get('signal',f.get('direction'))!=side or t.get('signal',t.get('direction'))!=side or not aligned:raise ValueError('AI/EMA direction not aligned')
+        if any(v.get('direction')!=side or v.get('assessment')!='sufficient' for v in (f,t)) or not aligned:raise ValueError('AI/EMA direction not aligned')
+        if context_blockers(ctx)[0]:raise ValueError('AI context insufficient, conflicting or unresolved risk')
         return None
     # Independent numerical hypotheses, not relaxation of the broker dispatch gate.
     if atr_ratio>1.5:raise ValueError('High volatility')
     if strong_adverse:raise ValueError('Strong adverse trend')
-    if any(v.get('direction')=='UNKNOWN' or v.get('assessment')!='sufficient' or v.get('risk_flags') for v in (f,t)):raise ValueError('AI context insufficient, conflicting or unresolved risk')
+    if context_blockers(ctx)[0]:raise ValueError('AI context insufficient, conflicting or unresolved risk')
     if f.get('direction')==opposing and f.get('confidence',0)>=.65:raise ValueError('Opposing macro direction')
     if strategy=='B_LEAD':
         if not model or not model.get('usable') or sign*model['predicted_bp']<=0:raise ValueError('No validated-direction lead hypothesis')
@@ -188,13 +202,15 @@ def hypothesis(strategy,side,p,ctx,model):
     raise ValueError('Unknown strategy')
 
 def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limits,now):
-    base=dict(strategy=strategy,symbol=symbol,side=side,eligible=False)
+    blockers,observations=context_blockers(ctx)
+    base=dict(strategy=strategy,symbol=symbol,side=side,eligible=False,policy=RESEARCH_POLICY,context_blockers=blockers,context_observations=observations)
     try:
         if not reference or reference['basis'] not in DAILY_BASES:raise ValueError('Daily swap reference unavailable')
         move=hypothesis(strategy,side,p,ctx,model)
         h=p['frames']['H1'];sign=1 if side=='BUY' else -1
         conf=min(ctx['fundamental']['confidence'],ctx['technical']['confidence']) if strategy=='A_TREND' else None
-        advisory=ctx['technical']['leverage'] if strategy=='A_TREND' else 2
+        # Independent research sizing, not the real position's KEEP/CLOSE leverage.
+        advisory=2
         h4=p['frames']['H4']
         dynamic=(1 if symbol=='MXNJPY' else 2) if max(h['atr_ratio'],h4['atr_ratio'])>1.5 else (2 if symbol=='MXNJPY' else 3)
         limits=replace(limits,leverage_cap=min(limits.leverage_cap,dynamic))
@@ -365,6 +381,8 @@ def advisory(books,now):
     out=dict(status='insufficient_comparable_evidence',strategy=None,execution_enabled=False,
              minimum_closed=30,minimum_elapsed_days=20,
              basis='price_only_positive_and_stressed_hypothetical_net; no verified settlement or full costs')
+    if any(b.get('mixed_policy',False) for b in books):
+        out['status']='mixed_policy_history_review_required';return out
     if len(books)!=4 or any(b['closed']<30 or b.get('open',0) or now-b['started']<20*86400 for b in books):return out
     if len({b['capital'] for b in books})!=1 or max(b['started'] for b in books)-min(b['started'] for b in books)>60:return out
     eligible=[]
@@ -393,8 +411,9 @@ def report(store,primary):
             n,w=counts.get(row['strategy'],(0,0));counts[row['strategy']]=(n+1,w+(not row['eligible']))
         for b in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? ORDER BY strategy',key):
             closed,opened,pnl,swap,wins=db.execute('SELECT COUNT(closed),COUNT(*)-COUNT(closed),COALESCE(SUM(pnl),0),COALESCE(SUM(hypothetical_swap),0),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',(*key,b['strategy'])).fetchone()
-            out['books'].append(dict(strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
-        out['recent_trades']=[dict(row) for row in db.execute('SELECT strategy,symbol,side,lots,opened,entry,sl,tp,closed,exit,pnl,hypothetical_swap,reason FROM strategy_trades WHERE account=? AND server=? ORDER BY id DESC LIMIT 20',key)]
+            policies={row[0] or 'legacy' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
+            out['books'].append(dict(mixed_policy=bool(policies- {RESEARCH_POLICY}),policies=sorted(policies),strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
+        out['recent_trades']=[dict(row) for row in db.execute("SELECT strategy,symbol,side,lots,opened,entry,sl,tp,closed,exit,pnl,hypothetical_swap,reason,COALESCE(json_extract(detail,'$.policy'),'legacy') AS policy FROM strategy_trades WHERE account=? AND server=? ORDER BY id DESC LIMIT 20",key)]
         for s in SYMBOLS:
             for h in HORIZONS:
                 n,mae,hit=db.execute("SELECT COUNT(*),AVG(ABS(predicted-actual)),AVG(CASE WHEN predicted*actual>0 THEN 100.0 ELSE 0.0 END) FROM strategy_forecasts WHERE account=? AND server=? AND symbol=? AND horizon=? AND status='observed'",(*key,s,h)).fetchone()
