@@ -86,6 +86,8 @@ Write-Host 'ALL TESTS PASS'
 if (Get-Command node -ErrorAction SilentlyContinue) {
     & node --check (Join-Path $stage 'fxii\static\app.js')
     Check-Exit 'Dashboard JavaScript syntax failed'
+    & node --check (Join-Path $stage 'fxii\static\research.js')
+    Check-Exit 'Research JavaScript syntax failed'
 }
 
 Write-Host "`n=== 3. LIVE READ-ONLY RESEARCH PROBE (NO ORDERS) ==="

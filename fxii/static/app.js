@@ -200,7 +200,7 @@ async function refreshStrategies(){
    lines.push('候補集計：'+Object.entries(reasons).map(([k,v])=>k+' '+v+'件').join(' / '));
    lines.push('候補（最大32件） / 待機理由');
    for(const c of x.latest.candidates||[])lines.push(c.strategy+' '+c.symbol+' '+c.side+' '+(c.eligible?'候補 '+num(c.net_jpy)+'円（仮定）':c.reason)+(c.context_blockers?.length?' / 未解決: '+c.context_blockers.join('、'):'')+(c.context_observations?.length?' / 観測: '+c.context_observations.join('、'):''));
-   for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+p.family+' '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason));
+   for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+p.family+' '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason+(p.model_gate_reason?' / モデル: '+p.model_gate_reason:''))+(p.nonoverlap_count!==undefined?' / 独立区間 '+p.nonoverlap_count+'件':''));
   }
   lines.push('外部指数：許諾済み時刻付き観測のみ。登録数 '+(x.external?.samples??0)+' / FX整列数 '+(x.external?.aligned??0)+' / 検証済予測数 '+(x.external?.evaluated??0)+' / ローカル取込 '+(x.latest?.local_external_input?.status||'未確認'));
   lines.push('直近仮想取引');for(const t of (x.recent_trades||[]).slice(0,8))lines.push(t.strategy+' '+t.symbol+' '+t.side+' '+t.lots+' Lot / '+(t.closed?t.reason+' 為替 '+num(t.pnl)+'円 仮定Swap '+num(t.hypothetical_swap)+'円':'保有中 SL '+t.sl+' TP '+t.tp));

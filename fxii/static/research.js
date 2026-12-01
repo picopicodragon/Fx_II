@@ -84,9 +84,12 @@ el('pricechart').addEventListener('pointerleave',()=>{hover=null;drawResearch()}
 el('pairSelect').onchange=()=>{hover=null;const symbol=el('pairSelect').value;el('quoteSymbol').textContent=symbol;el('quote').textContent='--';el('spread').textContent='取得中';el('swaps').textContent='Swap 取得中';el('chartTitle').textContent=symbol+' チャート / 指標マップ';el('assetPairTitle').textContent=symbol+' 通貨別損益';for(const id of ['pricechart','macdchart','rsichart','atrchart','adxchart','pnlchart','realizedchart','lotchart'])plot(id,[]);for(const id of ['indicatorMap','chartDetail','carryView','triggerView','pairAssetSummary','pairAssetStatus','performance','technical','fundamental','technicalReason','fundamentalReason'])el(id).textContent='取得中';el('positions').innerHTML='<tr><td colspan="7">取得中</td></tr>';el('closedtrades').innerHTML='<tr><td colspan="7">取得中</td></tr>';void refreshAll();};
 
 let journalBefore=0,journalNext=null,journalData=[],journalSeq=0;
+const journalKinds={system:'起動',shutdown:'停止',demo_execution:'デモ発注',position_change:'建玉変化',observation_gap:'観測中断・復旧',feed_health:'観測異常',feed_recovered:'観測復旧',multi_fundamental:'ファンダメンタル分析',multi_technical:'テクニカル分析',ai_context:'AI出力補正',strategy_research:'仮想戦略研究'};
+const journalLevels={INFO:'情報',WARN:'警告',ERROR:'エラー'};
+function journalLabel(x){return (journalLevels[x.level]||x.level)+' ['+(journalKinds[x.kind]||x.kind)+']'}
 function drawJournal(){
  const q=el('journalSearch').value.toLowerCase();const root=el('journalRows');root.replaceChildren();
- for(const x of journalData.filter(r=>JSON.stringify(r).toLowerCase().includes(q))){const row=document.createElement('div');row.className='entry';row.textContent=fullJst(x.at)+' '+x.level+' ['+x.kind+'] '+x.message;root.append(row)}
+ for(const x of journalData.filter(r=>(JSON.stringify(r)+' '+journalLabel(r)).toLowerCase().includes(q))){const row=document.createElement('div');row.className='entry';row.textContent=fullJst(x.at)+' '+journalLabel(x)+' '+x.message;row.title=x.level+' ['+x.kind+']';root.append(row)}
  if(!root.children.length)root.textContent='該当ログなし';
 }
 async function refreshJournal(){

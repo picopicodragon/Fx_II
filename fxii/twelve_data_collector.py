@@ -3,7 +3,8 @@
 Disabled unless explicit permission and credentials are supplied. Writes only a
 local research snapshot; never imports order transport or invokes AI. No daemon.
 """
-import argparse,json,math,os,re,time,urllib.request
+import argparse,json,math,os,re,time,urllib.request,sqlite3
+from contextlib import closing
 from datetime import datetime,timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -68,17 +69,16 @@ def collect(env=None,clock=time.time,fetcher=fetch):
     # Wait a short period for the just-completed bar to be published, but
     # leave time for the consumer to observe it within its original window.
     if not 60<=now-close<=WINDOW-45:return dict(status='OUTSIDE_COLLECTION_WINDOW',network_requested=False,accepted=0)
-    # One attempt per UTC hour per configured snapshot; failures are not retried.
-    # Stable lock file, so no unbounded accumulation.
-    lock=path.with_name(path.name+'.collector-lock')
-    if lock.exists():
-        try:previous=int(lock.read_text(encoding='ascii').strip())
-        except (ValueError,OSError):return dict(status='LOCK_REVIEW_REQUIRED',network_requested=False,accepted=0)
-        if previous>=close:return dict(status='ALREADY_ATTEMPTED',network_requested=False,accepted=0)
-        lock.unlink()
-    try:
-        with lock.open('x',encoding='ascii') as fh:fh.write(str(close))
-    except FileExistsError:return dict(status='ALREADY_ATTEMPTED',network_requested=False,accepted=0)
+    # Atomic cross-process reservation; no retry after an attempted UTC hour.
+    # The maximum recorded hour also prevents a backward clock from replaying it.
+    ledger=path.with_name(path.name+'.collector.sqlite3')
+    with closing(sqlite3.connect(ledger,timeout=3)) as db:
+        db.execute('CREATE TABLE IF NOT EXISTS attempt (id INTEGER PRIMARY KEY CHECK(id=1),hour INTEGER NOT NULL)')
+        db.execute('BEGIN IMMEDIATE')
+        previous=db.execute('SELECT hour FROM attempt WHERE id=1').fetchone()
+        if previous and previous[0]>=close:return dict(status='ALREADY_ATTEMPTED',network_requested=False,accepted=0)
+        db.execute('INSERT INTO attempt VALUES(1,?) ON CONFLICT(id) DO UPDATE SET hour=excluded.hour',(close,))
+        db.commit()
     accepted=[];failures={};calls=0
     for series,config in mapping.items():
         if clock()-close>WINDOW-20:break
@@ -104,7 +104,7 @@ def collect(env=None,clock=time.time,fetcher=fetch):
 def main():
     argparse.ArgumentParser(description=__doc__).parse_args()
     try:out=collect()
-    except (ValueError,TypeError,KeyError,OSError,ArithmeticError) as ex:
+    except (ValueError,TypeError,KeyError,OSError,ArithmeticError,sqlite3.Error) as ex:
         out=dict(status='CONFIGURATION_OR_IO_ERROR',error_type=type(ex).__name__,accepted=0)
     print(json.dumps(out,allow_nan=False))
     return 0 if out['status']=='SNAPSHOT_WRITTEN' else 2

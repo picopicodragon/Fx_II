@@ -23,5 +23,7 @@ jobs:
           if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Host; throw 'PowerShell syntax failure' }
           node --check fxii/static/app.js
           if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax failure' }
+          node --check fxii/static/research.js
+          if ($LASTEXITCODE -ne 0) { throw 'Research JavaScript syntax failure' }
       - name: Test
         run: python -m pytest -q
