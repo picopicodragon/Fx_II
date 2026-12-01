@@ -38,7 +38,7 @@ def test_regime_and_risk():
     with pytest.raises(ValueError,match='Strong adverse'):r.hypothesis('C_REVERSAL','BUY',p,ctx,None)
     c=Contract('USDJPY',150,150.005,100000,.001,100,.01,20,.01,1,1,1,600000,0)
     l=Limits(150000,150000,150000,150000,150000,leverage_cap=3,risk_cap=.015)
-    out=research_plan(c,l,'BUY',.05,1,'open')
+    out=research_plan(c,l,'BUY',.05,2,'open')
     assert not out['execution_enabled'] and out['planned_loss_jpy']<=2250
     with pytest.raises(ValueError):research_plan(c,l,'BUY',.05,1,'weekend')
 
@@ -96,3 +96,34 @@ def test_external_permissions_and_no_backdating(system):
         x.cycle(db,key,{'USDJPY':(t,t+3600,150)},t+2,r.forecast)
         assert x.summary(db,key)['aligned']==1
         assert x.summary(db,key)['evaluated']==0
+
+def test_paper_trade_and_protection_when_stopped(system,monkeypatch):
+    from fxii import demo_transport,manual_swap as m
+    store,b,_=system;q=b.snapshot();now=time.time()
+    e=SimpleNamespace(store=store,bridge=b)
+    monkeypatch.setattr(demo_transport,'submit',lambda *a,**k:pytest.fail('Order from research'))
+    c=Contract('USDJPY',150,150.015,100000,.001,100,.01,20,.01,1,1,1,600000,0)
+    state={'account':q['account'],'server':q['server']}
+    frames={'H1':dict(t=3600,atr=.03,atr_ratio=1,adx=15,ema20=150,ema50=150,close=150.0075,rsi=50,bb_lower=149.9,bb_upper=150.1,bb_middle=150.0),'H4':dict(atr_ratio=1,adx=15,ema20=150,ema50=150),'M15':dict(change_pct=0,macd=0,macd_signal=0)}
+    pairs={'USDJPY':dict(ready=True,frames=frames,positions=[])}
+    monkeypatch.setattr(r,'feeds',lambda *a:({'USDJPY':c},{'USDJPY':c}))
+    monkeypatch.setattr(r,'evidence',lambda *a:({'USDJPY':{3600:150}}, {'USDJPY':(int(now//3600)*3600,3600,150)}))
+    ctx={'fundamental':dict(direction='NEUTRAL',confidence=.8),'technical':dict(direction='NEUTRAL',confidence=.8,leverage=0)}
+    monkeypatch.setattr(r,'ai_context',lambda *a:ctx)
+    ref=dict(date=m.day(now),basis='assume_daily',pairs={s:dict(buy='135',sell='-140') if s!='AUDUSD' else dict(buy='0.01',sell='-0.31') for s in r.SYMBOLS})
+    m.register(store,q,ref,now)
+    store.set('strategy_research_enabled_v1','true')
+    r.tick(e,q,pairs,state,Settings(),'open',now)
+    book=next(x for x in r.report(store,q)['books'] if x['strategy']=='D_CARRY')
+    assert book['open']==1 and book['closed']==0
+    with store.connect() as db:
+        trade=db.execute("SELECT * FROM strategy_trades WHERE strategy='D_CARRY'").fetchone()
+        assert trade['lots']==.01 and trade['daily_swap']==13
+    store.set('strategy_research_enabled_v1','false')
+    from dataclasses import replace
+    c=replace(c,bid=trade['sl']-.001,ask=trade['sl']+.014)
+    r.tick(e,q,pairs,state,Settings(),'open',now+5)
+    book=next(x for x in r.report(store,q)['books'] if x['strategy']=='D_CARRY')
+    assert book['open']==0 and book['closed']==1 and book['price_pnl']<0
+    assert book['hypothetical_swap']==0
+    assert not (b.path/'demo_v040'/'command.csv').exists()

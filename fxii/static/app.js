@@ -191,9 +191,11 @@ async function refreshStrategies(){
   for(const b of x.books||[])lines.push(b.strategy+' 元本 '+num(b.capital)+'円 / 決済 '+b.closed+' / 保有 '+b.open+' / 為替実績 '+num(b.price_pnl)+'円 / 仮定Swap '+num(b.hypothetical_swap)+'円 / 勝率（為替） '+(b.win_rate===null?'不明':num(b.win_rate)+'%')+' / 最大DD（観測為替） '+num(b.max_dd)+'%');
   for(const f of x.forecasts||[])lines.push(f.symbol+' '+f.horizon+'h 予測検証 '+f.count+'件 / MAE '+(f.mae_bp===null?'不明':num(f.mae_bp)+'bp')+' / 方向一致 '+(f.hit_pct===null?'不明':num(f.hit_pct)+'%'));
   if(x.latest){
+   lines.push('時刻別評価保存 '+(x.evaluation_hours??0)+'件 / HOLDは中立・不確実性を含む旧信号');
+   for(const [s,v] of Object.entries(x.latest.directions||{}))lines.push(s+' 相場判断 '+v.fundamental.direction+' / '+v.technical.direction+' / 実保有 '+(x.latest.positions?.[s]||'UNKNOWN'));
    lines.push('候補（最大32件） / 待機理由');
    for(const c of x.latest.candidates||[])lines.push(c.strategy+' '+c.symbol+' '+c.side+' '+(c.eligible?'候補 '+num(c.net_jpy)+'円（仮定）':c.reason));
-   for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason));
+   for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+p.family+' '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason));
   }
   lines.push('外部指数：許諾済み時刻付き観測のみ。登録数 '+(x.external?.samples??0)+' / FX整列数 '+(x.external?.aligned??0)+' / 検証済予測数 '+(x.external?.evaluated??0));
   el('strategyResearch').textContent=lines.join('\n');

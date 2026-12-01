@@ -31,29 +31,30 @@ def cycle(db,key,closes,now,forecast):
         if t%3600==0 and 0<=now-t<=WINDOW:
             db.execute('INSERT OR IGNORE INTO strategy_aligned VALUES(?,?,?,?,?,?)',(*key,s,t,now,v))
     data={}
-    for row in db.execute('SELECT symbol,close_utc,value FROM strategy_aligned WHERE account=? AND server=? AND close_utc>=? AND observed<=?',(*key,now-45*86400,now)):
+    for row in db.execute('SELECT symbol,close_utc,value FROM strategy_aligned WHERE account=? AND server=? AND close_utc>=? AND observed<=?',(*key,now-120*86400,now)):
         data.setdefault(row['symbol'],{})[row['close_utc']]=row['value']
     ext={}
-    for row in db.execute('SELECT series,close_utc,value FROM strategy_external WHERE close_utc>=? AND observed<=?',(now-45*86400,now)):
+    for row in db.execute('SELECT series,close_utc,value FROM strategy_external WHERE close_utc>=? AND observed<=?',(now-120*86400,now)):
         ext.setdefault(row['series'],{})[row['close_utc']]=row['value']
     for row in db.execute("SELECT * FROM strategy_external_forecasts WHERE account=? AND server=? AND status='pending'",key).fetchall():
         due=row['bar']+row['horizon']*3600
         values=data.get(row['symbol'],{})
         if due in values:
             actual=math.log(values[due]/row['base_price'])*10000
-            db.execute("UPDATE strategy_external_forecasts SET actual=?,observed=?,status='observed' WHERE account=? AND server=? AND symbol=? AND bar=? AND horizon=?",(actual,now,*key,row['symbol'],row['bar'],row['horizon']))
+            db.execute("UPDATE strategy_external_forecasts SET actual=?,observed=?,status='observed' WHERE account=? AND server=? AND symbol=? AND bar=? AND horizon=? AND family=?",(actual,now,*key,row['symbol'],row['bar'],row['horizon'],row['family']))
         elif now>due+7200:
-            db.execute("UPDATE strategy_external_forecasts SET observed=?,status='missing' WHERE account=? AND server=? AND symbol=? AND bar=? AND horizon=?",(now,*key,row['symbol'],row['bar'],row['horizon']))
+            db.execute("UPDATE strategy_external_forecasts SET observed=?,status='missing' WHERE account=? AND server=? AND symbol=? AND bar=? AND horizon=? AND family=?",(now,*key,row['symbol'],row['bar'],row['horizon'],row['family']))
     out=[]
-    if not ext:return out
     for s,(t,_,v) in closes.items():
         values=data.get(s,{})
         if not values or max(values)!=t or not 0<=now-t<=WINDOW:continue
-        for h in HORIZONS:
-            m=dict(forecast(s,{s:values,**ext},h),family='EXTERNAL_UTC')
-            out.append(m)
-            if m['usable']:
-                db.execute('INSERT OR IGNORE INTO strategy_external_forecasts(account,server,symbol,bar,horizon,issued,base_price,predicted,detail) VALUES(?,?,?,?,?,?,?,?,?)',(*key,s,t,h,now,v,m['predicted_bp'],json.dumps(m,allow_nan=False)))
+        for family,other in (('PROSPECTIVE_FX_UTC',{k:v for k,v in data.items() if k!=s}),('EXTERNAL_UTC',ext)):
+            if not other:continue
+            for h in HORIZONS:
+                m=dict(forecast(s,{s:values,**other},h),family=family,close_utc=t)
+                out.append(m)
+                if 'predicted_bp' in m:
+                    db.execute('INSERT OR IGNORE INTO strategy_external_forecasts(account,server,symbol,bar,horizon,family,issued,base_price,predicted,detail) VALUES(?,?,?,?,?,?,?,?,?,?)',(*key,s,t,h,family,now,v,m['predicted_bp'],json.dumps(m,allow_nan=False)))
     return out
 
 def summary(db,key):

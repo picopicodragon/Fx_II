@@ -4,6 +4,7 @@ All numerical thresholds are research hypotheses, not validated trading signals.
 """
 import json,math,time,statistics
 from datetime import datetime
+from dataclasses import replace
 from .official_swap import JST
 from .manual_swap import identity,current,DAILY_BASES,cash
 from .execution_plan import Limits,research_plan,TRIAL_CONFIDENCE,TRIAL_RISK
@@ -64,7 +65,7 @@ def forecast(symbol,history,hours):
         if name==symbol or max(other)!=last or last-3600 not in other:continue
         rows=[(t,logret(other[t-3600],other[t]),logret(target[t],target[t+delta]))
               for t in sorted(target) if t+delta<=last and t in other and t-3600 in other and t+delta in target
-              and run[t]>hours]
+              and (hours>4 or run[t]>hours)]
         if len(rows)<80:continue
         cut=rows[int(len(rows)*.7)][0]
         train=[r for r in rows if r[0]+delta<cut];test=[r for r in rows if r[0]>=cut]
@@ -118,7 +119,7 @@ def hypothesis(strategy,side,p,ctx,model):
     sign=1 if side=='BUY' else -1
     h,m=p['frames']['H1'],p['frames']['H4'];fast=p['frames']['M15']
     a=h['atr'];atr_ratio=max(h['atr_ratio'],m['atr_ratio'])
-    if not math.isfinite(a) or a<=0 or atr_ratio>1.5:raise ValueError('High/invalid volatility')
+    if not math.isfinite(a) or a<=0 or not math.isfinite(atr_ratio):raise ValueError('Invalid volatility')
     f,t=(ctx.get(k,{}) for k in ('fundamental','technical'))
     opposing='SELL' if side=='BUY' else 'BUY'
     strong_adverse=any(v['adx']>=25 and sign*(v['ema20']-v['ema50'])<0 for v in (h,m))
@@ -127,6 +128,7 @@ def hypothesis(strategy,side,p,ctx,model):
         if f.get('direction')!=side or t.get('direction')!=side or not aligned:raise ValueError('AI/EMA direction not aligned')
         return None
     # Independent numerical hypotheses, not relaxation of the broker dispatch gate.
+    if atr_ratio>1.5:raise ValueError('High volatility')
     if strong_adverse:raise ValueError('Strong adverse trend')
     if any(v.get('direction')=='UNKNOWN' or v.get('risk_flags') for v in (f,t)):raise ValueError('AI context has unresolved risk or action-only signal')
     if f.get('direction')==opposing and f.get('confidence',0)>=.65:raise ValueError('Opposing macro direction')
@@ -152,7 +154,10 @@ def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limit
         move=hypothesis(strategy,side,p,ctx,model)
         h=p['frames']['H1'];sign=1 if side=='BUY' else -1
         conf=min(ctx['fundamental']['confidence'],ctx['technical']['confidence']) if strategy=='A_TREND' else None
-        advisory=ctx['technical']['leverage'] if strategy=='A_TREND' else 1
+        advisory=ctx['technical']['leverage'] if strategy=='A_TREND' else 2
+        h4=p['frames']['H4']
+        dynamic=(1 if symbol=='MXNJPY' else 2) if max(h['atr_ratio'],h4['atr_ratio'])>1.5 else (2 if symbol=='MXNJPY' else 3)
+        limits=replace(limits,leverage_cap=min(limits.leverage_cap,dynamic))
         if strategy=='A_TREND' and conf<max(TRIAL_CONFIDENCE,settings.min_confidence):raise ValueError('AI confidence insufficient')
         r=research_plan(c,limits,side,h['atr'],advisory,'open',spread_cap_pips=min(2.5,settings.max_spread_pips))
         days=settings.swing_days
@@ -163,7 +168,9 @@ def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limit
         daily=cash(reference,symbol,side,r['lots'],c.size,primary)
         swap=daily*credits
         if strategy=='A_TREND':fx=scenario(c,dict(r,equity=limits.equity),side,conf,swap,days)['fx_scenario_jpy']
-        else:fx=(sign*move-(c.ask-c.bid))*c.size*r['lots']*c.quote_to_jpy
+        else:
+            if strategy in ('B_LEAD','C_REVERSAL'):move+=h['close']-(c.ask+c.bid)/2
+            fx=(sign*move-(c.ask-c.bid))*c.size*r['lots']*c.quote_to_jpy
         if strategy=='D_CARRY' and daily<=0:raise ValueError('Positive carry required')
         # Positive swap is halved for the D adverse-move eligibility test.
         # Negative carry always charged in full; no ranking multiplier in net.
@@ -173,7 +180,8 @@ def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limit
         downside=max(0,-daily)*max(1,credits)
         if r['planned_loss_jpy']+downside>limits.equity*min(limits.risk_cap,TRIAL_RISK[symbol])+1e-8:raise ValueError('Combined risk exceeds limit')
         return dict(base,eligible=True,bar=h['t'],plan=r,net_jpy=net,fx_jpy=fx,swap_jpy=swap,score_jpy=score,
-                    daily_swap=daily,hours=hours,reference=reference,stress_jpy=stress,confidence_proxy=conf,settlement_verified=False)
+                    daily_swap=daily,hours=hours,reference=reference,stress_jpy=stress,confidence_proxy=conf,settlement_verified=False,
+                    prediction=model if strategy=='B_LEAD' else None)
     except (ValueError,KeyError,TypeError,ArithmeticError) as ex:return dict(base,reason=str(ex))
 
 def settle_forecasts(db,key,history,now):
@@ -187,6 +195,35 @@ def settle_forecasts(db,key,history,now):
             db.execute("UPDATE strategy_forecasts SET observed=?,status='missing' WHERE account=? AND server=? AND symbol=? AND bar=? AND horizon=?",
                        (now,*key,row['symbol'],row['bar'],row['horizon']))
 
+def mark_book(db,bkey,book,marks,mode,now,day):
+    capital=book['capital']
+    openrow=db.execute('SELECT * FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND closed IS NULL',bkey).fetchone()
+    floating=0;mark_available=True
+    if openrow:
+        q=marks.get(openrow['symbol'])
+        try:
+            if not q:raise ValueError('Mark missing')
+            q.validate()
+            if not math.isclose(q.size,openrow['size']):raise ValueError('Contract changed')
+            sign=1 if openrow['side']=='BUY' else -1;price=q.bid if sign>0 else q.ask
+            floating=sign*(price-openrow['entry'])*q.size*openrow['lots']*q.quote_to_jpy
+            reason='SL' if sign*(price-openrow['sl'])<=0 else 'TP' if sign*(price-openrow['tp'])>=0 else 'TIME' if now>=openrow['deadline'] else None
+            if reason and mode in ('open','closing','reopen'):
+                # Counterfactual full elapsed days, not broker rollover days.
+                swap=openrow['daily_swap']*max(0,int((now-openrow['opened'])//86400))
+                db.execute('UPDATE strategy_trades SET closed=?,exit=?,pnl=?,hypothetical_swap=?,reason=? WHERE id=?',
+                           (now,price,floating,swap,reason,openrow['id']))
+                openrow=None;floating=0
+        except (ValueError,KeyError,TypeError,ArithmeticError):mark_available=False
+    realized=db.execute('SELECT COALESCE(SUM(pnl),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND closed IS NOT NULL',bkey).fetchone()[0]
+    equity=capital+realized+floating
+    daily=book['daily'] if book and book['day']==day else equity
+    high=max(book['high'] if book else capital,equity)
+    if book and mark_available:
+        dd=100*max(0,1-equity/high) if high>0 else 100
+        db.execute('UPDATE strategy_books SET day=?,daily=?,high=?,max_dd=MAX(max_dd,?) WHERE account=? AND server=? AND strategy=?',(day,daily,high,dd,*bkey))
+    return openrow,mark_available,equity,daily,high
+
 def tick(engine,primary,pairs,state,settings,mode,now=None):
     now=time.time() if now is None else now
     try:account=identity(primary)
@@ -195,11 +232,27 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
     enabled=store.get('strategy_research_enabled_v1')=='true'
     with store.connect() as db:
         last=db.execute('SELECT at FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
-    if last and 0<=now-last['at']<INTERVAL:return
+    if last and 0<=now-last['at']<INTERVAL:
+        # Keep exit monitoring at the existing engine cadence, independent of model recomputation.
+        with store.connect() as db:
+            opened=db.execute('SELECT 1 FROM strategy_trades WHERE account=? AND server=? AND closed IS NULL',key).fetchone()
+        if opened:
+            marks,_=feeds(engine,primary)
+            day=datetime.fromtimestamp(now,JST).date().isoformat()
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                for book in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=?',key).fetchall():
+                    mark_book(db,(*key,book['strategy']),book,marks,mode,now,day)
+        return
     marks,contracts=feeds(engine,primary)
     # No entries or model observations on closed/stale markets.
     hist,closes=evidence(engine,primary,pairs,now) if mode=='open' else ({},{})
-    models=[dict(forecast(s,hist,h),family='MT4_FX') for s in hist for h in HORIZONS]
+    models=[]
+    for s in hist:
+        for h in HORIZONS:
+            m=dict(forecast(s,hist,h),family='MT4_FX',close_utc=closes[s][0])
+            if now-closes[s][0]>300:m.update(usable=False,reason='Forecast origin older than five minutes')
+            models.append(m)
     lookup={(v['symbol'],v['horizon']):v for v in models}
     ref=current(store,primary,now)
     contexts={}
@@ -219,7 +272,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                 if model['usable'] and not lookup.get(k,{}).get('usable'):lookup[k]=model
             settle_forecasts(db,key,hist,now)
             for m in models:
-                if m['usable']:
+                if 'predicted_bp' in m and 0<=now-m['close_utc']<=300:
                     db.execute('INSERT OR IGNORE INTO strategy_forecasts(account,server,symbol,bar,horizon,issued,base_price,predicted,detail) VALUES(?,?,?,?,?,?,?,?,?)',
                                (*key,m['symbol'],m['bar'],m['horizon'],now,hist[m['symbol']][m['bar']],m['predicted_bp'],json.dumps(m,allow_nan=False)))
         else:external=[]
@@ -231,31 +284,8 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                            (*bkey,settings.virtual_capital_jpy,now,day,settings.virtual_capital_jpy,settings.virtual_capital_jpy))
                 book=db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? AND strategy=?',bkey).fetchone()
             capital=book['capital'] if book else settings.virtual_capital_jpy
-            openrow=db.execute('SELECT * FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND closed IS NULL',bkey).fetchone()
-            floating=0;mark_available=True
-            if openrow:
-                q=marks.get(openrow['symbol'])
-                try:
-                    if not q:raise ValueError('Mark missing')
-                    q.validate()
-                    if not math.isclose(q.size,openrow['size']):raise ValueError('Contract changed')
-                    sign=1 if openrow['side']=='BUY' else -1;price=q.bid if sign>0 else q.ask
-                    floating=sign*(price-openrow['entry'])*q.size*openrow['lots']*q.quote_to_jpy
-                    reason='SL' if sign*(price-openrow['sl'])<=0 else 'TP' if sign*(price-openrow['tp'])>=0 else 'TIME' if now>=openrow['deadline'] else None
-                    if reason and mode in ('open','closing','reopen'):
-                        # Counterfactual full elapsed days, not broker rollover days.
-                        swap=openrow['daily_swap']*max(0,int((now-openrow['opened'])//86400))
-                        db.execute('UPDATE strategy_trades SET closed=?,exit=?,pnl=?,hypothetical_swap=?,reason=? WHERE id=?',
-                                   (now,price,floating,swap,reason,openrow['id']))
-                        openrow=None;floating=0
-                except (ValueError,KeyError,TypeError,ArithmeticError):mark_available=False
-            realized=db.execute('SELECT COALESCE(SUM(pnl),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND closed IS NOT NULL',bkey).fetchone()[0]
-            equity=capital+realized+floating
-            daily=book['daily'] if book and book['day']==day else equity
-            high=max(book['high'] if book else capital,equity)
-            if book and mark_available:
-                dd=100*max(0,1-equity/high) if high>0 else 100
-                db.execute('UPDATE strategy_books SET day=?,daily=?,high=?,max_dd=MAX(max_dd,?) WHERE account=? AND server=? AND strategy=?',(day,daily,high,dd,*bkey))
+            if book:openrow,mark_available,equity,daily,high=mark_book(db,bkey,book,marks,mode,now,day)
+            else:openrow=None;mark_available=True;equity=daily=high=capital
             last_trade=db.execute('SELECT MAX(opened) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',bkey).fetchone()[0]
             limits=Limits(equity,primary['free_margin'],equity,daily,high,minutes_since_trade=(now-last_trade)/60 if last_trade else 1440,
                           leverage_cap=min(settings.portfolio_leverage_cap,3),risk_cap=settings.risk_per_trade_pct/100)
@@ -275,11 +305,14 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                 if eligible:
                     x=max(eligible,key=lambda v:(v['score_jpy'],v['symbol'],v['side']));c=contracts[x['symbol']];r=x['plan']
                     db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                               (*bkey,x['symbol'],x['side'],x['bar'],now,now+x['hours']*3600,c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(x,allow_nan=False)))
+                               (*bkey,x['symbol'],x['side'],x['bar'],now,(x['prediction']['close_utc']+3600 if x['prediction'] else now+x['hours']*3600),c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(x,allow_nan=False)))
             candidates.extend(local)
+        if mode=='open' and hist:
+            hour=int(now//3600)*3600
+            db.execute('INSERT OR IGNORE INTO strategy_evaluations VALUES(?,?,?,?,?)',(*key,hour,now,json.dumps(dict(candidates=candidates,directions=contexts),allow_nan=False)))
         # Persist latest complete candidate set; books/trades/forecasts keep longitudinal history.
         db.execute('INSERT INTO strategy_cycles VALUES(?,?,?,?) ON CONFLICT(account,server) DO UPDATE SET at=excluded.at,data=excluded.data',
-                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts),allow_nan=False)))
+                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts,positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
 
 def report(store,primary):
     out=dict(enabled=store.get('strategy_research_enabled_v1')=='true',execution_enabled=False,books=[],forecasts=[],latest=None,external_status='not_connected')
@@ -289,6 +322,7 @@ def report(store,primary):
         from .strategy_external import summary as external_summary
         out['external']=external_summary(db,key)
         out['external_status']='prospective_inputs_only'
+        out['evaluation_hours']=db.execute('SELECT COUNT(*) FROM strategy_evaluations WHERE account=? AND server=?',key).fetchone()[0]
         cycle=db.execute('SELECT data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
         if cycle:out['latest']=json.loads(cycle['data'])
         for b in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? ORDER BY strategy',key):
