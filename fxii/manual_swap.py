@@ -6,6 +6,7 @@ import json, re, time
 from datetime import datetime,timedelta
 from decimal import Decimal
 from .official_swap import JST
+from .market import NY
 from .settlement_audit import settlement_scenario
 from .demo_rank import scenario
 
@@ -22,6 +23,21 @@ def identity(q):
 
 def day(now):
     return datetime.fromtimestamp(now,JST).date().isoformat()
+
+def next_rollover(now):
+    """Next nominal Rakuten MT4 rollover cutoff, including closed days.
+
+    Tokyo morning corresponds to the preceding New York afternoon.
+    Evaluate DST for the candidate cutoff itself, not the registration date.
+    Do not extend a reference across weekends, holidays, or special sessions.
+    """
+    d=datetime.fromtimestamp(now,JST)
+    for offset in (0,1):
+        date=d.date()+timedelta(days=offset)
+        winter=datetime(date.year,date.month,date.day,7,tzinfo=JST)
+        cutoff=winter-timedelta(hours=1) if winter.astimezone(NY).dst() else winter
+        if now<cutoff.timestamp():return cutoff.timestamp()
+    raise ValueError('Unable to determine next rollover')
 
 def validate(body,now):
     if not isinstance(body,dict) or set(body)!= {'date','basis','pairs'} or body['date']!=day(now) or body['basis'] not in BASES:
@@ -54,13 +70,32 @@ def register(store,primary,body,now=None):
         db.execute('INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(KEY,saved))
     return value
 
-def current(store,primary,now=None):
+def active_record(store,now):
+    """Validate original registration, never re-date it at midnight."""
+    try:
+        saved=json.loads(store.get(KEY,'{}'))
+        at=saved['registered_at']
+        if type(at) not in (float,int) or not 0<=now-at:return None
+        # Derive expiry from original registration even for pre-upgrade records.
+        # No re-registration, renewal or change to the stored history date.
+        expires=next_rollover(at)
+        if now>=expires:return None
+        return dict(account=saved['account'],value=validate(saved['value'],at),expires_at=expires)
+    except (ValueError,TypeError,KeyError,ArithmeticError,OSError):return None
+
+def current_record(store,primary,now=None):
     now=time.time() if now is None else now
     try:
-        account=identity(primary); saved=json.loads(store.get(KEY,'{}'))
-        if saved['account']!=account or not 0<=now-saved['registered_at']<=86400:return None
-        return validate(saved['value'],now)
+        account=identity(primary); saved=active_record(store,now)
+        return saved if saved and saved['account']==account else None
     except (ValueError,TypeError,KeyError,ArithmeticError):return None
+
+def current(store,primary,now=None):
+    saved=current_record(store,primary,now)
+    return saved['value'] if saved else None
+
+def expiry_jst(record):
+    return datetime.fromtimestamp(record['expires_at'],JST).isoformat() if record else None
 
 def required(store,primary,now=None):
     ref=current(store,primary,now)
@@ -70,8 +105,10 @@ def required(store,primary,now=None):
 
 def history_view(store,primary,now=None):
     now=time.time() if now is None else now
-    active=current(store,primary,now)
+    saved=current_record(store,primary,now)
+    active=saved['value'] if saved else None
     out=dict(reference=active,previous=None,draft=None,history_days=0,averages={},changes={},
+             expires_at_jst=expiry_jst(saved),next_rollover_jst=datetime.fromtimestamp(next_rollover(now),JST).isoformat(),
              current_date=day(now),eligible=bool(active and active['basis'] in DAILY_BASES),
              settlement_verified=False,execution_enabled=False)
     try:account=identity(primary)
@@ -95,7 +132,8 @@ def history_view(store,primary,now=None):
                 if latest['date']>today.isoformat():latest=None
         except (ValueError,KeyError,TypeError,ArithmeticError):pass
     out['draft']=active or latest
-    previous=next((v for d,v in by_day.items() if d<today.isoformat()),None)
+    comparison_date=active['date'] if active else today.isoformat()
+    previous=next((v for d,v in by_day.items() if d<comparison_date),None)
     out['previous']=previous
     out['history_days']=sum(d>=cutoff for d in by_day)
     if active and previous and active['basis'] in DAILY_BASES and previous['basis'] in DAILY_BASES:

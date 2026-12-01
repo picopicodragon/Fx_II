@@ -104,6 +104,17 @@ def tick(engine,primary,pairs,state,settings,mode):
             transport.revoke(engine)
             engine.store.set('demo_block_v2','Rakuten JPY demo required')
             return
+        # Expiry also revokes consent during the scheduled rollover pause.
+        # Do not require a fresh quote during maintenance for this clock check.
+        from .manual_swap import active_record,DAILY_BASES
+        try:policy=json.loads(engine.store.get(KEY,'{}')).get('ranking_policy')
+        except (ValueError,TypeError,AttributeError):policy=None
+        if policy=='manual_swap_trial':
+            saved=active_record(engine.store,time.time())
+            if not saved or saved['value']['basis'] not in DAILY_BASES:
+                transport.revoke(engine)
+                engine.store.set('demo_block_v2','Manual swap reference expired or unavailable; register and re-arm')
+                return
         (engine.bridge.path/'demo_v040'/'arm.txt').unlink(missing_ok=True)
         engine.store.set('demo_block_v2','Scheduled market pause; no orders')
         return

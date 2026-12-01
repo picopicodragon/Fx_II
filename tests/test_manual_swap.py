@@ -16,7 +16,9 @@ def test_registration_and_expiry(system):
     assert m.register(store,q,body(),NOW)==body()
     assert m.current(store,q,NOW)==body()
     assert m.current(store,dict(q,account=q['account']+1),NOW) is None
-    assert m.current(store,q,NOW+7*3600) is None
+    assert m.current(store,q,NOW+7*3600)==body()
+    assert m.current(store,q,NOW+14*3600-1)==body()
+    assert m.current(store,q,NOW+14*3600) is None
     assert m.current(store,dict(q,demo=0),NOW) is None
 
 @pytest.mark.parametrize('bad',['NaN','1e5','1.5','10001',''])

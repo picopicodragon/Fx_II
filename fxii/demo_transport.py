@@ -26,10 +26,13 @@ def status(engine,primary):
     mode=engine.store.get('demo_mode_v1','off')
     try:policy=json.loads(engine.store.get('demo_arm_v2','{}')).get('ranking_policy','verified_carry') if mode=='auto' else None
     except (ValueError,TypeError,AttributeError):policy=None
-    from .manual_swap import current,DAILY_BASES
-    ref=current(engine.store,primary)
+    from .manual_swap import current_record,expiry_jst,DAILY_BASES,next_rollover,JST
+    from datetime import datetime
+    now=time.time()
+    saved=current_record(engine.store,primary,now)
+    ref=saved['value'] if saved else None
     manual_ready=bool(ref and ref['basis'] in DAILY_BASES)
-    return dict(manual_swap_ready=manual_ready,manual_swap_date=ref['date'] if ref else None,manual_swap_basis=ref['basis'] if ref else None,ranking_policy=policy,mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and (policy!='manual_swap_trial' or manual_ready) and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')==EXECUTOR_VERSION and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''),ranking=json.loads(engine.store.get('demo_rank_v1','{}')),required_version=EXECUTOR_VERSION)
+    return dict(manual_swap_expires_at_jst=expiry_jst(saved),manual_swap_next_rollover_jst=datetime.fromtimestamp(next_rollover(now),JST).isoformat(),manual_swap_ready=manual_ready,manual_swap_date=ref['date'] if ref else None,manual_swap_basis=ref['basis'] if ref else None,ranking_policy=policy,mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and (policy!='manual_swap_trial' or manual_ready) and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')==EXECUTOR_VERSION and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''),ranking=json.loads(engine.store.get('demo_rank_v1','{}')),required_version=EXECUTOR_VERSION)
 
 def stop(engine):
     engine.store.set('paper_enabled_v1','false')
@@ -88,15 +91,19 @@ def submit(engine,primary,symbol,action,payload,decision_id=None):
     if e['version']!=EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor not enabled')
     if symbol not in SYMBOLS or action not in ('OPEN','CLOSE'):raise ValueError('Invalid action')
     if action=='OPEN' and e['orders']!=0:raise ValueError('Flat account required')
+    manual_expiry=None
     if action=='OPEN':
         policy=json.loads(engine.store.get('demo_arm_v2','{}')).get('ranking_policy','verified_carry')
         ranking=payload.get('ranking',{})
         if policy=='manual_swap_trial' or ranking.get('ranking_policy')=='manual_swap_trial':
-            from .manual_swap import required
-            if policy!='manual_swap_trial' or ranking.get('ranking_policy')!=policy or ranking.get('operator_reference')!=required(engine.store,primary):
+            from .manual_swap import current_record,DAILY_BASES
+            saved=current_record(engine.store,primary)
+            if policy!='manual_swap_trial' or ranking.get('ranking_policy')!=policy or not saved or saved['value']['basis'] not in DAILY_BASES or ranking.get('operator_reference')!=saved['value']:
                 raise ValueError('Manual swap dispatch reference mismatch')
+            manual_expiry=saved['expires_at']
     if action=='CLOSE' and e['orders']!=1:raise ValueError('Single owned position required')
     now=time.time();account=primary['account'];root=engine.bridge.path/'demo_v040'
+    if manual_expiry is not None and now+15>=manual_expiry:raise ValueError('Manual swap reference expires within order lease')
     secret=engine.bridge.token()
     if len(secret)!=64 or any(c not in '0123456789abcdefABCDEF' for c in secret):raise ValueError('Invalid token')
     with engine.store.connect() as db:
