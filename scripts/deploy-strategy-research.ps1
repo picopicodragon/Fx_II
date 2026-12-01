@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Root,
     [Parameter(Mandatory=$true)][string]$Expected,
-    [switch]$StartPaper
+    [switch]$StartPaper,
+    [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'
 $env:GIT_PAGER = 'cat'
@@ -47,7 +48,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -ne '210b48904205263891748b6abd61aa8b106c326a') { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -ne '9705bc874cc915d6ef9bb34a11c85c7a1e1af222') { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -76,7 +77,7 @@ try {
     Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
-    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py
+    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py
     Check-Exit 'Research tests failed'
     & $python -m pytest -q
     Check-Exit 'Full regression failed'
@@ -107,6 +108,8 @@ from fxii.bridge import Bridge
 from fxii.multi_engine import MultiEngine, get_state
 from fxii.market import market_state
 from fxii.strategy_research import tick, report
+from fxii.research_quotes import feeds
+from collections import Counter
 from fxii.dispatch_envelope import envelope,wire_limits
 from fxii.execution_plan import Contract
 src=home()/'fxii.sqlite3'
@@ -124,6 +127,10 @@ engine=MultiEngine(store,Bridge())
 primary,pairs=engine.collect()
 if not primary:raise SystemExit('Fresh MT4 demo data unavailable')
 now=time.time()
+# Force a new evaluation only in the copied DB, rather than reusing a previous cycle.
+with store.connect() as db:
+    db.execute('DELETE FROM strategy_cycles WHERE account=? AND server=?',(primary['account'],primary['server']))
+marks,contracts=feeds(engine,primary)
 tick(engine,primary,pairs,get_state(store),load_settings(),market_state(store,now),now)
 x=report(store,primary)
 with store.connect() as db:
@@ -141,12 +148,21 @@ for n in (-5,-1,0,1,5):
 print(json.dumps(dict(historical_replay=True,nominal_loss=p['loss'],wire_loss=loss,nominal_notional=p['notional'],wire_notional=gross,execution_enabled=False)))
 assert not x['execution_enabled'] and len(x['books'])==4
 assert len(x['latest']['candidates'])==32
+assert x['latest']['paper_margin_model']==dict(rate=.05,broker_verified=False,account_free_margin_used=False)
+assert not any(v['reason']=='Market / fresh closed-bar data unavailable' for v in x['latest']['candidates'] if 'reason' in v)
+print(json.dumps(dict(paper_margin_model=x['latest']['paper_margin_model'],paper_quote_symbols=sorted(marks),paper_contract_symbols=sorted(contracts),broker_positions=x['latest']['positions'],excluded_reasons=dict(Counter(v.get('reason','eligible') for v in x['latest']['candidates']))),indent=2))
 print(json.dumps(dict(read_only_production=True,execution_enabled=False,market=x['latest']['market'],books=len(x['books']),candidates=len(x['latest']['candidates']),eligible=sum(v['eligible'] for v in x['latest']['candidates']),models=len(x['latest']['models']),usable_models=sum(v['usable'] for v in x['latest']['models']),pair_ready={s:p.get('ready',False) for s,p in pairs.items()}),indent=2))
 '@
     $probe | & $python - $stage
     Check-Exit 'Live read-only probe failed; production unchanged'
 } finally { Restore-Env $saved; Set-Location $Root }
 Write-Host 'LIVE RESEARCH PROBE PASS'
+if ($ValidateOnly) {
+    if ((Get-Revision 'HEAD') -ne $current) { throw 'Installed version changed during validation' }
+    Write-Host 'VALIDATION ONLY COMPLETE: production unchanged; no orders; no restart'
+    Write-Host "Validation directory: $stage"
+    return
+}
 
 Write-Host "`n=== 4. SAFE STOP PREFLIGHT ==="
 $headers = @{'X-FXII-Token'=(Get-Token)}
