@@ -73,6 +73,19 @@ def plan(c,l,side,atr,advisory,confidence,fund_side,decision_age,fund_age,market
     if type(l.positions)!=int or type(l.symbol_positions)!=int or min(l.positions,l.symbol_positions)<0:raise ValueError("Invalid position counts")
     if demo is not True or margin_verified is not True or consistent is not True or market!="open":raise ValueError("Execution prerequisite missing")
     if side not in ("BUY","SELL") or side!=fund_side or type(confidence) not in (int,float) or not confidence_floor<=confidence<=1 or max(decision_age,fund_age)>7200:raise ValueError("Decision rejected")
+    return _size_plan(c,l,side,atr,advisory,spread_cap_pips,risk_table,cap_table)
+
+def research_plan(c,l,side,atr,advisory,market,*,spread_cap_pips=2.5):
+    """Paper-only numerical sizing. Does not assert AI agreement or confidence."""
+    c.validate()
+    if market!='open' or side not in ('BUY','SELL'):raise ValueError('Research market or direction unavailable')
+    for n in (l.equity,l.actual_free,l.virtual_free,l.daily_start,l.high_water,l.leverage_cap,l.risk_cap,l.currency_cap,atr,spread_cap_pips):positive(n)
+    for n in (l.gross,l.stop_risk,l.minutes_since_trade,l.currency_gross):nonnegative(n)
+    if type(l.positions)!=int or type(l.symbol_positions)!=int or min(l.positions,l.symbol_positions)<0:raise ValueError('Invalid position counts')
+    if l.positions:raise ValueError('One position per research book')
+    return _size_plan(c,l,side,atr,advisory,spread_cap_pips,TRIAL_RISK,TRIAL_CAPS)
+
+def _size_plan(c,l,side,atr,advisory,spread_cap_pips,risk_table,cap_table):
     if l.equity<=l.daily_start*.97 or l.equity<=l.high_water*.92:raise ValueError("Loss limit")
     if l.positions>=3 or l.symbol_positions or l.minutes_since_trade<180:raise ValueError("Position or cooldown limit")
     positive(advisory)

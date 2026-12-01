@@ -1,0 +1,284 @@
+"""Independent experimental strategies: never import order transport or publish a command.
+
+All numerical thresholds are research hypotheses, not validated trading signals.
+"""
+import json,math,time,statistics
+from datetime import datetime
+from .official_swap import JST
+from .manual_swap import identity,current,DAILY_BASES,cash
+from .execution_plan import Limits,research_plan,TRIAL_CONFIDENCE
+from .demo_rank import scenario,SWAP_WEIGHT
+from .comparison_runtime import feeds
+
+STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY')
+SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
+HORIZONS=(1,4,24,168)
+INTERVAL=60
+
+def ai_carry(store,primary,symbol,p,now):
+    """Use dated manual cash or unknown; never pass disputed MT4 raw cash to AI."""
+    ref=current(store,primary,now)
+    out=dict(verified=False,zero_unverified=True,settlement_verified=False,source='unavailable')
+    if not ref or ref['basis'] not in DAILY_BASES:return out
+    try:
+        size=p['quote']['contract_size']
+        buy,sell=(cash(ref,symbol,s,10000/size,size,primary) for s in ('BUY','SELL'))
+        return dict(verified=True,zero_unverified=False,settlement_verified=False,source='operator_reference',
+                    basis=ref['basis'],date=ref['date'],currency='JPY',buy_per_10000_day=buy,sell_per_10000_day=sell,
+                    buy_per_lot_day=buy*size/10000,sell_per_lot_day=sell*size/10000)
+    except (ValueError,KeyError,TypeError,ArithmeticError):return out
+
+def direction(signal):
+    return {'BUY':'BUY','SELL':'SELL','HOLD':'NEUTRAL','NEUTRAL':'NEUTRAL'}.get(signal,'UNKNOWN')
+
+def series(bars):
+    out={}
+    for b in bars:
+        t=b['t'];v=b['c']
+        if type(t)!=int or type(v) not in (float,int) or not math.isfinite(v) or v<=0 or t in out:raise ValueError('Invalid hourly bar')
+        out[t]=v
+    return out
+
+def logret(a,b):return math.log(b/a)
+
+def regression(rows):
+    xs=[r[1] for r in rows];ys=[r[2] for r in rows]
+    x=statistics.mean(xs);y=statistics.mean(ys)
+    var=sum((v-x)**2 for v in xs);vy=sum((v-y)**2 for v in ys)
+    if var<1e-16 or vy<1e-16:raise ValueError('Constant return series')
+    cov=sum((a-x)*(b-y) for a,b in zip(xs,ys))
+    slope=cov/var
+    return y-slope*x,slope,abs(cov/math.sqrt(var*vy))
+
+def forecast(symbol,history,hours):
+    """Train-only predictor selection, chronological purged holdout, no current-bar label.
+    Broker H1 clocks are shared and exact matching bars only. No weekend interpolation.
+    """
+    target=history[symbol];last=max(target);delta=hours*3600
+    base=dict(symbol=symbol,horizon=hours,bar=last,usable=False)
+    choices=[]
+    for name,other in history.items():
+        if name==symbol or max(other)!=last or last-3600 not in other:continue
+        rows=[(t,logret(other[t-3600],other[t]),logret(target[t],target[t+delta]))
+              for t in sorted(target) if t+delta<=last and t in other and t-3600 in other and t+delta in target
+              and all(t+k*3600 in target for k in range(hours+1))]
+        if len(rows)<80:continue
+        cut=rows[int(len(rows)*.7)][0]
+        train=[r for r in rows if r[0]+delta<cut];test=[r for r in rows if r[0]>=cut]
+        if len(train)<50 or len(test)<20:continue
+        try:a,b,strength=regression(train)
+        except ValueError:continue
+        choices.append((strength,name,a,b,train,test))
+    if not choices:return dict(base,reason='Insufficient aligned/purged history')
+    strength,name,a,b,train,test=max(choices,key=lambda v:(v[0],v[1]))
+    guesses=[a+b*r[1] for r in test]
+    mae=statistics.mean(abs(g-r[2]) for g,r in zip(guesses,test))
+    baseline=statistics.mean(abs(r[2]) for r in test)
+    hit=statistics.mean(float(g*r[2]>0) for g,r in zip(guesses,test))
+    other=history[name];pred=a+b*logret(other[last-3600],other[last])
+    # These gates are fixed research hypotheses. No p-value or calibrated probability.
+    usable=baseline>0 and mae<baseline*.95 and hit>=.55 and strength>=.15 and abs(pred)<=.05
+    return dict(base,predictor=name,train_count=len(train),test_count=len(test),train_abs_corr=strength,
+                holdout_mae_bp=mae*10000,baseline_mae_bp=baseline*10000,holdout_hit=hit,
+                predicted_bp=pred*10000,usable=usable,reason='' if usable else 'Holdout gate not met')
+
+def evidence(engine,primary,pairs,now):
+    history={}
+    for symbol,b in engine.bridges().items():
+        try:
+            if symbol not in SYMBOLS or not pairs.get(symbol,{}).get('ready'):continue
+            q=b.snapshot();offset=b.clock_offset(primary['account'])
+            if not q or (q['account'],q['server'])!=(primary['account'],primary['server']) or offset not in (7200,10800):continue
+            if abs(q['epoch']-offset-now)>120 or q['quote_age_seconds']>120 or q['age_seconds']>35:continue
+            values=series(b.bars('H1'))
+            last=max(values)
+            if not 0<=now-(last+3600-offset)<=7200 or last!=pairs[symbol]['frames']['H1']['t']:continue
+            history[symbol]=values
+        except (ValueError,OSError,KeyError,TypeError,ArithmeticError):continue
+    return history
+
+def ai_context(store,primary,state,symbol,now):
+    x=state.get('pairs',{}).get(symbol,{})
+    result={}
+    for kind in ('fundamental','technical'):
+        d=x.get(kind) or {};row=store.latest_decision(kind if symbol=='USDJPY' else kind+':'+symbol)
+        if not row or not 0<=now-row['at']<=7200 or abs(row['at']-d.get('at',0))>30 or row['signal']!=d.get('signal') or row['confidence']!=d.get('confidence'):raise ValueError('AI observation stale or missing')
+        meta=json.loads(row['metadata'])
+        if meta.get('account')!=primary['account'] or meta.get('mode')!='observation' or meta.get('symbol')!=symbol:raise ValueError('AI provenance mismatch')
+        result[kind]=dict(direction=direction(row['signal']),confidence=row['confidence'],leverage=meta.get('suggested_leverage'),risk_flags=meta.get('risk_flags',[]))
+    return result
+
+def hypothesis(strategy,side,p,ctx,model):
+    sign=1 if side=='BUY' else -1
+    h,m=p['frames']['H1'],p['frames']['H4'];fast=p['frames']['M15']
+    a=h['atr'];atr_ratio=max(h['atr_ratio'],m['atr_ratio'])
+    if not math.isfinite(a) or a<=0 or atr_ratio>1.5:raise ValueError('High/invalid volatility')
+    f,t=(ctx.get(k,{}) for k in ('fundamental','technical'))
+    opposing='SELL' if side=='BUY' else 'BUY'
+    strong_adverse=any(v['adx']>=25 and sign*(v['ema20']-v['ema50'])<0 for v in (h,m))
+    aligned=all(sign*(v['ema20']-v['ema50'])>0 for v in (h,m))
+    if strategy=='A_TREND':
+        if f.get('direction')!=side or t.get('direction')!=side or not aligned:raise ValueError('AI/EMA direction not aligned')
+        return None
+    # Independent numerical hypotheses, not relaxation of the broker dispatch gate.
+    if strong_adverse:raise ValueError('Strong adverse trend')
+    if f.get('direction')==opposing and f.get('confidence',0)>=.65:raise ValueError('Opposing macro direction')
+    if strategy=='B_LEAD':
+        if not model or not model.get('usable') or sign*model['predicted_bp']<=0:raise ValueError('No validated-direction lead hypothesis')
+        return math.expm1(model['predicted_bp']/10000)*h['close']
+    if strategy=='C_REVERSAL':
+        extreme=(h['rsi']<=35 and h['close']<=h['bb_lower']) if sign>0 else (h['rsi']>=65 and h['close']>=h['bb_upper'])
+        turn=sign*fast['change_pct']>0 and sign*(fast['macd']-fast['macd_signal'])>0
+        if not extreme or not turn:raise ValueError('No overshoot and reversal confirmation')
+        # Partial reversion to middle band, capped at one H1 ATR.
+        return sign*min(a,abs(h['bb_middle']-h['close'])*.5)
+    if strategy=='D_CARRY':
+        if max(h['adx'],m['adx'])>=25 or abs(h['ema20']-h['ema50'])>a:raise ValueError('Not a quiet/range market')
+        # Stress scenario: adverse H1 ATR quarter; no claim about probability.
+        return -sign*.25*a
+    raise ValueError('Unknown strategy')
+
+def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limits,now):
+    base=dict(strategy=strategy,symbol=symbol,side=side,eligible=False)
+    try:
+        if not reference or reference['basis'] not in DAILY_BASES:raise ValueError('Daily swap reference unavailable')
+        move=hypothesis(strategy,side,p,ctx,model)
+        h=p['frames']['H1'];sign=1 if side=='BUY' else -1
+        conf=min(ctx['fundamental']['confidence'],ctx['technical']['confidence']) if strategy=='A_TREND' else None
+        advisory=ctx['technical']['leverage'] if strategy=='A_TREND' else 1
+        if strategy=='A_TREND' and conf<max(TRIAL_CONFIDENCE,settings.min_confidence):raise ValueError('AI confidence insufficient')
+        r=research_plan(c,limits,side,h['atr'],advisory,'open',spread_cap_pips=min(2.5,settings.max_spread_pips))
+        days=settings.swing_days
+        # B uses 1h model; do not assign seven days of carry to that prediction.
+        # C uses a 24h target; A/D retain the configured swing horizon.
+        hours=1 if strategy=='B_LEAD' else 24 if strategy=='C_REVERSAL' else days*24
+        credits=hours//24
+        daily=cash(reference,symbol,side,r['lots'],c.size,primary)
+        swap=daily*credits
+        if strategy=='A_TREND':fx=scenario(c,dict(r,equity=limits.equity),side,conf,swap,days)['fx_scenario_jpy']
+        else:fx=(sign*move-(c.ask-c.bid))*c.size*r['lots']*c.quote_to_jpy
+        if strategy=='D_CARRY' and daily<=0:raise ValueError('Positive carry required')
+        # Positive swap is halved for the D adverse-move eligibility test.
+        # Negative carry always charged in full; no ranking multiplier in net.
+        stress=fx+(swap*.5 if strategy=='D_CARRY' and swap>0 else swap)
+        net=fx+swap;score=fx+SWAP_WEIGHT*swap
+        if stress<=0 or net<=0 or score<=0:raise ValueError('Nonpositive unweighted/stress scenario')
+        if r['planned_loss_jpy']+max(0,-swap)>limits.equity*limits.risk_cap+1e-8:raise ValueError('Combined risk exceeds limit')
+        return dict(base,eligible=True,bar=h['t'],plan=r,net_jpy=net,fx_jpy=fx,swap_jpy=swap,score_jpy=score,
+                    daily_swap=daily,hours=hours,reference=reference,stress_jpy=stress,confidence_proxy=conf,settlement_verified=False)
+    except (ValueError,KeyError,TypeError,ArithmeticError) as ex:return dict(base,reason=str(ex))
+
+def settle_forecasts(db,key,history,now):
+    for row in db.execute("SELECT * FROM strategy_forecasts WHERE account=? AND server=? AND status='pending'",key).fetchall():
+        values=history.get(row['symbol'],{});due=row['bar']+row['horizon']*3600
+        if due in values:
+            actual=logret(row['base_price'],values[due])*10000
+            db.execute("UPDATE strategy_forecasts SET actual=?,observed=?,status='observed' WHERE account=? AND server=? AND symbol=? AND bar=? AND horizon=?",
+                       (actual,now,*key,row['symbol'],row['bar'],row['horizon']))
+        elif values and max(values)>due+7200:
+            db.execute("UPDATE strategy_forecasts SET observed=?,status='missing' WHERE account=? AND server=? AND symbol=? AND bar=? AND horizon=?",
+                       (now,*key,row['symbol'],row['bar'],row['horizon']))
+
+def tick(engine,primary,pairs,state,settings,mode,now=None):
+    now=time.time() if now is None else now
+    try:account=identity(primary)
+    except (ValueError,KeyError,TypeError):return
+    key=(account,primary['server']);store=engine.store
+    enabled=store.get('strategy_research_enabled_v1')=='true'
+    with store.connect() as db:
+        last=db.execute('SELECT at FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
+    if last and 0<=now-last['at']<INTERVAL:return
+    marks,contracts=feeds(engine,primary)
+    # No entries or model observations on closed/stale markets.
+    hist=evidence(engine,primary,pairs,now) if mode=='open' else {}
+    models=[forecast(s,hist,h) for s in hist for h in HORIZONS]
+    lookup={(v['symbol'],v['horizon']):v for v in models}
+    ref=current(store,primary,now)
+    contexts={}
+    if (state.get('account'),state.get('server'))==key:
+        for s in SYMBOLS:
+            try:contexts[s]=ai_context(store,primary,state,s,now)
+            except (ValueError,KeyError,TypeError,ArithmeticError):pass
+    candidates=[]
+    day=datetime.fromtimestamp(now,JST).date().isoformat()
+    with store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if mode=='open':
+            settle_forecasts(db,key,hist,now)
+            for m in models:
+                if m['usable']:
+                    db.execute('INSERT OR IGNORE INTO strategy_forecasts(account,server,symbol,bar,horizon,issued,base_price,predicted,detail) VALUES(?,?,?,?,?,?,?,?,?)',
+                               (*key,m['symbol'],m['bar'],m['horizon'],now,hist[m['symbol']][m['bar']],m['predicted_bp'],json.dumps(m,allow_nan=False)))
+        for strategy in STRATEGIES:
+            bkey=(*key,strategy)
+            book=db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? AND strategy=?',bkey).fetchone()
+            if not book and enabled and settings.virtual_capital_jpy in (100000,150000):
+                db.execute('INSERT INTO strategy_books(account,server,strategy,capital,started,day,daily,high) VALUES(?,?,?,?,?,?,?,?)',
+                           (*bkey,settings.virtual_capital_jpy,now,day,settings.virtual_capital_jpy,settings.virtual_capital_jpy))
+                book=db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? AND strategy=?',bkey).fetchone()
+            capital=book['capital'] if book else settings.virtual_capital_jpy
+            openrow=db.execute('SELECT * FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND closed IS NULL',bkey).fetchone()
+            floating=0;mark_available=True
+            if openrow:
+                q=marks.get(openrow['symbol'])
+                try:
+                    if not q:raise ValueError('Mark missing')
+                    q.validate()
+                    if not math.isclose(q.size,openrow['size']):raise ValueError('Contract changed')
+                    sign=1 if openrow['side']=='BUY' else -1;price=q.bid if sign>0 else q.ask
+                    floating=sign*(price-openrow['entry'])*q.size*openrow['lots']*q.quote_to_jpy
+                    reason='SL' if sign*(price-openrow['sl'])<=0 else 'TP' if sign*(price-openrow['tp'])>=0 else 'TIME' if now>=openrow['deadline'] else None
+                    if reason and mode in ('open','closing','reopen'):
+                        # Counterfactual full elapsed days, not broker rollover days.
+                        swap=openrow['daily_swap']*max(0,int((now-openrow['opened'])//86400))
+                        db.execute('UPDATE strategy_trades SET closed=?,exit=?,pnl=?,hypothetical_swap=?,reason=? WHERE id=?',
+                                   (now,price,floating,swap,reason,openrow['id']))
+                        openrow=None;floating=0
+                except (ValueError,KeyError,TypeError,ArithmeticError):mark_available=False
+            realized=db.execute('SELECT COALESCE(SUM(pnl),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND closed IS NOT NULL',bkey).fetchone()[0]
+            equity=capital+realized+floating
+            daily=book['daily'] if book and book['day']==day else equity
+            high=max(book['high'] if book else capital,equity)
+            if book and mark_available:
+                dd=100*max(0,1-equity/high) if high>0 else 100
+                db.execute('UPDATE strategy_books SET day=?,daily=?,high=?,max_dd=MAX(max_dd,?) WHERE account=? AND server=? AND strategy=?',(day,daily,high,dd,*bkey))
+            last_trade=db.execute('SELECT MAX(opened) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',bkey).fetchone()[0]
+            limits=Limits(equity,primary['free_margin'],equity,daily,high,minutes_since_trade=(now-last_trade)/60 if last_trade else 1440,
+                          leverage_cap=min(settings.portfolio_leverage_cap,3),risk_cap=settings.risk_per_trade_pct/100)
+            local=[]
+            for s in SYMBOLS:
+                for side in ('BUY','SELL'):
+                    row=dict(strategy=strategy,symbol=s,side=side,eligible=False)
+                    if mode!='open' or s not in contracts or s not in hist:row['reason']='Market / fresh closed-bar data unavailable'
+                    elif s not in contexts:row['reason']='Fresh AI context unavailable'
+                    elif equity<=daily*(1-min(3,settings.daily_loss_limit_pct)/100) or equity<=high*(1-min(8,settings.max_drawdown_pct)/100):row['reason']='Book loss limit'
+                    else:row=evaluate(strategy,s,side,pairs[s],contracts[s],contexts[s],lookup.get((s,1)),ref,primary,settings,limits,now)
+                    if row['eligible'] and db.execute('SELECT 1 FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND symbol=? AND side=? AND bar=?',(*bkey,s,side,row['bar'])).fetchone():
+                        row.update(eligible=False,reason='Signal already simulated')
+                    local.append(row)
+            if enabled and book and not openrow and mark_available and mode=='open' and (not last_trade or now-last_trade>=max(180,settings.min_minutes_between_trades)*60):
+                eligible=[x for x in local if x['eligible']]
+                if eligible:
+                    x=max(eligible,key=lambda v:(v['score_jpy'],v['symbol'],v['side']));c=contracts[x['symbol']];r=x['plan']
+                    db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                               (*bkey,x['symbol'],x['side'],x['bar'],now,now+x['hours']*3600,c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(x,allow_nan=False)))
+            candidates.extend(local)
+        # Persist latest complete candidate set; books/trades/forecasts keep longitudinal history.
+        db.execute('INSERT INTO strategy_cycles VALUES(?,?,?,?) ON CONFLICT(account,server) DO UPDATE SET at=excluded.at,data=excluded.data',
+                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models,market=mode,directions=contexts),allow_nan=False)))
+
+def report(store,primary):
+    out=dict(enabled=store.get('strategy_research_enabled_v1')=='true',execution_enabled=False,books=[],forecasts=[],latest=None,external_status='not_connected')
+    try:key=(identity(primary),primary['server'])
+    except (ValueError,KeyError,TypeError):return out
+    with store.connect() as db:
+        cycle=db.execute('SELECT data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
+        if cycle:out['latest']=json.loads(cycle['data'])
+        for b in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? ORDER BY strategy',key):
+            closed,opened,pnl,swap,wins=db.execute('SELECT COUNT(closed),COUNT(*)-COUNT(closed),COALESCE(SUM(pnl),0),COALESCE(SUM(hypothetical_swap),0),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',(*key,b['strategy'])).fetchone()
+            out['books'].append(dict(strategy=b['strategy'],capital=b['capital'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],settlement_verified=False))
+        for s in SYMBOLS:
+            for h in HORIZONS:
+                n,mae,hit=db.execute("SELECT COUNT(*),AVG(ABS(predicted-actual)),AVG(CASE WHEN predicted*actual>0 THEN 100.0 ELSE 0.0 END) FROM strategy_forecasts WHERE account=? AND server=? AND symbol=? AND horizon=? AND status='observed'",(*key,s,h)).fetchone()
+                out['forecasts'].append(dict(symbol=s,horizon=h,count=n,mae_bp=mae,hit_pct=hit))
+    return out

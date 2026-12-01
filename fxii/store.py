@@ -35,6 +35,36 @@ CREATE TABLE IF NOT EXISTS demo_settlement_evidence (
  at REAL NOT NULL, phase TEXT NOT NULL, decision_id INTEGER, order_id INTEGER, data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS demo_settlement_series ON demo_settlement_evidence(account,server,at);
+CREATE TABLE IF NOT EXISTS strategy_books (
+ account INTEGER NOT NULL, server TEXT NOT NULL, strategy TEXT NOT NULL,
+ capital REAL NOT NULL, started REAL NOT NULL, day TEXT NOT NULL,
+ daily REAL NOT NULL, high REAL NOT NULL, max_dd REAL NOT NULL DEFAULT 0,
+ PRIMARY KEY(account,server,strategy)
+);
+CREATE TABLE IF NOT EXISTS strategy_trades (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, account INTEGER NOT NULL, server TEXT NOT NULL,
+ strategy TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL, bar INTEGER NOT NULL,
+ opened REAL NOT NULL, deadline REAL NOT NULL, entry REAL NOT NULL, lots REAL NOT NULL,
+ size REAL NOT NULL, sl REAL NOT NULL, tp REAL NOT NULL, daily_swap REAL NOT NULL,
+ detail TEXT NOT NULL, closed REAL, exit REAL, pnl REAL, hypothetical_swap REAL, reason TEXT,
+ UNIQUE(account,server,strategy,symbol,side,bar)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS strategy_single_open ON strategy_trades(account,server,strategy) WHERE closed IS NULL;
+CREATE TABLE IF NOT EXISTS strategy_forecasts (
+ account INTEGER NOT NULL, server TEXT NOT NULL, symbol TEXT NOT NULL,
+ bar INTEGER NOT NULL, horizon INTEGER NOT NULL, issued REAL NOT NULL,
+ base_price REAL NOT NULL, predicted REAL NOT NULL, detail TEXT NOT NULL,
+ actual REAL, observed REAL, status TEXT NOT NULL DEFAULT 'pending',
+ PRIMARY KEY(account,server,symbol,bar,horizon)
+);
+CREATE TABLE IF NOT EXISTS strategy_cycles (
+ account INTEGER NOT NULL, server TEXT NOT NULL, at REAL NOT NULL, data TEXT NOT NULL,
+ PRIMARY KEY(account,server)
+);
+CREATE TABLE IF NOT EXISTS strategy_external (
+ series TEXT NOT NULL, close_utc INTEGER NOT NULL, observed REAL NOT NULL,
+ source TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY(series,close_utc)
+);
 CREATE TABLE IF NOT EXISTS comparison_books (
  account INTEGER NOT NULL, server TEXT NOT NULL, book TEXT NOT NULL,
  capital REAL NOT NULL, started REAL NOT NULL, day TEXT NOT NULL,

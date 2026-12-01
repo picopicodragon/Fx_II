@@ -183,3 +183,23 @@ el('demoPriceOn').onclick=()=>{if(confirm('楽天デモ口座限定・単一ポ�
 el('settlementStatusLoad').onclick=async()=>{try{const x=await api('settlement-evidence');el('settlementStatus').textContent='保存 '+x.samples+'件 / '+(x.last_status||'未取得')+' / 残高調整増分 '+(x.new_adjustment_count??'不明')+'件 / 増分合計 '+(x.new_adjustment_total_jpy??'不明')+'円（口座全体・未帰属） / 実付与未検証'+(x.trial_scenario?' / 発注時 '+x.trial_scenario.symbol+' '+x.trial_scenario.days+'日想定Swap '+num(x.trial_scenario.swap_jpy)+'円（比較条件未確定）':'');}catch(e){el('settlementStatus').textContent=e.message}};
 
 el('demoManualOn').onclick=()=>{if(confirm('楽天デモ限定：登録から48時間以内の手入力Swapを通常1日分とする推定で順位評価します。将来額・付与日数・実付与は未確認です。推定総損益と加重スコアが正の場合のみ、既存条件を満たした最大1ポジションを発注します。初回約定後停止を維持します。開始しますか？'))submit('execution/demo-auto',{enabled:true,confirmation:'RAKUTEN DEMO MANUAL SWAP TRIAL'})};
+
+async function refreshStrategies(){
+ try{
+  const x=await api('strategy-research');
+  const lines=[(x.enabled?'仮想検証有効':'仮想新規停止')+' / 実注文なし / '+(x.latest?.at?new Date(x.latest.at*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'評価待ち')];
+  for(const b of x.books||[])lines.push(b.strategy+' 元本 '+num(b.capital)+'円 / 決済 '+b.closed+' / 保有 '+b.open+' / 為替実績 '+num(b.price_pnl)+'円 / 仮定Swap '+num(b.hypothetical_swap)+'円 / 勝率（為替） '+(b.win_rate===null?'不明':num(b.win_rate)+'%')+' / 最大DD（観測為替） '+num(b.max_dd)+'%');
+  for(const f of x.forecasts||[])lines.push(f.symbol+' '+f.horizon+'h 予測検証 '+f.count+'件 / MAE '+(f.mae_bp===null?'不明':num(f.mae_bp)+'bp')+' / 方向一致 '+(f.hit_pct===null?'不明':num(f.hit_pct)+'%'));
+  if(x.latest){
+   lines.push('候補（最大32件） / 待機理由');
+   for(const c of x.latest.candidates||[])lines.push(c.strategy+' '+c.symbol+' '+c.side+' '+(c.eligible?'候補 '+num(c.net_jpy)+'円（仮定）':c.reason));
+   for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason));
+  }
+  lines.push('外部指数は許諾・実測データ未確認。現在はMT4内の関連通貨のみ。');
+  el('strategyResearch').textContent=lines.join('\n');
+ }catch(e){el('strategyResearch').textContent=e.message}
+}
+el('strategyStart').onclick=async()=>{if(confirm('4戦略の独立した仮想取引を開始します。MT4注文は発行しません。')){await submit('strategy-research/mode',{enabled:true,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()}};
+el('strategyStop').onclick=async()=>{await submit('strategy-research/mode',{enabled:false,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()};
+el('strategyRefresh').onclick=refreshStrategies;
+window.addEventListener('load',()=>setInterval(()=>{if(token)void refreshStrategies()},60000));

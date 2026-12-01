@@ -1,0 +1,80 @@
+import math,time,json
+from types import SimpleNamespace
+import pytest
+from fxii import strategy_research as r
+from fxii.config import Settings
+from fxii.execution_plan import Contract,Limits,research_plan
+
+def test_neutral_separate_from_position():
+    assert r.direction('HOLD')=='NEUTRAL'
+    assert r.direction('KEEP')=='UNKNOWN'
+    assert r.direction('CLOSE')=='UNKNOWN'
+
+def test_lead_holdout_and_missing():
+    import random
+    rng=random.Random(123)
+    x=[rng.uniform(-.002,.002) for _ in range(240)]
+    a={0:100.};b={0:100.}
+    for i in range(1,len(x)):
+        a[i*3600]=a[(i-1)*3600]*math.exp(x[i])
+        b[i*3600]=b[(i-1)*3600]*math.exp(x[i-1]*.7)
+    out=r.forecast('T',{'T':b,'X':a},1)
+    assert out['usable'] and out['predictor']=='X' and out['holdout_hit']>.95
+    assert out['predicted_bp']==pytest.approx(x[-1]*.7*10000)
+    assert not r.forecast('T',{'T':b,'X':a},168)['usable']
+    assert not r.forecast('T',{'T':b,'X':dict(list(a.items())[:-1])},1)['usable']
+    # A forecast is independent of unavailable subsequent labels.
+    assert out['bar']==max(b)
+
+def test_regime_and_risk():
+    p={'frames':{'H1':dict(atr=.03,atr_ratio=1,adx=15,ema20=150,ema50=150,close=149.98,rsi=30,bb_lower=149.99,bb_upper=150.05,bb_middle=150.02),
+                 'H4':dict(atr_ratio=1,adx=15,ema20=150,ema50=150),
+                 'M15':dict(change_pct=.01,macd=.02,macd_signal=.01)}}
+    ctx={'fundamental':dict(direction='NEUTRAL',confidence=.8),'technical':dict(direction='NEUTRAL',confidence=.8,leverage=0)}
+    assert r.hypothesis('D_CARRY','BUY',p,ctx,None)<0
+    assert r.hypothesis('C_REVERSAL','BUY',p,ctx,None)>0
+    with pytest.raises(ValueError):r.hypothesis('A_TREND','BUY',p,ctx,None)
+    p['frames']['H4'].update(adx=35,ema20=149,ema50=150)
+    with pytest.raises(ValueError,match='Strong adverse'):r.hypothesis('C_REVERSAL','BUY',p,ctx,None)
+    c=Contract('USDJPY',150,150.005,100000,.001,100,.01,20,.01,1,1,1,600000,0)
+    l=Limits(150000,150000,150000,150000,150000,leverage_cap=3,risk_cap=.015)
+    out=research_plan(c,l,'BUY',.05,1,'open')
+    assert not out['execution_enabled'] and out['planned_loss_jpy']<=2250
+    with pytest.raises(ValueError):research_plan(c,l,'BUY',.05,1,'weekend')
+
+def test_manual_carry_unknown_and_hypothesis(system):
+    from fxii import manual_swap as m
+    store,b,_=system;q=b.snapshot();now=time.time()
+    p={'quote':{'contract_size':100000}}
+    assert not r.ai_carry(store,q,'USDJPY',p,now)['verified']
+    ref=dict(date=m.day(now),basis='assume_daily',pairs={s:dict(buy='135',sell='-140') if s!='AUDUSD' else dict(buy='0.01',sell='-0.31') for s in r.SYMBOLS})
+    m.register(store,q,ref,now)
+    x=r.ai_carry(store,q,'USDJPY',p,now)
+    assert x['source']=='operator_reference' and x['buy_per_10000_day']==135 and not x['settlement_verified']
+    assert not r.ai_carry(store,q,'USDJPY',p,now+172800)['verified']
+
+def test_four_books_no_dispatch(system,monkeypatch):
+    from fxii import demo_transport,manual_swap as m
+    store,b,_=system;q=b.snapshot();now=time.time()
+    e=SimpleNamespace(store=store,bridge=b)
+    monkeypatch.setattr(demo_transport,'submit',lambda *a,**k:pytest.fail('Order from research'))
+    monkeypatch.setattr(r,'feeds',lambda *a:({},{}))
+    monkeypatch.setattr(r,'evidence',lambda *a:{})
+    store.set('strategy_research_enabled_v1','true')
+    r.tick(e,q,{}, {},Settings(),'open',now)
+    out=r.report(store,q)
+    assert not out['execution_enabled'] and len(out['books'])==4
+    assert len(out['latest']['candidates'])==32 and all(not x['eligible'] for x in out['latest']['candidates'])
+    assert not (b.path/'command.csv').exists()
+    assert r.report(store,dict(q,account=q['account']+1))['books']==[]
+    store.set('strategy_research_enabled_v1','false')
+    r.tick(e,q,{}, {},Settings(),'weekend',now+61)
+    assert not r.report(store,q)['enabled']
+
+def test_forecast_outcome(system):
+    store,b,_=system;q=b.snapshot();key=(q['account'],q['server'])
+    with store.connect() as db:
+        db.execute('INSERT INTO strategy_forecasts(account,server,symbol,bar,horizon,issued,base_price,predicted,detail) VALUES(?,?,?,?,?,?,?,?,?)',(*key,'USDJPY',3600,1,3600,100,10,'{}'))
+        r.settle_forecasts(db,key,{'USDJPY':{3600:100,7200:101}},8000)
+    f=next(x for x in r.report(store,q)['forecasts'] if x['symbol']=='USDJPY' and x['horizon']==1)
+    assert f['count']==1 and f['hit_pct']==100 and f['mae_bp']==pytest.approx(math.log(1.01)*10000-10)

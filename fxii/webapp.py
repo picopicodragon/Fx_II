@@ -283,6 +283,19 @@ def demo_auto_mode(body:dict):
         except (ValueError,OSError,KeyError,TypeError) as ex:raise HTTPException(409,str(ex)) from ex
     return {'enabled':body['enabled']}
 
+@app.get('/api/strategy-research',dependencies=[Depends(auth)])
+def strategy_research():
+    from .strategy_research import report
+    try:primary=engine.bridge.snapshot()
+    except (ValueError,OSError):primary=None
+    return report(engine.store,primary)
+
+@app.post('/api/strategy-research/mode',dependencies=[Depends(auth)])
+def strategy_research_mode(body:dict):
+    if type(body.get('enabled')) is not bool or body.get('confirmation')!='STRATEGY RESEARCH PAPER ONLY':raise HTTPException(422,'Explicit paper-only confirmation required')
+    with engine.lock:engine.store.set('strategy_research_enabled_v1','true' if body['enabled'] else 'false')
+    return {'enabled':body['enabled'],'execution_enabled':False}
+
 @app.get('/api/settlement-evidence',dependencies=[Depends(auth)])
 def settlement_evidence():
     from .demo_settlement_capture import status

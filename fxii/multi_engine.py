@@ -72,6 +72,9 @@ class MultiEngine(Engine):
         demo_auto_tick(self,primary,pairs,get_state(self.store),settings,mode)
         from .demo_settlement_capture import tick as settlement_tick
         settlement_tick(self,primary)
+        from .strategy_research import tick as research_tick
+        try:research_tick(self,primary,pairs,get_state(self.store),settings,mode)
+        except Exception as ex:self.store.event('WARN','strategy_research',type(ex).__name__+': '+str(ex)[:200])
         if primary:
             from .pair_history import capture
             capture(self.store,self.bridges(),primary)
@@ -159,6 +162,9 @@ class MultiEngine(Engine):
         from .news_relevance import currencies
         for a in pending+articles:unique.setdefault(a['title'].casefold(),dict(a,currencies=currencies(a)))
         evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),swing_days=settings.swing_days,pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official','currencies') if k in a} for a in unique.values()])
+        from .strategy_research import ai_carry
+        for s,p in evidence['pairs'].items():
+            if p['feed_ready']:p['carry']=ai_carry(self.store,primary,s,pairs[s],now)
         if reason!='manual':
             state.update(attempted(state,now,reason))
             if reason=='preopen':state['preopen_day']=datetime.now(JST).date().isoformat()
@@ -187,6 +193,8 @@ class MultiEngine(Engine):
         offset=self.bridges()[symbol].clock_offset(primary['account'])
         frames=utc_evidence(p['frames'],offset,time.time())
         evidence=dict(symbol=symbol,indicators=frames,clock_offset_seconds=offset,bid=p['quote']['bid'],ask=p['quote']['ask'],carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),swing_days=settings.swing_days,positions=p['positions'],fundamental=fund,triggers=pending,risk_pct_plan=RISK_PCT[symbol],mode='observation_only')
+        from .strategy_research import ai_carry
+        evidence['carry']=ai_carry(self.store,primary,symbol,p,time.time())
         result=analyze(self.store,settings,'technical',evidence,primary['bid'],client=client)
         self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],suggested_leverage=result.get('suggested_leverage'),usage=result['usage'],account=primary['account'],mode='observation'))
         self.store.event('INFO','multi_technical',symbol+' '+result['signal']+' observation only')
