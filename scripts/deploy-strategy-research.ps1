@@ -47,7 +47,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -ne 'd3d5e184680fe1bb56ad049f34e4f0140c5cb29e') { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -ne '2500359d899a4a6e07a2bcab99d27d2b79aa9037') { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -76,7 +76,7 @@ try {
     Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
-    & $python -m pytest -q tests/test_strategy_research.py
+    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py
     Check-Exit 'Research tests failed'
     & $python -m pytest -q
     Check-Exit 'Full regression failed'
@@ -107,6 +107,8 @@ from fxii.bridge import Bridge
 from fxii.multi_engine import MultiEngine, get_state
 from fxii.market import market_state
 from fxii.strategy_research import tick, report
+from fxii.dispatch_envelope import envelope,wire_limits
+from fxii.execution_plan import Contract
 src=home()/'fxii.sqlite3'
 dst=Path(sys.argv[1])/'research_probe.sqlite3'
 if not src.is_file() or dst.exists():raise SystemExit('Invalid production or probe DB')
@@ -124,6 +126,19 @@ if not primary:raise SystemExit('Fresh MT4 demo data unavailable')
 now=time.time()
 tick(engine,primary,pairs,get_state(store),load_settings(),market_state(store,now),now)
 x=report(store,primary)
+with store.connect() as db:
+    row=db.execute("SELECT payload FROM demo_transport WHERE id=1 AND symbol='AUDUSD' AND status='rejected'").fetchone()
+if row is None:raise SystemExit('Historical rejected order missing')
+p=json.loads(row['payload'])
+c=Contract('AUDUSD',.66379,.66386,100000,.00001,159.671,.01,20,.01,159.671,1,1,424000,0)
+r=dict(lots=p['lots'],sl=p['sl'],tp=p['tp'],planned_loss_jpy=p['loss'])
+bounds=envelope(c,r,p['side'],2250,300000,max(0,-p['ranking']['swap_jpy']))
+loss,gross=wire_limits('AUDUSD',dict(p,dispatch_envelope=bounds))
+for n in (-5,-1,0,1,5):
+    price=c.bid+n*c.tick
+    unit=c.size*r['lots']*bounds['conversion_high']
+    assert abs(price-r['sl'])*unit<=loss+.01 and price*unit<=gross+.01
+print(json.dumps(dict(historical_replay=True,nominal_loss=p['loss'],wire_loss=loss,nominal_notional=p['notional'],wire_notional=gross,execution_enabled=False)))
 assert not x['execution_enabled'] and len(x['books'])==4
 assert len(x['latest']['candidates'])==32
 print(json.dumps(dict(read_only_production=True,execution_enabled=False,market=x['latest']['market'],books=len(x['books']),candidates=len(x['latest']['candidates']),eligible=sum(v['eligible'] for v in x['latest']['candidates']),models=len(x['latest']['models']),usable_models=sum(v['usable'] for v in x['latest']['models']),pair_ready={s:p.get('ready',False) for s,p in pairs.items()}),indent=2))
@@ -137,6 +152,7 @@ Write-Host "`n=== 4. SAFE STOP PREFLIGHT ==="
 $headers = @{'X-FXII-Token'=(Get-Token)}
 $demo = Get-DemoState
 $demoOptIn = $demo.process_opt_in -eq $true
+$researchBefore=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
 Assert-Flat $demo
 Invoke-RestMethod "$url/api/execution/demo-auto" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"enabled":false}' -TimeoutSec 90 | Out-Null
 Start-Sleep -Seconds 16
@@ -241,6 +257,8 @@ if ($demo.execution_enabled -or $research.execution_enabled -ne $false) { throw 
     research_enabled=$research.enabled
     research_execution_enabled=$research.execution_enabled
     research_books=@($research.books).Count
+    research_open_before=@($researchBefore.books | Where-Object {$_.open -gt 0}).Count
+    research_open_after=@($research.books | Where-Object {$_.open -gt 0}).Count
     backup=$backup
 } | ConvertTo-Json
 git --no-pager status -sb

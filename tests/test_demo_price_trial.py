@@ -16,8 +16,8 @@ def setup(system,monkeypatch):
 def fake_plan(*args):
     symbol=args[-2]
     c=Contract(symbol,150,150.005,100000,.001,100,.01,20,.01,1,1,1,600000,0)
-    r=dict(tp=151.005,lots=.01,planned_loss_jpy=600,equity=150000)
-    return 1,dict(side='BUY',lots=.01),c,r,.7
+    r=dict(tp=151.005,sl=149.405,lots=.01,planned_loss_jpy=600,equity=150000,dispatch_risk_cap=1500,dispatch_gross_cap=300000)
+    return 1,dict(side='BUY',lots=.01,sl=r['sl'],tp=r['tp'],loss=600,equity=150000,notional=150005),c,r,.7
 
 def test_no_implicit_fallback(system,monkeypatch):
     e,q=setup(system,monkeypatch)

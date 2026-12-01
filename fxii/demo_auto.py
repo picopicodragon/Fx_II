@@ -5,7 +5,8 @@ After the first fill and close, halt until balance/history reconciliation.
 import json,math,os,time,sqlite3
 from . import demo_transport as transport
 from .broker_evidence import contract_from
-from .execution_plan import Limits,plan,TRIAL_CONFIDENCE
+from .execution_plan import Limits,plan,TRIAL_CONFIDENCE,TRIAL_CAPS,TRIAL_RISK
+from .dispatch_envelope import envelope
 from .demo_rank import estimate,ordered,scenario
 
 KEY='demo_arm_v2'
@@ -48,7 +49,6 @@ def candidate(engine,primary,pairs,state,settings,symbol,now):
         if rank['fx_scenario_jpy']<=0:raise ValueError('Nonpositive price-only scenario')
     elif policy=='manual_swap_trial':
         from .manual_swap import required,rank_plan
-        from .execution_plan import TRIAL_RISK
         ref=required(engine.store,primary,now)
         rank=rank_plan(c,r,payload['side'],conf,ref,primary,settings.swing_days)
         rank.pop('execution_enabled',None)
@@ -62,7 +62,16 @@ def candidate(engine,primary,pairs,state,settings,symbol,now):
         rank=estimate(c,r,payload['side'],conf,p['carry'],settings.swing_days)
         rank.update(ranking_policy=policy,settlement_verified=False,swap_included=True)
         if rank['expected_jpy']<=0 or rank['score_jpy']<=0:raise ValueError('Nonpositive scenario return or carry-weighted score')
-    return i,dict(payload,ranking=rank)
+    reserve=max(0,-(rank['swap_jpy'] or 0))
+    if symbol=='AUDUSD' and reserve:
+        from .dispatch_envelope import CONVERSION_BUFFER
+        if policy=='manual_swap_trial':
+            from .manual_swap import cash
+            conservative=dict(primary,ask=primary['ask']*(1+CONVERSION_BUFFER))
+            reserve=max(reserve,-cash(ref,symbol,payload['side'],r['lots'],c.size,conservative)*settings.swing_days)
+        else:reserve=math.ceil(reserve*(1+CONVERSION_BUFFER))
+    bounds=envelope(c,r,payload['side'],r['dispatch_risk_cap'],r['dispatch_gross_cap'],reserve)
+    return i,dict(payload,ranking=rank,dispatch_envelope=bounds)
 
 def plan_candidate(engine,primary,pairs,state,settings,symbol,now):
     """Existing risk/provenance checks shared with non-dispatch previews."""
@@ -93,7 +102,9 @@ def plan_candidate(engine,primary,pairs,state,settings,symbol,now):
     capital=settings.virtual_capital_jpy
     limits=Limits(capital,primary['free_margin'],capital,capital,capital,leverage_cap=min(settings.portfolio_leverage_cap,(1 if symbol=='MXNJPY' else 2) if max(h['atr_ratio'],m['atr_ratio'])>1.5 else (2 if symbol=='MXNJPY' else 3)),risk_cap=settings.risk_per_trade_pct/100)
     r=plan(c,limits,side,h['atr'],t.get('suggested_leverage'),conf,f['signal'],now-t['at'],now-f['at'],'open',demo=True,margin_verified=True,consistent=consistent,spread_cap_pips=min(2.5,settings.max_spread_pips),demo_trial=True)
-    return d['id'],dict(side=side,lots=r['lots'],sl=r['sl'],tp=r['tp'],loss=r['planned_loss_jpy'],equity=capital,notional=r['notional_jpy']),c,dict(r,equity=capital),conf
+    risk_cap=capital*min(TRIAL_RISK[symbol],limits.risk_cap,.03)
+    gross_cap=capital*min(TRIAL_CAPS[symbol],limits.leverage_cap,limits.currency_cap,t['suggested_leverage'],5)
+    return d['id'],dict(side=side,lots=r['lots'],sl=r['sl'],tp=r['tp'],loss=r['planned_loss_jpy'],equity=capital,notional=r['notional_jpy']),c,dict(r,equity=capital,dispatch_risk_cap=risk_cap,dispatch_gross_cap=gross_cap),conf
 
 def tick(engine,primary,pairs,state,settings,mode):
     if not enabled(engine):return
@@ -142,7 +153,10 @@ def tick(engine,primary,pairs,state,settings,mode):
         now=time.time()
         with engine.store.connect() as db:
             last=db.execute("SELECT MAX(created) FROM demo_transport WHERE action='OPEN'").fetchone()[0]
-        if last and now-last<max(180,settings.min_minutes_between_trades)*60:return
+        if last and now-last<max(180,settings.min_minutes_between_trades)*60:
+            remaining=math.ceil((last+max(180,settings.min_minutes_between_trades)*60-now)/60)
+            engine.store.set('demo_block_v2',f'Order attempt cooldown; {remaining} min remaining')
+            return
         reasons=[];candidates=[]
         for symbol in transport.SYMBOLS:
             try:

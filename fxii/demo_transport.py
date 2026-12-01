@@ -105,6 +105,10 @@ def submit(engine,primary,symbol,action,payload,decision_id=None):
     if action=='CLOSE' and e['orders']!=1:raise ValueError('Single owned position required')
     now=time.time();account=primary['account'];root=engine.bridge.path/'demo_v040'
     if manual_expiry is not None and now+15>=manual_expiry:raise ValueError('Manual swap reference expires within order lease')
+    wire_loss=payload.get('loss',0);wire_notional=payload.get('notional',0)
+    if action=='OPEN':
+        from .dispatch_envelope import wire_limits
+        wire_loss,wire_notional=wire_limits(symbol,payload)
     secret=engine.bridge.token()
     if len(secret)!=64 or any(c not in '0123456789abcdefABCDEF' for c in secret):raise ValueError('Invalid token')
     with engine.store.connect() as db:
@@ -115,7 +119,7 @@ def submit(engine,primary,symbol,action,payload,decision_id=None):
         i=db.execute('INSERT INTO demo_transport(account,server,symbol,action,decision_id,created,expires,status,payload) VALUES(?,?,?,?,?,?,?,?,?)',(account,SERVER,symbol,action,decision_id,now,now+15,'publishing',json.dumps(payload,allow_nan=False))).lastrowid
     try:
         atomic(root/'arm.txt',f'{account}|{SERVER}|{int(now+15)}\n')
-        fields=[i,secret,account,SERVER,symbol,action,payload.get('side','NONE'),payload.get('lots',0),payload.get('sl',0),payload.get('tp',0),payload.get('ticket',0),payload.get('loss',0),payload.get('equity',0),payload.get('notional',0),int(now+15)]
+        fields=[i,secret,account,SERVER,symbol,action,payload.get('side','NONE'),payload.get('lots',0),payload.get('sl',0),payload.get('tp',0),payload.get('ticket',0),wire_loss,payload.get('equity',0),wire_notional,int(now+15)]
         atomic(root/'command.csv','|'.join(map(str,fields))+'\n')
         with engine.store.connect() as db:db.execute("UPDATE demo_transport SET status='sent' WHERE id=? AND status='publishing'",(i,))
     except Exception:
