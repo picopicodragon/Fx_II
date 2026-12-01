@@ -221,22 +221,22 @@ def market_closures(body:dict):
 
 @app.get('/api/swap-reference',dependencies=[Depends(auth)])
 def swap_reference():
-    from .manual_swap import current
+    from .manual_swap import history_view
     with engine.lock:
         try:primary=engine.bridge.snapshot()
         except (ValueError,OSError):primary=None
-        return {'reference':current(engine.store,primary),'execution_enabled':False}
+        return history_view(engine.store,primary)
 
 @app.post('/api/swap-reference',dependencies=[Depends(auth)])
 def save_swap_reference(body:dict):
-    from .manual_swap import register,KEY
+    from .manual_swap import register,KEY,history_view
     with engine.lock:
         if body=={'clear':True}:
             engine.store.set(KEY,'{}')
             return {'reference':None,'execution_enabled':False}
         try:value=register(engine.store,engine.bridge.snapshot(),body)
         except (ValueError,OSError,TypeError,KeyError,ArithmeticError) as ex:raise HTTPException(422,str(ex)) from ex
-        return {'reference':value,'execution_enabled':False}
+        return history_view(engine.store,engine.bridge.snapshot())
 
 @app.get('/api/swap-reference/preview',dependencies=[Depends(auth)])
 def swap_reference_preview():
@@ -268,6 +268,8 @@ def demo_auto_mode(body:dict):
             elif body.get('confirmation')=='RAKUTEN DEMO AUTO':arm(engine,engine.bridge.snapshot(),load_settings())
             elif body.get('confirmation')=='RAKUTEN DEMO PRICE ONLY TRIAL':
                 arm(engine,engine.bridge.snapshot(),load_settings(),policy='price_only_trial')
+            elif body.get('confirmation')=='RAKUTEN DEMO MANUAL SWAP TRIAL':
+                arm(engine,engine.bridge.snapshot(),load_settings(),policy='manual_swap_trial')
             else:raise ValueError('Explicit demo confirmation required')
         except (ValueError,OSError,KeyError,TypeError) as ex:raise HTTPException(409,str(ex)) from ex
     return {'enabled':body['enabled']}

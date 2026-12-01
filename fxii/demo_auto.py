@@ -9,15 +9,16 @@ from .execution_plan import Limits,plan,TRIAL_CONFIDENCE
 from .demo_rank import estimate,ordered,scenario
 
 KEY='demo_arm_v2'
-POLICIES=('verified_carry','price_only_trial')
+POLICIES=('verified_carry','price_only_trial','manual_swap_trial')
 def enabled(engine):
     return os.environ.get('FXII_DEMO_EXECUTION')=='1' and engine.store.get('demo_mode_v1','off')=='auto'
 
 def arm(engine,primary,settings,*,policy='verified_carry'):
     if policy not in POLICIES:raise ValueError('Unknown demo ranking policy')
-    if policy=='price_only_trial':
-        from .manual_swap import identity
+    if policy in ('price_only_trial','manual_swap_trial'):
+        from .manual_swap import identity,required
         identity(primary)
+        if policy=='manual_swap_trial':required(engine.store,primary)
     if os.environ.get('FXII_DEMO_EXECUTION')!='1':raise ValueError('Process opt-in missing')
     e=transport.evidence(engine,primary)
     if e['version']!=transport.EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed'] or e['orders']!=0:raise ValueError('Enabled flat demo executor required')
@@ -45,6 +46,18 @@ def candidate(engine,primary,pairs,state,settings,symbol,now):
         rank=scenario(c,r,payload['side'],conf,None,settings.swing_days)
         rank.update(ranking_policy=policy,settlement_verified=False,swap_included=False)
         if rank['fx_scenario_jpy']<=0:raise ValueError('Nonpositive price-only scenario')
+    elif policy=='manual_swap_trial':
+        from .manual_swap import required,rank_plan
+        from .execution_plan import TRIAL_RISK
+        ref=required(engine.store,primary,now)
+        rank=rank_plan(c,r,payload['side'],conf,ref,primary,settings.swing_days)
+        rank.pop('execution_enabled',None)
+        rank.update(ranking_policy=policy,swap_included=True,operator_reference=ref)
+        if rank['expected_jpy']<=0 or rank['score_jpy']<=0:raise ValueError('Nonpositive manual swap scenario')
+        cap=r['equity']*min(TRIAL_RISK[symbol],settings.risk_per_trade_pct/100)
+        scenario_loss=r['planned_loss_jpy']+max(0,-rank['swap_jpy'])
+        if scenario_loss>cap+1e-8:raise ValueError('SL plus estimated negative swap exceeds risk cap')
+        rank['scenario_loss_jpy']=scenario_loss
     else:
         rank=estimate(c,r,payload['side'],conf,p['carry'],settings.swing_days)
         rank.update(ranking_policy=policy,settlement_verified=False,swap_included=True)
@@ -99,9 +112,10 @@ def tick(engine,primary,pairs,state,settings,mode):
         b=json.loads(engine.store.get(KEY,'{}'))
         policy=b.get('ranking_policy','verified_carry')
         if policy not in POLICIES:raise ValueError('Unknown armed ranking policy')
-        if policy=='price_only_trial':
-            from .manual_swap import identity
+        if policy in ('price_only_trial','manual_swap_trial'):
+            from .manual_swap import identity,required
             identity(primary)
+            if policy=='manual_swap_trial':required(engine.store,primary)
         if (b.get('account'),b.get('server'),b.get('capital'))!=(primary['account'],primary['server'],settings.virtual_capital_jpy):raise ValueError('Arm identity changed')
         if e['version']!=transport.EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor disabled')
         with engine.store.connect() as db:
@@ -129,14 +143,19 @@ def tick(engine,primary,pairs,state,settings,mode):
         if ranked:
             best=ranked[0]
             # One attempt per cycle, no lower-ranked fallback after a transport failure.
-            if policy=='price_only_trial':
+            if policy in ('price_only_trial','manual_swap_trial'):
                 from .demo_settlement_capture import record
-                record(engine,primary,now,phase='pre_entry',decision_id=best['decision_id'])
+                sample=record(engine,primary,now,phase='pre_entry',decision_id=best['decision_id'])
+                if policy=='manual_swap_trial':
+                    from .manual_swap import required
+                    ref=required(engine.store,primary,time.time())
+                    if ref!=best['payload']['ranking']['operator_reference'] or sample.get('operator_reference')!=ref:
+                        raise ValueError('Manual swap reference changed before dispatch')
             transport.submit(engine,primary,best['symbol'],'OPEN',best['payload'],best['decision_id'])
             engine.store.set('demo_block_v2',best['symbol']+': ranked first; order submitted; waiting for ACK')
             engine.store.event('INFO','demo_execution',best['symbol']+' selected by '+policy+' scenario; score JPY '+str(round(best['score_jpy'],2)))
             return
         engine.store.set('demo_block_v2',' | '.join(reasons)[:1000])
-    except (ValueError,OSError,KeyError,TypeError,OverflowError) as ex:
+    except (ValueError,OSError,KeyError,TypeError,ArithmeticError) as ex:
         transport.revoke(engine)
         engine.store.set('demo_block_v2',str(ex))

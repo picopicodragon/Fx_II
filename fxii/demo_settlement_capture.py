@@ -1,5 +1,6 @@
 """Local evidence collection for the explicitly armed price-only demo trial."""
 import json,time,sqlite3
+from decimal import Decimal
 from .settlement_audit import capture,identity
 from .manual_swap import current
 
@@ -37,7 +38,7 @@ def tick(engine,primary,now=None):
         order=None
         for row in rows:
             try:
-                if json.loads(row['payload']).get('ranking',{}).get('ranking_policy')=='price_only_trial':
+                if json.loads(row['payload']).get('ranking',{}).get('ranking_policy') in ('price_only_trial','manual_swap_trial'):
                     order=row;break
             except (ValueError,TypeError,AttributeError):continue
         if order is None:return
@@ -87,6 +88,7 @@ def status(store,primary=None):
     before={r[1]:r for r in old['balance_adjustments']}
     after={r[1]:r for r in new['balance_adjustments']}
     out['new_adjustment_count']=len(after.keys()-before.keys())
+    out['new_adjustment_total_jpy']=str(sum((Decimal(after[k][3]) for k in after.keys()-before.keys()),Decimal(0)))
     out['history_discontinuity']=bool(before.keys()-after.keys() or any(before[k]!=after[k] for k in before.keys()&after.keys()))
     out['position_counts']={s:len(p['positions']) for s,p in new['pairs'].items()}
     out['comparison_scope']='baseline_vs_latest_account_wide_not_attributed'

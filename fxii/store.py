@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS demo_transport (
  expires REAL NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
  ticket INTEGER, UNIQUE(account,server,symbol,decision_id)
 );
+CREATE TABLE IF NOT EXISTS manual_swap_history (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, account INTEGER NOT NULL, server TEXT NOT NULL,
+ day TEXT NOT NULL, at REAL NOT NULL, data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS manual_swap_history_day ON manual_swap_history(account,server,day,id);
 CREATE TABLE IF NOT EXISTS demo_settlement_evidence (
  id INTEGER PRIMARY KEY AUTOINCREMENT, account INTEGER NOT NULL, server TEXT NOT NULL,
  at REAL NOT NULL, phase TEXT NOT NULL, decision_id INTEGER, order_id INTEGER, data TEXT NOT NULL

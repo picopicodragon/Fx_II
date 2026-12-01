@@ -26,7 +26,9 @@ def status(engine,primary):
     mode=engine.store.get('demo_mode_v1','off')
     try:policy=json.loads(engine.store.get('demo_arm_v2','{}')).get('ranking_policy','verified_carry') if mode=='auto' else None
     except (ValueError,TypeError,AttributeError):policy=None
-    return dict(ranking_policy=policy,mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')==EXECUTOR_VERSION and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''),ranking=json.loads(engine.store.get('demo_rank_v1','{}')),required_version=EXECUTOR_VERSION)
+    from .manual_swap import current,DAILY_BASES
+    ref=current(engine.store,primary)
+    return dict(manual_swap_ready=bool(ref and ref['basis'] in DAILY_BASES),manual_swap_date=ref['date'] if ref else None,manual_swap_basis=ref['basis'] if ref else None,ranking_policy=policy,mode='auto' if mode=='auto' else 'protocol_rehearsal',execution_enabled=mode=='auto' and os.environ.get('FXII_DEMO_EXECUTION')=='1' and e.get('version')==EXECUTOR_VERSION and e.get('enabled') is True and e.get('trade_allowed') is True,executor=e,orders=orders,process_opt_in=os.environ.get('FXII_DEMO_EXECUTION')=='1',blocked=engine.store.get('demo_block_v2',''),ranking=json.loads(engine.store.get('demo_rank_v1','{}')),required_version=EXECUTOR_VERSION)
 
 def stop(engine):
     engine.store.set('paper_enabled_v1','false')
@@ -85,6 +87,13 @@ def submit(engine,primary,symbol,action,payload,decision_id=None):
     if e['version']!=EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor not enabled')
     if symbol not in SYMBOLS or action not in ('OPEN','CLOSE'):raise ValueError('Invalid action')
     if action=='OPEN' and e['orders']!=0:raise ValueError('Flat account required')
+    if action=='OPEN':
+        policy=json.loads(engine.store.get('demo_arm_v2','{}')).get('ranking_policy','verified_carry')
+        ranking=payload.get('ranking',{})
+        if policy=='manual_swap_trial' or ranking.get('ranking_policy')=='manual_swap_trial':
+            from .manual_swap import required
+            if policy!='manual_swap_trial' or ranking.get('ranking_policy')!=policy or ranking.get('operator_reference')!=required(engine.store,primary):
+                raise ValueError('Manual swap dispatch reference mismatch')
     if action=='CLOSE' and e['orders']!=1:raise ValueError('Single owned position required')
     now=time.time();account=primary['account'];root=engine.bridge.path/'demo_v040'
     secret=engine.bridge.token()

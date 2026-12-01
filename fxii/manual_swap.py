@@ -3,7 +3,7 @@
 No network, no automatic order permission, no inferred actual rollover schedule.
 """
 import json, re, time
-from datetime import datetime
+from datetime import datetime,timedelta
 from decimal import Decimal
 from .official_swap import JST
 from .settlement_audit import settlement_scenario
@@ -11,7 +11,8 @@ from .demo_rank import scenario
 
 KEY='manual_swap_reference_v1'
 CURRENCIES={'USDJPY':'JPY','MXNJPY':'JPY','AUDJPY':'JPY','AUDUSD':'USD'}
-BASES=('unknown','assume_daily')
+BASES=('unknown','assume_daily','confirmed_daily')
+DAILY_BASES=('assume_daily','confirmed_daily')
 
 def identity(q):
     if not q or q.get('demo')!=1 or q.get('server')!='RakutenSecurities-Demo' or q.get('currency')!='JPY' or type(q.get('account')) is not int or q['account']<=0:
@@ -45,7 +46,12 @@ def validate(body,now):
 def register(store,primary,body,now=None):
     now=time.time() if now is None else now
     account=identity(primary); value=validate(body,now)
-    store.set(KEY,json.dumps(dict(account=account,registered_at=now,value=value),allow_nan=False))
+    saved=json.dumps(dict(account=account,registered_at=now,value=value),allow_nan=False)
+    with store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('INSERT INTO manual_swap_history(account,server,day,at,data) VALUES(?,?,?,?,?)',
+                   (account,primary['server'],value['date'],now,json.dumps(value,allow_nan=False)))
+        db.execute('INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(KEY,saved))
     return value
 
 def current(store,primary,now=None):
@@ -54,7 +60,61 @@ def current(store,primary,now=None):
         account=identity(primary); saved=json.loads(store.get(KEY,'{}'))
         if saved['account']!=account or not 0<=now-saved['registered_at']<=86400:return None
         return validate(saved['value'],now)
-    except (ValueError,TypeError,KeyError,OverflowError):return None
+    except (ValueError,TypeError,KeyError,ArithmeticError):return None
+
+def required(store,primary,now=None):
+    ref=current(store,primary,now)
+    if not ref or ref['basis'] not in DAILY_BASES:
+        raise ValueError('Current manual daily swap reference required')
+    return ref
+
+def history_view(store,primary,now=None):
+    now=time.time() if now is None else now
+    active=current(store,primary,now)
+    out=dict(reference=active,previous=None,draft=None,history_days=0,averages={},changes={},
+             current_date=day(now),eligible=bool(active and active['basis'] in DAILY_BASES),
+             settlement_verified=False,execution_enabled=False)
+    try:account=identity(primary)
+    except (ValueError,KeyError,TypeError):return out
+    today=datetime.fromtimestamp(now,JST).date()
+    cutoff=(today-timedelta(days=29)).isoformat()
+    with store.connect() as db:
+        rows=db.execute("SELECT day,data FROM manual_swap_history WHERE account=? AND server=? AND day<=? AND at<=? AND (day>=? OR id=(SELECT id FROM manual_swap_history WHERE account=? AND server=? AND day<? AND at<=? ORDER BY day DESC,id DESC LIMIT 1)) ORDER BY day DESC,id DESC",
+                        (account,primary['server'],today.isoformat(),now,cutoff,account,primary['server'],cutoff,now)).fetchall()
+    by_day={}
+    for row in rows:
+        if row['day'] not in by_day:by_day[row['day']]=json.loads(row['data'])
+    latest=next(iter(by_day.values()),None)
+    if latest is None:
+        try:
+            legacy=json.loads(store.get(KEY,'{}'))
+            if legacy['account']==account and 0<=now-legacy['registered_at']:
+                value=legacy['value']
+                stamp=datetime.strptime(value['date'],'%Y-%m-%d').replace(tzinfo=JST).timestamp()
+                latest=validate(value,stamp)
+                if latest['date']>today.isoformat():latest=None
+        except (ValueError,KeyError,TypeError,ArithmeticError):pass
+    out['draft']=active or latest
+    previous=next((v for d,v in by_day.items() if d<today.isoformat()),None)
+    out['previous']=previous
+    out['history_days']=sum(d>=cutoff for d in by_day)
+    if active and previous and active['basis'] in DAILY_BASES and previous['basis'] in DAILY_BASES:
+        for symbol in CURRENCIES:
+            out['changes'][symbol]={}
+            for side in ('buy','sell'):
+                new,old=(Decimal(v['pairs'][symbol][side]) for v in (active,previous))
+                out['changes'][symbol][side]=dict(delta=float(new-old),percent=float((new-old)/abs(old)*100) if old else None,
+                    confirmed_basis=active['basis']==previous['basis']=='confirmed_daily')
+    for n in (7,30):
+        floor=(today-timedelta(days=n-1)).isoformat()
+        values=[v for d,v in by_day.items() if d>=floor and v['basis']=='confirmed_daily']
+        if not active:values=[v for v in values if v['date']!=today.isoformat()]
+        result=dict(count=len(values),pairs={})
+        if values:
+            for symbol in CURRENCIES:
+                result['pairs'][symbol]={side:float(sum(Decimal(v['pairs'][symbol][side]) for v in values)/len(values)) for side in ('buy','sell')}
+        out['averages'][str(n)]=result
+    return out
 
 def cash(reference,symbol,side,lots,size,primary):
     """One displayed amount as a hypothetical rollover total, not actual cash."""
@@ -71,7 +131,7 @@ def rank_plan(c,r,side,confidence,reference,primary,days):
     single=cash(reference,c.symbol,side,r['lots'],c.size,primary)
     # This is explicitly a scenario of N separate ordinary one-day credits.
     # Never present it as the actual calendar/settlement forecast.
-    projected=single*days if reference and reference['basis']=='assume_daily' else None
+    projected=single*days if reference and reference['basis'] in DAILY_BASES else None
     out=scenario(c,r,side,confidence,projected,days)
     out.update(single_rollover_scenario_jpy=single,source='operator_reference' if reference else 'price_only',
                basis=reference['basis'] if reference else 'unavailable',settlement_verified=False,
@@ -83,7 +143,7 @@ def preview(engine,primary,pairs,state,settings,mode,now=None):
     now=time.time() if now is None else now
     reference=current(engine.store,primary,now)
     out=dict(at=now,reference=reference,candidates=[],excluded=[],execution_enabled=False,
-             settlement_verified=False,ranking_basis='daily_assumption' if reference and reference['basis']=='assume_daily' else 'price_only')
+             settlement_verified=False,ranking_basis='daily_assumption' if reference and reference['basis'] in DAILY_BASES else 'price_only')
     try:
         account=identity(primary)
         if mode!='open':raise ValueError('Market not open for preview')
