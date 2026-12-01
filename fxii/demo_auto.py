@@ -26,7 +26,8 @@ def arm(engine,primary,settings,*,policy='verified_carry'):
     if settings.virtual_capital_jpy not in (100000,150000):raise ValueError('Test capital must be 100000 or 150000 JPY')
     transport.poll(engine)
     with engine.store.connect() as db:
-        if db.execute("SELECT 1 FROM demo_transport WHERE status IN ('publishing','sent','unknown','acknowledged')").fetchone():raise ValueError('Previous order requires reconciliation')
+        from .demo_review import blocked
+        if blocked(db):raise ValueError('Previous order requires reconciliation')
     if not math.isfinite(primary['balance']) or primary['balance']<=0:raise ValueError('Invalid balance')
     engine.store.set(KEY,json.dumps(dict(account=primary['account'],server=primary['server'],balance=primary['balance'],capital=settings.virtual_capital_jpy,at=time.time(),ranking_policy=policy)))
     engine.store.set('demo_rank_v1','{}')
@@ -142,7 +143,8 @@ def tick(engine,primary,pairs,state,settings,mode):
         if e['version']!=transport.EXECUTOR_VERSION or not e['enabled'] or not e['trade_allowed']:raise ValueError('Executor disabled')
         with engine.store.connect() as db:
             if db.execute("SELECT 1 FROM demo_transport WHERE status IN ('publishing','sent','unknown')").fetchone():return
-            if db.execute("SELECT 1 FROM demo_transport WHERE status='acknowledged'").fetchone():raise ValueError('First execution acknowledged; review before further entries')
+            from .demo_review import blocked
+            if blocked(db):raise ValueError('First execution acknowledged; review before further entries')
         if abs(primary['balance']-b['balance'])>.01:raise ValueError('Balance changed')
         if e['orders']!=0:raise ValueError('Account not flat')
         if mode!='open':return

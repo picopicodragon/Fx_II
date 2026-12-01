@@ -11,7 +11,7 @@ from .execution_plan import Limits,research_plan,TRIAL_CONFIDENCE,TRIAL_RISK
 from .demo_rank import scenario,SWAP_WEIGHT
 from .research_quotes import feeds,PAPER_MARGIN_RATE
 
-STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY')
+STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER')
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 HORIZONS=(1,4,24,168)
 INTERVAL=60
@@ -204,10 +204,10 @@ def hypothesis(strategy,side,p,ctx,model):
         if not extreme or not turn:raise ValueError('No overshoot and reversal confirmation')
         # Partial reversion to middle band, capped at one H1 ATR.
         return sign*min(a,abs(h['bb_middle']-h['close'])*.5)
-    if strategy=='D_CARRY':
+    if strategy in ('D_CARRY','E_ROLLOVER'):
         if max(h['adx'],m['adx'])>=25 or abs(h['ema20']-h['ema50'])>a:raise ValueError('Not a quiet/range market')
         # Stress scenario: adverse H1 ATR quarter; no claim about probability.
-        return -sign*.25*a
+        return -sign*(.10 if strategy=='E_ROLLOVER' else .25)*a
     raise ValueError('Unknown strategy')
 
 def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limits,now):
@@ -225,6 +225,9 @@ def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limit
         limits=replace(limits,leverage_cap=min(limits.leverage_cap,dynamic))
         if strategy=='A_TREND' and conf<max(TRIAL_CONFIDENCE,settings.min_confidence):raise ValueError('AI confidence insufficient')
         r=research_plan(c,limits,side,h['atr'],advisory,'open',spread_cap_pips=min(2.5,settings.max_spread_pips))
+        if strategy=='E_ROLLOVER':
+            from .rollover_strategy import scenario as rollover_scenario
+            return dict(base,eligible=True,bar=h['t'],plan=r,reference=reference,settlement_verified=False,margin_model='paper_notional_5pct_v1',broker_margin_verified=False,prediction=None,**rollover_scenario(c,r,side,reference,primary,move,now))
         days=settings.swing_days
         # B uses 1h model; do not assign seven days of carry to that prediction.
         # C uses a 24h target; A/D retain the configured swing horizon.
@@ -274,9 +277,15 @@ def mark_book(db,bkey,book,marks,mode,now,day):
             sign=1 if openrow['side']=='BUY' else -1;price=q.bid if sign>0 else q.ask
             floating=sign*(price-openrow['entry'])*q.size*openrow['lots']*q.quote_to_jpy
             reason='SL' if sign*(price-openrow['sl'])<=0 else 'TP' if sign*(price-openrow['tp'])>=0 else 'TIME' if now>=openrow['deadline'] else None
+            if openrow['strategy']=='E_ROLLOVER':
+                from .rollover_strategy import exit_reason
+                reason=exit_reason(openrow,q,now,reason)
             if reason and mode in ('open','closing','reopen'):
                 # Counterfactual full elapsed days, not broker rollover days.
                 swap=openrow['daily_swap']*max(0,int((now-openrow['opened'])//86400))
+                if openrow['strategy']=='E_ROLLOVER':
+                    from .rollover_strategy import hypothetical_credit
+                    swap=hypothetical_credit(openrow,now,reason)
                 db.execute('UPDATE strategy_trades SET closed=?,exit=?,pnl=?,hypothetical_swap=?,reason=? WHERE id=?',
                            (now,price,floating,swap,reason,openrow['id']))
                 openrow=None;floating=0
@@ -377,7 +386,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                 if eligible:
                     x=max(eligible,key=lambda v:(v['score_jpy'],v['symbol'],v['side']));c=contracts[x['symbol']];r=x['plan']
                     db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                               (*bkey,x['symbol'],x['side'],x['bar'],now,(x['prediction']['close_utc']+3600 if x['prediction'] else now+x['hours']*3600),c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(x,allow_nan=False)))
+                               (*bkey,x['symbol'],x['side'],x['bar'],now,(x['prediction']['close_utc']+3600 if x['prediction'] else x.get('exit_target',now+x['hours']*3600)),c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(x,allow_nan=False)))
             candidates.extend(local)
         if mode=='open' and hist:
             hour=int(now//3600)*3600
@@ -393,7 +402,7 @@ def advisory(books,now):
              basis='price_only_positive_and_stressed_hypothetical_net; no verified settlement or full costs')
     if any(b.get('mixed_policy',False) for b in books):
         out['status']='mixed_policy_history_review_required';return out
-    if len(books)!=4 or any(b['closed']<30 or b.get('open',0) or now-b['started']<20*86400 for b in books):return out
+    if len(books)!=len(STRATEGIES) or any(b['closed']<30 or b.get('open',0) or now-b['started']<20*86400 for b in books):return out
     if len({b['capital'] for b in books})!=1 or max(b['started'] for b in books)-min(b['started'] for b in books)>60:return out
     eligible=[]
     for b in books:

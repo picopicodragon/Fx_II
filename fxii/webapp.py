@@ -283,6 +283,14 @@ def demo_auto_mode(body:dict):
         except (ValueError,OSError,KeyError,TypeError) as ex:raise HTTPException(409,str(ex)) from ex
     return {'enabled':body['enabled']}
 
+@app.post('/api/execution/demo-review',dependencies=[Depends(auth)])
+def demo_review(body:dict):
+    from .demo_review import review
+    if body.get('confirmation') not in ('PREVIEW CLOSED DEMO','REVIEW CLOSED DEMO'):raise HTTPException(422,'Explicit review required')
+    with engine.lock:
+        try:return review(engine,engine.bridge.snapshot(),body.get('order_id'),body.get('ticket'),body['confirmation']=='REVIEW CLOSED DEMO')
+        except (ValueError,OSError,KeyError,TypeError,ArithmeticError) as ex:raise HTTPException(409,str(ex)) from ex
+
 @app.get('/api/strategy-research',dependencies=[Depends(auth)])
 def strategy_research():
     from .strategy_research import report

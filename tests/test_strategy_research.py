@@ -63,8 +63,8 @@ def test_four_books_no_dispatch(system,monkeypatch):
     store.set('strategy_research_enabled_v1','true')
     r.tick(e,q,{}, {},Settings(),'open',now)
     out=r.report(store,q)
-    assert not out['execution_enabled'] and len(out['books'])==4
-    assert len(out['latest']['candidates'])==32 and all(not x['eligible'] for x in out['latest']['candidates'])
+    assert not out['execution_enabled'] and len(out['books'])==5
+    assert len(out['latest']['candidates'])==40 and all(not x['eligible'] for x in out['latest']['candidates'])
     assert not (b.path/'command.csv').exists()
     assert r.report(store,dict(q,account=q['account']+1))['books']==[]
     store.set('strategy_research_enabled_v1','false')

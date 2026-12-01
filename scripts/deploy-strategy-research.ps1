@@ -77,7 +77,7 @@ try {
     Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
-    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py
+    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py
     Check-Exit 'Research tests failed'
     & $python -m pytest -q
     Check-Exit 'Full regression failed'
@@ -148,8 +148,8 @@ for n in (-5,-1,0,1,5):
     unit=c.size*r['lots']*bounds['conversion_high']
     assert abs(price-r['sl'])*unit<=loss+.01 and price*unit<=gross+.01
 print(json.dumps(dict(historical_replay=True,nominal_loss=p['loss'],wire_loss=loss,nominal_notional=p['notional'],wire_notional=gross,execution_enabled=False)))
-assert not x['execution_enabled'] and len(x['books'])==4
-assert len(x['latest']['candidates'])==32
+assert not x['execution_enabled'] and len(x['books'])==5
+assert len(x['latest']['candidates'])==40
 assert x['latest']['paper_margin_model']==dict(rate=.05,broker_verified=False,account_free_margin_used=False)
 assert not any(v['reason']=='Market / fresh closed-bar data unavailable' for v in x['latest']['candidates'] if 'reason' in v)
 print(json.dumps(dict(paper_margin_model=x['latest']['paper_margin_model'],paper_quote_symbols=sorted(marks),paper_contract_symbols=sorted(contracts),broker_positions=x['latest']['positions'],excluded_reasons=dict(Counter(v.get('reason','eligible') for v in x['latest']['candidates']))),indent=2))
