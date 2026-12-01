@@ -192,6 +192,7 @@ async function refreshStrategies(){
   lines.push('戦略比較：'+(x.selection?.strategy||'選択なし')+' / '+(x.selection?.status||'データ不足')+' / 実発注不可');
   for(const f of x.forecasts||[])lines.push(f.symbol+' '+f.horizon+'h '+f.family+' 予測検証 '+f.count+'件 / MAE '+(f.mae_bp===null?'不明':num(f.mae_bp)+'bp')+' / 方向一致 '+(f.hit_pct===null?'不明':num(f.hit_pct)+'%'));
   if(x.latest){
+   if(x.latest.paper_margin_model)lines.push('研究専用証拠金：建玉金額の '+num(x.latest.paper_margin_model.rate*100)+'%（仮定） / MT4実口座余力と独立 / 実発注不可');
    lines.push('時刻別評価保存 '+(x.evaluation_hours??0)+'件 / 相場方向と売買操作を分離（旧HOLDは方向不明）');
    for(const [s,v] of Object.entries(x.latest.directions||{}))lines.push(s+' 相場判断 '+v.fundamental.direction+'('+v.fundamental.assessment+') / '+v.technical.direction+'('+v.technical.assessment+') / 旧操作 '+v.fundamental.signal+'・'+v.technical.signal+' / 実保有 '+(x.latest.positions?.[s]||'UNKNOWN'));
    lines.push('候補（最大32件） / 待機理由');

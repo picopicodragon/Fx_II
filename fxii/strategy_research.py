@@ -9,7 +9,7 @@ from .official_swap import JST
 from .manual_swap import identity,current,DAILY_BASES,cash
 from .execution_plan import Limits,research_plan,TRIAL_CONFIDENCE,TRIAL_RISK
 from .demo_rank import scenario,SWAP_WEIGHT
-from .comparison_runtime import feeds
+from .research_quotes import feeds,PAPER_MARGIN_RATE
 
 STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY')
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
@@ -221,6 +221,7 @@ def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limit
         if r['planned_loss_jpy']+downside>limits.equity*min(limits.risk_cap,TRIAL_RISK[symbol])+1e-8:raise ValueError('Combined risk exceeds limit')
         return dict(base,eligible=True,bar=h['t'],plan=r,net_jpy=net,fx_jpy=fx,swap_jpy=swap,score_jpy=score,
                     daily_swap=daily,hours=hours,reference=reference,stress_jpy=stress,confidence_proxy=conf,settlement_verified=False,
+                    margin_model='paper_notional_5pct_v1',broker_margin_verified=False,
                     prediction=model if strategy=='B_LEAD' else None)
     except (ValueError,KeyError,TypeError,ArithmeticError) as ex:return dict(base,reason=str(ex))
 
@@ -329,13 +330,16 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
             if book:openrow,mark_available,equity,daily,high=mark_book(db,bkey,book,marks,mode,now,day)
             else:openrow=None;mark_available=True;equity=daily=high=capital
             last_trade=db.execute('SELECT MAX(opened) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',bkey).fetchone()[0]
-            limits=Limits(equity,primary['free_margin'],equity,daily,high,minutes_since_trade=(now-last_trade)/60 if last_trade else 1440,
+            limits=Limits(equity,equity,equity,daily,high,minutes_since_trade=(now-last_trade)/60 if last_trade else 1440,
                           leverage_cap=min(settings.portfolio_leverage_cap,3),risk_cap=settings.risk_per_trade_pct/100)
             local=[]
             for s in SYMBOLS:
                 for side in ('BUY','SELL'):
                     row=dict(strategy=strategy,symbol=s,side=side,eligible=False)
-                    if mode!='open' or s not in contracts or s not in hist:row['reason']='Market / fresh closed-bar data unavailable'
+                    if mode!='open':row['reason']='Market not open'
+                    elif s not in marks:row['reason']='Fresh mark quote unavailable'
+                    elif s not in hist:row['reason']='Fresh closed-bar history unavailable'
+                    elif s not in contracts:row['reason']='Paper contract validation failed'
                     elif s not in contexts:row['reason']='Fresh AI context unavailable'
                     elif equity<=daily*(1-min(3,settings.daily_loss_limit_pct)/100) or equity<=high*(1-min(8,settings.max_drawdown_pct)/100):row['reason']='Book loss limit'
                     else:row=evaluate(strategy,s,side,pairs[s],contracts[s],contexts[s],lookup.get((s,1)),ref,primary,settings,limits,now)
@@ -354,7 +358,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
             db.execute('INSERT OR IGNORE INTO strategy_evaluations VALUES(?,?,?,?,?)',(*key,hour,now,json.dumps(dict(candidates=candidates,directions=contexts),allow_nan=False)))
         # Persist latest complete candidate set; books/trades/forecasts keep longitudinal history.
         db.execute('INSERT INTO strategy_cycles VALUES(?,?,?,?) ON CONFLICT(account,server) DO UPDATE SET at=excluded.at,data=excluded.data',
-                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts,local_external_input=local_input,cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
+                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts,local_external_input=local_input,paper_margin_model=dict(rate=PAPER_MARGIN_RATE,broker_verified=False,account_free_margin_used=False),cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
 
 def advisory(books,now):
     """A deliberately conservative research comparison, never an order permission."""

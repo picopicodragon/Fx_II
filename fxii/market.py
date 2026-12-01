@@ -52,6 +52,13 @@ def record_health(store,pairs,mode,now):
         before=old.get(s,{})
         since=before.get('since',now) if before.get('status')==status else now
         x=dict(status=status,since=since,age_seconds=p.get('quote_age_seconds'),error=p.get('error'))
+        # Log brief observed feed interruptions separately from delayed alerts.
+        # An unavailable observation is not proof of a network disconnect.
+        if status=='unavailable' and before.get('status')=='ready':
+            store.event('INFO','observation_gap',s+': observation unavailable; '+str(p.get('error') or 'reason unknown')[:200])
+        elif status=='ready' and before.get('status')=='unavailable':
+            duration=max(0,now-before.get('since',now))
+            store.event('INFO','observation_gap',f'{s}: observation restored; observed duration {duration:.0f}s')
         if status=='unavailable' and now-since>=180 and not before.get('alerted'):
             store.event('WARN','feed_health',s+': quote or observer unavailable');x['alerted']=True
         elif status=='unavailable':x['alerted']=before.get('alerted',False)
