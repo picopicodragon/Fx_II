@@ -2,7 +2,7 @@
 import copy,json,math,os
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from .ai import SCHEMA,SYSTEM,BudgetExceeded,CONTEXT_PROMPT,add_market_context,checked_market_context
+from .ai import SCHEMA,SYSTEM,BudgetExceeded,CONTEXT_PROMPT,add_market_context,checked_market_context,normalize_market_context
 from .units import SYMBOLS
 
 def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
@@ -31,13 +31,17 @@ def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
         if response.status!='completed':raise ValueError('Incomplete batch response')
         result=json.loads(response.output_text)
         if set(result)!=set(symbols):raise ValueError('Unexpected batch symbols')
+        normalized=[]
         for s,v in result.items():
             if set(v)!=set(schema['required']) or v['signal'] not in ('BUY','SELL','HOLD') or type(v['confidence']) not in (int,float) or not math.isfinite(v['confidence']) or not 0<=v['confidence']<=1 or not isinstance(v['reason'],str) or not isinstance(v['risk_flags'],list) or not all(isinstance(x,str) for x in v['risk_flags']):raise ValueError('Invalid batch decision '+s)
+            change=normalize_market_context(v)
             checked_market_context(v)
+            if change:normalized.append(s+' '+change)
         u=response.usage
         ti=int(u.input_tokens) if u else 0;to=int(u.output_tokens) if u else 0
         yen=(ti*settings.api_price_input_usd_per_m+to*settings.api_price_output_usd_per_m)/1e6*max(settings.fx_conversion_floor_usd_jpy,usd_bid)*settings.api_cost_safety_factor if u else reserve
         store.settle(ident,yen,ti,to,'completed')
+        if normalized:store.event('WARN','ai_context','Fundamental context normalized: '+' | '.join(normalized))
         return result,dict(estimated_jpy=yen,input_tokens=ti,output_tokens=to,ledger_id=ident,shared=True),payload
     except Exception:
         store.settle(ident,reserve,0,0,'unknown')

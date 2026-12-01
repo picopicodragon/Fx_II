@@ -24,7 +24,7 @@ function render(s){current=s;el('clock').textContent=new Date().toLocaleString('
 }
 async function refresh(){try{render(await api('status'))}catch(e){notice('状態取得エラー: '+e.message)}}
 async function submit(path,body){try{let r=await api(path,'POST',body);notice('完了: '+JSON.stringify(r).slice(0,250));await refresh()}catch(e){notice('処理できませんでした: '+e.message)}}
-async function initialize(){try{let r=await fetch('/api/bootstrap',{cache:'no-store'});token=(await r.json()).token;if(!token)throw Error('UI token unavailable');void refreshAll();void streamLoop();setInterval(()=>{if(!streamHealthy)void refreshAll()},15000)}catch(e){notice('起動失敗: '+e.message)}}
+async function initialize(){try{let r=await fetch('/api/bootstrap',{cache:'no-store'});token=(await r.json()).token;if(!token)throw Error('UI token unavailable');void refreshAll();void refreshStrategies();void streamLoop();setInterval(()=>{if(!streamHealthy)void refreshAll()},15000)}catch(e){notice('起動失敗: '+e.message)}}
 el('toggleAuto').onclick=()=>{if(!current)return;let next=!current.settings.auto_trade;if(next&&!confirm('デモ口座での自動新規注文を再開しますか？'))return;submit('settings',{auto_trade:next})};
 el('buyBtn').onclick=()=>{if(confirm('USDJPYを成行BUYで新規注文します。損切りとロットはシステムが計算します。続行しますか？'))submit('manual',{kind:'BUY',confirmation:'BUY'})};
 el('sellBtn').onclick=()=>{if(confirm('USDJPYを成行SELLで新規注文します。損切りとロットはシステムが計算します。続行しますか？'))submit('manual',{kind:'SELL',confirmation:'SELL'})};

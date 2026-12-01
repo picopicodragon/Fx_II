@@ -23,7 +23,7 @@ SYSTEM = '''You are a skeptical demo FX analyst for the supplied USDJPY, MXNJPY,
 
 # Keep the legacy action signal for the existing executor. Research gets a
 # separate direction and explicit evidence classification, including when held.
-CONTEXT_PROMPT=" Also return market_direction independently of the legacy action and whether a position is held. BUY/SELL mean directional outlook; NEUTRAL means sufficiently supported range/no directional bias; UNKNOWN means insufficient or conflicting evidence. market_assessment is sufficient, insufficient, or conflicting. UNKNOWN must be used for insufficient/conflicting. Do not call an uncertain HOLD a confirmed range. Cross-market and lead-lag hypotheses, if supplied, are experimental and not proof of causality or calibrated probability. Never invent unavailable index observations. A KEEP or CLOSE action can have any independently supported market direction."
+CONTEXT_PROMPT=" Also return market_direction independently of the legacy action and whether a position is held. BUY/SELL mean directional outlook; NEUTRAL means sufficiently supported range/no directional bias; UNKNOWN means insufficient or conflicting evidence. market_assessment is sufficient, insufficient, or conflicting. Use exactly one of these combinations: BUY+sufficient, SELL+sufficient, NEUTRAL+sufficient, UNKNOWN+insufficient, UNKNOWN+conflicting. If UNKNOWN, never return BUY or SELL as an action. Do not call an uncertain HOLD a confirmed range. Cross-market and lead-lag hypotheses, if supplied, are experimental and not proof of causality or calibrated probability. Never invent unavailable index observations. A KEEP or CLOSE action can have any independently supported market direction."
 def add_market_context(schema):
     schema['properties'].update(market_direction={'type':'string','enum':['BUY','SELL','NEUTRAL','UNKNOWN']},
                                 market_assessment={'type':'string','enum':['sufficient','insufficient','conflicting']})
@@ -34,6 +34,28 @@ def checked_market_context(v):
     if d not in ('BUY','SELL','NEUTRAL','UNKNOWN') or a not in ('sufficient','insufficient','conflicting') or (d=='UNKNOWN')!=(a!='sufficient'):
         raise ValueError('Invalid independent market context')
     return dict(market_direction=d,market_assessment=a)
+
+def normalize_market_context(v):
+    """Keep the strict stored-context invariant without discarding paid, valid JSON.
+    Only recognized enum combinations can be repaired, always toward no entry.
+    """
+    d,a=v.get('market_direction'),v.get('market_assessment')
+    if d not in ('BUY','SELL','NEUTRAL','UNKNOWN') or a not in ('sufficient','insufficient','conflicting'):
+        raise ValueError('Invalid independent market context fields')
+    signal=v['signal']
+    inconsistent=(d=='UNKNOWN')!=(a!='sufficient')
+    unsafe_entry=signal in ('BUY','SELL') and (d=='UNKNOWN' or a!='sufficient' or d!=signal)
+    if not inconsistent and not unsafe_entry:
+        checked_market_context(v)
+        return None
+    # Never infer a direction from a contradictory result. Do not promote
+    # UNKNOWN to NEUTRAL. No legacy entry can survive this normalization.
+    v.update(market_direction='UNKNOWN',market_assessment=a if a!='sufficient' else 'conflicting',
+             signal='HOLD',confidence=0.0)
+    if 'suggested_leverage' in v:v['suggested_leverage']=0
+    v['risk_flags']=(['MARKET_CONTEXT_CONFLICT']+v['risk_flags'])[:10]
+    v['reason']='相場方向と根拠の不整合により新規判断を保留。 '+v['reason']
+    return f'{signal}/{d}/{a} -> HOLD/UNKNOWN/{v["market_assessment"]}'
 
 class BudgetExceeded(RuntimeError):pass
 
@@ -86,9 +108,11 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
         result=json.loads(response.output_text)
         if result['signal'] not in actions:raise ValueError('Model action incompatible with position context: '+str(result['signal']))
         if isinstance(result['confidence'],bool) or not isinstance(result['confidence'],(int,float)) or not math.isfinite(result['confidence']) or not 0<=result['confidence']<=1:raise ValueError('Invalid model confidence')
-        context=checked_market_context(result) if shadow else {}
         leverage=result.get('suggested_leverage')
         if shadow and (type(leverage) not in (int,float) or not math.isfinite(leverage) or not 0<=leverage<=5):raise ValueError('Invalid advisory leverage')
+        normalized=normalize_market_context(result) if shadow else None
+        context=checked_market_context(result) if shadow else {}
+        leverage=result.get('suggested_leverage')
         usage=response.usage
         tokens_in=int(usage.input_tokens if usage else 0)
         tokens_out=int(usage.output_tokens if usage else 0)
@@ -97,6 +121,7 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
         yen=dollars*max(settings.fx_conversion_floor_usd_jpy,spot_usdjpy)*settings.api_cost_safety_factor
         # Never replace a reserved amount by a smaller estimate. Reserve remains an upper bound.
         store.settle(id,yen if usage else reservation,tokens_in,tokens_out,'completed')
+        if normalized:store.event('WARN','ai_context',str(evidence.get('symbol','technical'))+' context normalized: '+normalized)
         return dict(**context,suggested_leverage=leverage,signal=result['signal'],confidence=float(result['confidence']),reason=str(result['reason'])[:400],risk_flags=result['risk_flags'][:10],usage={'input_tokens':tokens_in,'output_tokens':tokens_out,'estimated_jpy':yen if usage else reservation})
     except Exception:
         # Even if response handling fails, usage might have been billed; keep full reserve.
