@@ -124,13 +124,22 @@ def forecast(symbol,history,hours):
     guesses=[a+b*r[1] for r in test]
     mae=statistics.mean(abs(g-r[2]) for g,r in zip(guesses,test))
     baseline=statistics.mean(abs(r[2]) for r in test)
+    train_mean=statistics.mean(r[2] for r in train)
+    mean_baseline=statistics.mean(abs(train_mean-r[2]) for r in test)
     hit=statistics.mean(float(g*r[2]>0) for g,r in zip(guesses,test))
+    independent=[];until=-math.inf
+    for guess,row in zip(guesses,test):
+        if row[0]>=until:independent.append((guess,row[2]));until=row[0]+delta
+    independent_hit=statistics.mean(float(g*y>0) for g,y in independent)
     other=history[name];pred=a+b*logret(other[last-3600],other[last])
     # These gates are fixed research hypotheses. No p-value or calibrated probability.
-    usable=baseline>0 and mae<baseline*.95 and hit>=.55 and strength>=.15 and abs(pred)<=.05
+    stronger_baseline=min(baseline,mean_baseline)
+    statistical_gate=stronger_baseline>0 and mae<stronger_baseline*.95 and hit>=.55 and strength>=.15 and abs(pred)<=.05
+    usable=statistical_gate and len(independent)>=20 and independent_hit>=.55
     return dict(base,predictor=name,train_count=len(train),test_count=len(test),train_abs_corr=strength,
-                holdout_mae_bp=mae*10000,baseline_mae_bp=baseline*10000,holdout_hit=hit,
-                predicted_bp=pred*10000,usable=usable,reason='' if usable else 'Holdout gate not met')
+                holdout_mae_bp=mae*10000,baseline_mae_bp=baseline*10000,train_mean_baseline_mae_bp=mean_baseline*10000,holdout_hit=hit,
+                statistical_gate=statistical_gate,nonoverlap_count=len(independent),nonoverlap_hit=independent_hit,
+                predicted_bp=pred*10000,usable=usable,reason='' if usable else 'Insufficient nonoverlapping holdout outcomes' if statistical_gate and len(independent)<20 else 'Holdout gate not met')
 
 def evidence(engine,primary,pairs,now):
     history={};closes={};common_offset=None
@@ -310,7 +319,8 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
     for s in hist:
         for h in HORIZONS:
             m=dict(forecast(s,hist,h),family='MT4_FX',close_utc=closes[s][0])
-            if now-closes[s][0]>300:m.update(usable=False,reason='Forecast origin older than five minutes')
+            if now-closes[s][0]>300:
+                m['model_gate_reason']=m['reason'];m.update(usable=False,reason='Forecast origin older than five minutes')
             models.append(m)
     lookup={(v['symbol'],v['horizon']):v for v in models}
     ref=current(store,primary,now)
