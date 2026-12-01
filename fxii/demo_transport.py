@@ -22,7 +22,7 @@ def status(engine,primary):
     try:e=evidence(engine,primary)
     except (ValueError,OSError,TypeError,KeyError):e={'connected':False}
     with engine.store.connect() as db:
-        orders=[dict(r) for r in db.execute('SELECT id,symbol,action,status,detail,ticket FROM demo_transport ORDER BY id DESC LIMIT 50')]
+        orders=[dict(r) for r in db.execute('SELECT t.id,t.symbol,t.action,t.status,t.detail,t.ticket,EXISTS(SELECT 1 FROM demo_order_reviews r WHERE r.order_id=t.id AND r.account=t.account AND r.server=t.server AND r.ticket=t.ticket) AS reviewed FROM demo_transport t ORDER BY t.id DESC LIMIT 50')]
     mode=engine.store.get('demo_mode_v1','off')
     try:policy=json.loads(engine.store.get('demo_arm_v2','{}')).get('ranking_policy','verified_carry') if mode=='auto' else None
     except (ValueError,TypeError,AttributeError):policy=None
@@ -114,6 +114,9 @@ def submit(engine,primary,symbol,action,payload,decision_id=None):
     with engine.store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         if db.execute("SELECT 1 FROM demo_transport WHERE status IN ('publishing','sent','unknown')").fetchone():raise ValueError('Unresolved request')
+        if action=='OPEN':
+            from .demo_review import blocked
+            if blocked(db):raise ValueError('Previous order requires reconciliation')
         if action=='OPEN' and (type(decision_id)!=int or decision_id<=0):raise ValueError('Decision required')
         if decision_id is not None and db.execute('SELECT 1 FROM demo_transport WHERE account=? AND server=? AND symbol=? AND decision_id=?',(account,SERVER,symbol,decision_id)).fetchone():raise ValueError('Decision already consumed')
         i=db.execute('INSERT INTO demo_transport(account,server,symbol,action,decision_id,created,expires,status,payload) VALUES(?,?,?,?,?,?,?,?,?)',(account,SERVER,symbol,action,decision_id,now,now+15,'publishing',json.dumps(payload,allow_nan=False))).lastrowid

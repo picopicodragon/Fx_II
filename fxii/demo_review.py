@@ -50,3 +50,22 @@ def review(engine,primary,order_id,ticket,confirm=False):
             db.execute('INSERT OR IGNORE INTO demo_order_reviews VALUES(?,?,?,?,?,?)',(order_id,account,server,ticket,time.time(),json.dumps(dict(result=result,sample=sample),allow_nan=False)))
     if confirm:engine.store.event('INFO','demo_review',f'Closed demo order {order_id} reviewed; separate arm required')
     return result
+
+def loss_budget(store,primary,settings,now):
+    """Conservative realized loss budget: no gains offset losses.
+    Rolling 24 hours from review; lifetime loss ceiling, not equity drawdown.
+    Never reset on re-arm or capital setting changes.
+    """
+    capital=settings.virtual_capital_jpy
+    daily=total=number(0)
+    with store.connect() as db:
+        rows=db.execute('SELECT at,evidence FROM demo_order_reviews WHERE account=? AND server=? ORDER BY order_id',(primary['account'],primary['server'])).fetchall()
+    for row in rows:
+        data=json.loads(row['evidence'])['result']
+        loss=max(number(0),-number(data['net_jpy']))+max(number(0),-number(data['adjustments_jpy']))
+        total+=loss
+        if row['at']>=now-86400:daily+=loss
+    remaining=min(number(capital)*number(min(3,settings.daily_loss_limit_pct))/100-daily,
+                  number(capital)*number(min(8,settings.max_drawdown_pct))/100-total)
+    if remaining<=number('.02'):raise ValueError('Reviewed demo cumulative loss limit reached')
+    return float(remaining)

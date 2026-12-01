@@ -32,3 +32,13 @@ def test_bad_balance_or_missing_history_blocks(system,monkeypatch):
     s['balance']-=1;s['pairs']['USDJPY']['history']=[]
     with pytest.raises(ValueError):r.review(e,q,2,77,True)
     with e.store.connect() as db:assert r.blocked(db)
+
+def test_cumulative_losses_not_reset_on_rearm(system,monkeypatch):
+    from fxii.config import Settings
+    e,q,s=setup(system,monkeypatch);now=time.time()
+    r.review(e,q,2,77,True)
+    assert r.loss_budget(e.store,q,Settings(),now)==pytest.approx(4500-213)
+    with e.store.connect() as db:
+        db.execute('INSERT INTO demo_order_reviews VALUES(?,?,?,?,?,?)',(3,q['account'],q['server'],78,now,json.dumps(dict(result=dict(net_jpy='-4500',adjustments_jpy='0')))))
+    with pytest.raises(ValueError,match='cumulative loss'):r.loss_budget(e.store,q,Settings(),now)
+    assert r.loss_budget(e.store,q,Settings(),now+86401)==pytest.approx(4500)

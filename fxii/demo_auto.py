@@ -29,6 +29,8 @@ def arm(engine,primary,settings,*,policy='verified_carry'):
         from .demo_review import blocked
         if blocked(db):raise ValueError('Previous order requires reconciliation')
     if not math.isfinite(primary['balance']) or primary['balance']<=0:raise ValueError('Invalid balance')
+    from .demo_review import loss_budget
+    loss_budget(engine.store,primary,settings,time.time())
     engine.store.set(KEY,json.dumps(dict(account=primary['account'],server=primary['server'],balance=primary['balance'],capital=settings.virtual_capital_jpy,at=time.time(),ranking_policy=policy)))
     engine.store.set('demo_rank_v1','{}')
     engine.store.set('demo_mode_v1','auto')
@@ -101,7 +103,9 @@ def plan_candidate(engine,primary,pairs,state,settings,symbol,now):
     if not q or (q['account'],q['server'])!=(primary['account'],primary['server']):raise ValueError('Quote identity mismatch')
     c=contract_from(bridge,q,primary)
     capital=settings.virtual_capital_jpy
-    limits=Limits(capital,primary['free_margin'],capital,capital,capital,leverage_cap=min(settings.portfolio_leverage_cap,(1 if symbol=='MXNJPY' else 2) if max(h['atr_ratio'],m['atr_ratio'])>1.5 else (2 if symbol=='MXNJPY' else 3)),risk_cap=settings.risk_per_trade_pct/100)
+    from .demo_review import loss_budget
+    remaining=loss_budget(engine.store,primary,settings,now)
+    limits=Limits(capital,primary['free_margin'],capital,capital,capital,leverage_cap=min(settings.portfolio_leverage_cap,(1 if symbol=='MXNJPY' else 2) if max(h['atr_ratio'],m['atr_ratio'])>1.5 else (2 if symbol=='MXNJPY' else 3)),risk_cap=min(settings.risk_per_trade_pct/100,remaining/capital))
     r=plan(c,limits,side,h['atr'],t.get('suggested_leverage'),conf,f['signal'],now-t['at'],now-f['at'],'open',demo=True,margin_verified=True,consistent=consistent,spread_cap_pips=min(2.5,settings.max_spread_pips),demo_trial=True)
     risk_cap=capital*min(TRIAL_RISK[symbol],limits.risk_cap,.03)
     gross_cap=capital*min(TRIAL_CAPS[symbol],limits.leverage_cap,limits.currency_cap,t['suggested_leverage'],5)

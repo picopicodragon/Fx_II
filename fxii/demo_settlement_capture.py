@@ -35,14 +35,15 @@ def tick(engine,primary,now=None):
     with engine.store.connect() as db:
         rows=db.execute("SELECT id,decision_id,payload,created,symbol,ticket FROM demo_transport WHERE account=? AND server=? AND action='OPEN' AND status IN ('publishing','sent','unknown','acknowledged') AND created>=? ORDER BY id DESC",
                         (ident[0],ident[1],now-MAX_AGE)).fetchall()
-        order=None
-        for row in rows:
-            try:
-                if json.loads(row['payload']).get('ranking',{}).get('ranking_policy') in ('price_only_trial','manual_swap_trial'):
-                    order=row;break
-            except (ValueError,TypeError,AttributeError):continue
-        if order is None:return
-        last=db.execute("SELECT MAX(at) FROM demo_settlement_evidence WHERE account=? AND server=? AND order_id=?",(ident[0],ident[1],order['id'])).fetchone()[0]
+    for order in reversed(rows):
+        try:
+            if json.loads(order['payload']).get('ranking',{}).get('ranking_policy') not in ('price_only_trial','manual_swap_trial'):continue
+            with engine.store.connect() as db:
+                last=db.execute("SELECT MAX(at) FROM demo_settlement_evidence WHERE account=? AND server=? AND order_id=?",(ident[0],ident[1],order['id'])).fetchone()[0]
+            followup(engine,primary,now,ident,order,last)
+        except (ValueError,TypeError,AttributeError,sqlite3.Error):continue
+
+def followup(engine,primary,now,ident,order,last):
     key='demo_settlement_attempt:'+str(ident[0])+':'+str(order['id'])
     try:attempt=float(engine.store.get(key,'0'))
     except (ValueError,TypeError):attempt=0
@@ -58,7 +59,7 @@ def tick(engine,primary,now=None):
         sample=record(engine,primary,now,phase='followup',decision_id=order['decision_id'],order_id=order['id'])
         ticket=order['ticket']
         p=sample['pairs'].get(order['symbol'],{})
-        if ticket and not p.get('positions') and any(int(r[0])==ticket for r in p.get('history',[])):
+        if ticket and not any(v.get('ticket')==ticket for v in p.get('positions',[])) and any(int(r[0])==ticket for r in p.get('history',[])):
             if not closed_at:engine.store.set(close_key,str(now))
         elif closed_at:engine.store.set(close_key,'0')
     except (OSError,ValueError,KeyError,TypeError,ArithmeticError,sqlite3.Error):
