@@ -77,3 +77,12 @@ def test_sender_pin_blocks_wrong_bot(monkeypatch):
     assert line.provider_block(provider,NOW)
     provider['account']=hashlib.sha256(expected.encode()).hexdigest()
     assert line.provider_block(provider,NOW) is None
+
+def test_explicit_important_news_bypasses_digest(system,monkeypatch):
+    configured(monkeypatch);store,_,_=system;p.activate(store)
+    with store.connect() as db:
+        enqueue(db,'稼働・分析','ordinary',NOW)
+        enqueue(db,'重要ニュース','important',NOW)
+    calls=[]
+    assert p.tick_mail(store,NOW,lambda cfg,body,subject:(calls.append(body) or 'accepted'))=='accepted'
+    assert 'important' in calls[0] and 'ordinary' not in calls[0]

@@ -6,7 +6,7 @@ from . import line_notify as line
 
 KEY='notification_policy_v1'
 POSITION='ポジション変化'
-URGENT=(POSITION,'警告・異常','復旧','発注異常')
+URGENT=(POSITION,'警告・異常','復旧','発注異常','重要ニュース')
 def active(db):
     row=db.execute('SELECT value FROM kv WHERE key=?',(KEY,)).fetchone()
     return bool(row and row[0]=='gmail_primary')

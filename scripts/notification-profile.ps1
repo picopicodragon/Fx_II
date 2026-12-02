@@ -41,7 +41,13 @@ function Save-FxIINotificationProfile([string]$Path=(Get-FxIINotificationProfile
     $tmp=$Path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
     try {
         Export-Clixml -InputObject $profile -LiteralPath $tmp -ErrorAction Stop
-        if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($tmp,$Path,$null) }
+        if (Test-Path -LiteralPath $Path) {
+            # PowerShell binds a null string argument as an empty path.
+            # Supply a real encrypted backup path and remove only on success.
+            $backup=$tmp+'.bak'
+            [IO.File]::Replace($tmp,$Path,$backup)
+            if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }
+        }
         else { [IO.File]::Move($tmp,$Path) }
     } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }
 }

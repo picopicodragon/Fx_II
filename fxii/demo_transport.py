@@ -27,8 +27,10 @@ def evidence(engine,primary):
     if primary.get('demo')!=1 or primary.get('server')!=SERVER or primary.get('currency')!='JPY':raise ValueError('Rakuten JPY demo required')
     if primary.get('age_seconds',999)>35:raise ValueError('Primary snapshot stale')
     p=engine.bridge.path/'demo_v040'/'executor.csv'
+    started=time.monotonic()
     r,mtime=read_executor_heartbeat(p)
     now=time.time()
+    if primary.get('age_seconds',999)+time.monotonic()-started>35:raise ValueError('Primary snapshot stale after heartbeat read')
     if not -5<=now-mtime<=15:raise ValueError('Stale executor heartbeat')
     if len(r)!=1 or len(r[0])!=8:raise ValueError('Malformed executor heartbeat')
     a,s,t,enabled,allowed,count,version,currency=r[0]
