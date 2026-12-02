@@ -68,3 +68,12 @@ def test_order_alert_is_gmail_only(system,monkeypatch):
     with store.connect() as db:
         assert db.execute('SELECT category FROM primary_mail_outbox').fetchone()[0]=='発注異常'
         assert db.execute('SELECT COUNT(*) FROM line_outbox').fetchone()[0]==0
+
+def test_sender_pin_blocks_wrong_bot(monkeypatch):
+    import hashlib
+    expected='U'+'a'*32
+    monkeypatch.setenv('FXII_LINE_EXPECTED_BOT_ID',expected)
+    provider=dict(account=hashlib.sha256(('U'+'b'*32).encode()).hexdigest(),at=NOW,kind='limited',remaining=100)
+    assert line.provider_block(provider,NOW)
+    provider['account']=hashlib.sha256(expected.encode()).hexdigest()
+    assert line.provider_block(provider,NOW) is None

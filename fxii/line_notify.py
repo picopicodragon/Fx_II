@@ -164,6 +164,10 @@ def sync_provider(store,cfg,now,reader=read_provider,force=False):
 
 def provider_block(p,now):
     if p.get('error'):return p['error']
+    expected=os.environ.get('FXII_LINE_EXPECTED_BOT_ID','').strip()
+    if expected:
+        if not re.fullmatch(r'U[0-9a-fA-F]{32}',expected):return 'LINE送信元固定設定不正'
+        if p.get('account')!=hashlib.sha256(expected.encode()).hexdigest():return 'LINE送信元不一致・送信停止'
     if not p.get('at') or now-p['at']>QUOTA_POLL:return 'LINE送信枠未確認'
     if p.get('blocked_until',0)>now:return 'LINE側送信制限中（再確認待ち）'
     if p.get('kind')=='limited' and p.get('remaining',0)<=0:return 'LINE月間送信枠到達'

@@ -48,7 +48,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -ne '9705bc874cc915d6ef9bb34a11c85c7a1e1af222') { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -ne '5f678cfbb27573597bc7d47d123cd21240fdfe8a') { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -63,7 +63,7 @@ New-Item -ItemType Directory -Path (Split-Path $stage -Parent) -Force | Out-Null
 git --no-pager worktree add --detach $stage $Expected
 Check-Exit 'Isolated checkout failed'
 Write-Host "`n=== 2. ISOLATED BUILD AND FULL REGRESSION ==="
-$keys = @('FXII_HOME','FXII_BRIDGE_DIR','FXII_DEMO_EXECUTION','FXII_OFFICIAL_SWAP_POLL','FXII_OFFICIAL_SWAP_PERMISSION','FXII_EXTERNAL_INDEX_PERMISSION','FXII_EXTERNAL_INDEX_FILE','OPENAI_API_KEY','PYTHONPATH')
+$keys = @('FXII_HOME','FXII_BRIDGE_DIR','FXII_DEMO_EXECUTION','FXII_OFFICIAL_SWAP_POLL','FXII_OFFICIAL_SWAP_PERMISSION','FXII_EXTERNAL_INDEX_PERMISSION','FXII_EXTERNAL_INDEX_FILE','OPENAI_API_KEY','PYTHONPATH','GMAIL_ENABLED','GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','FXII_LINE_EXPECTED_BOT_ID')
 $saved = Save-Env $keys
 try {
     Set-Location $stage
@@ -74,7 +74,9 @@ try {
     $env:FXII_OFFICIAL_SWAP_PERMISSION='0'
     $env:FXII_EXTERNAL_INDEX_PERMISSION='0'
     $env:PYTHONPATH=$stage
-    Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
+    foreach ($key in @('OPENAI_API_KEY','GMAIL_ENABLED','GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','FXII_LINE_EXPECTED_BOT_ID')) {
+        [Environment]::SetEnvironmentVariable($key,$null,'Process')
+    }
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
     & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py
@@ -99,7 +101,9 @@ try {
     $env:FXII_OFFICIAL_SWAP_PERMISSION='0'
     $env:FXII_EXTERNAL_INDEX_PERMISSION='0'
     $env:PYTHONPATH=$stage
-    Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
+    foreach ($key in @('OPENAI_API_KEY','GMAIL_ENABLED','GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','FXII_LINE_EXPECTED_BOT_ID')) {
+        [Environment]::SetEnvironmentVariable($key,$null,'Process')
+    }
     $probe = @'
 import json, sqlite3, sys, time
 from pathlib import Path
