@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Root,
     [Parameter(Mandatory=$true)][string]$Expected,
     [switch]$StartPaper,
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    [int]$ReviewRequoteOrderId=0
 )
 $ErrorActionPreference = 'Stop'
 $env:GIT_PAGER = 'cat'
@@ -48,7 +49,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -ne '5f678cfbb27573597bc7d47d123cd21240fdfe8a') { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -ne '7c5479b420ba22658fc22856f69d3fd3bba3b5f9') { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -79,7 +80,7 @@ try {
     }
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
-    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py
+    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py tests/test_requote_review.py
     Check-Exit 'Research tests failed'
     & $python -m pytest -q
     Check-Exit 'Full regression failed'
@@ -175,6 +176,38 @@ $headers = @{'X-FXII-Token'=(Get-Token)}
 $demo = Get-DemoState
 $demoOptIn = $demo.process_opt_in -eq $true
 $researchBefore=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
+if ($ReviewRequoteOrderId -gt 0) {
+    if ($demo.execution_enabled -or $demo.executor.connected -ne $true -or $null -eq $demo.executor.orders -or $demo.executor.orders -ne 0) { throw 'Stopped flat executor required for requote review' }
+    $reviewTarget=@($demo.orders | Where-Object { $_.id -eq $ReviewRequoteOrderId -and $_.status -eq 'unknown' -and $_.detail -eq 'UNCERTAIN_138' })
+    if ($reviewTarget.Count -ne 1) { throw 'Exact unresolved requote required' }
+    Write-Host '=== REQUOTE REVIEW PREVIEW (NO WRITES) ==='
+    Push-Location $stage
+    try {
+        & $python -m fxii.requote_review --order-id $ReviewRequoteOrderId
+        Check-Exit 'Requote evidence did not reconcile; deployment stopped'
+        Write-Host 'Check MT4 Account History (All History) and Trade tab: no corresponding fill or pending order.'
+        if ((Read-Host 'Enter REVIEW-NO-FILL after verifying MT4') -cne 'REVIEW-NO-FILL') { throw 'Review cancelled' }
+        $reviewBackup=Join-Path $stage 'before_requote_review.sqlite3'
+        $backupReview=@'
+import sqlite3,sys
+from pathlib import Path
+from contextlib import closing
+from fxii.config import home
+p=home()/'fxii.sqlite3';dst=Path(sys.argv[1])
+if dst.exists():raise SystemExit('Review backup already exists')
+with closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=15)) as a:
+    with closing(sqlite3.connect(dst)) as b:
+        a.backup(b)
+        if b.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise SystemExit('Review backup invalid')
+'@
+        $backupReview | & $python - $reviewBackup
+        Check-Exit 'Review backup failed'
+        & $python -m fxii.requote_review --order-id $ReviewRequoteOrderId --confirm
+        Check-Exit 'Requote review failed'
+        Write-Host "REQUOTE REVIEW PASS; backup: $reviewBackup"
+    } finally { Pop-Location }
+    $demo=Get-DemoState
+}
 Assert-Flat $demo
 Invoke-RestMethod "$url/api/execution/demo-auto" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"enabled":false}' -TimeoutSec 90 | Out-Null
 Start-Sleep -Seconds 16

@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS demo_transport (
  expires REAL NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
  ticket INTEGER, UNIQUE(account,server,symbol,decision_id)
 );
+CREATE TABLE IF NOT EXISTS demo_requote_reviews (
+ order_id INTEGER PRIMARY KEY, at REAL NOT NULL, evidence TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS demo_order_reviews (
  order_id INTEGER PRIMARY KEY, account INTEGER NOT NULL, server TEXT NOT NULL,
  ticket INTEGER NOT NULL, at REAL NOT NULL, evidence TEXT NOT NULL

@@ -83,7 +83,7 @@ def atomic(path, line):
     os.replace(tmp,path)
 
 def poll(engine):
-    now=time.time();uncertain=False;alerts=[]
+    now=time.time();uncertain=False;alerts=[];uncertain_reason=None
     with engine.store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         pending=db.execute("SELECT * FROM demo_transport WHERE status IN ('publishing','sent','unknown')").fetchall()
@@ -98,13 +98,23 @@ def poll(engine):
             if ident==r['id'] and account==r['account'] and server==r['server'] and action==r['action'] and r['created']-2<=at<=now+5:
                 p=json.loads(r['payload'])
                 state='acknowledged' if code=='OK' and ticket>0 and (action=='OPEN' or ticket==p.get('ticket')) else 'rejected' if code.startswith('REJECT_') and ticket==0 else 'unknown'
+                # MT4 ERR_REQUOTE is a definitive OPEN rejection, not a timeout.
+                # Legacy unknown orders require separate evidence-based review.
+                if r['status']=='sent' and action=='OPEN' and code=='UNCERTAIN_138' and ticket==0 and at<=r['expires']:
+                    state='rejected'
                 db.execute('UPDATE demo_transport SET status=?,detail=?,ticket=? WHERE id=?',(state,code,ticket or None,r['id']))
                 uncertain=uncertain or state=='unknown'
-                if state in ('rejected','unknown') and r['status']!=state:alerts.append(f"{r['symbol']} order #{r['id']}: {state}")
+                if state=='unknown':uncertain_reason=f"{r['symbol']} order #{r['id']}: unknown ({code}); review required"
+                if state in ('rejected','unknown') and r['status']!=state:alerts.append(f"{r['symbol']} order #{r['id']}: {state} ({code})")
             elif now>r['expires']+10 or r['status']=='unknown':
-                db.execute("UPDATE demo_transport SET status='unknown',detail='Unconfirmed; never resend' WHERE id=?",(r['id'],));uncertain=True
+                if r['status']!='unknown':db.execute("UPDATE demo_transport SET status='unknown',detail='Unconfirmed; never resend' WHERE id=?",(r['id'],))
+                uncertain=True
+                uncertain_reason=f"{r['symbol']} order #{r['id']}: unknown ({r['detail'] or 'Unconfirmed'}); review required"
                 if r['status']!='unknown':alerts.append(f"{r['symbol']} order #{r['id']}: unknown")
-    if uncertain:revoke(engine)
+    if uncertain:
+        revoke(engine)
+        engine.store.set('demo_block_v2',uncertain_reason or 'Unknown order result; review required')
+    elif alerts:engine.store.set('demo_block_v2',alerts[-1])
     for alert in alerts:engine.store.event('WARN','demo_order_alert',alert)
 
 def submit(engine,primary,symbol,action,payload,decision_id=None):

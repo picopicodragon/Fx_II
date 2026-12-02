@@ -33,6 +33,7 @@ def arm(engine,primary,settings,*,policy='verified_carry'):
     loss_budget(engine.store,primary,settings,time.time())
     engine.store.set(KEY,json.dumps(dict(account=primary['account'],server=primary['server'],balance=primary['balance'],capital=settings.virtual_capital_jpy,at=time.time(),ranking_policy=policy)))
     engine.store.set('demo_rank_v1','{}')
+    engine.store.set('demo_block_v2','Armed; waiting for fresh candidate evaluation')
     engine.store.set('demo_mode_v1','auto')
 
 def candidate(engine,primary,pairs,state,settings,symbol,now):
