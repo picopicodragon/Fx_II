@@ -171,6 +171,8 @@ if ($ValidateOnly) {
 }
 
 Write-Host "`n=== 4. SAFE STOP PREFLIGHT ==="
+. (Join-Path $stage 'scripts\notification-profile.ps1')
+if (Import-FxIINotificationProfile) { Write-Host 'Protected notification profile loaded' }
 $headers = @{'X-FXII-Token'=(Get-Token)}
 $demo = Get-DemoState
 $demoOptIn = $demo.process_opt_in -eq $true
