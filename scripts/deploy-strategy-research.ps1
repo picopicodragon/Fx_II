@@ -49,7 +49,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -ne '7c5479b420ba22658fc22856f69d3fd3bba3b5f9') { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -ne 'dc6db5c90b255fd267ccfdce1ad63c94b8f3895b') { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -80,7 +80,7 @@ try {
     }
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
-    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py tests/test_requote_review.py
+    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py tests/test_requote_review.py tests/test_decision_timeline.py
     Check-Exit 'Research tests failed'
     & $python -m pytest -q
     Check-Exit 'Full regression failed'
@@ -91,6 +91,8 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
     Check-Exit 'Dashboard JavaScript syntax failed'
     & node --check (Join-Path $stage 'fxii\static\research.js')
     Check-Exit 'Research JavaScript syntax failed'
+    & node --test (Join-Path $stage 'tests/test_chart_ui.cjs')
+    Check-Exit 'Chart interaction tests failed'
 }
 
 Write-Host "`n=== 3. LIVE READ-ONLY RESEARCH PROBE (NO ORDERS) ==="

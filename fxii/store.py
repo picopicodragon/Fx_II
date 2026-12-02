@@ -231,6 +231,29 @@ class Store:
         with self.connect() as db:
             return [dict(x) for x in db.execute('SELECT * FROM decisions ORDER BY id DESC LIMIT ?', (limit,))]
 
+    def decision_timeline(self, account, symbol, now=None):
+        """Read-only, pair/account-scoped observation decisions, capped per analysis."""
+        now=time.time() if now is None else now
+        if symbol not in ('USDJPY','MXNJPY','AUDJPY','AUDUSD'):raise ValueError('Invalid symbol')
+        result=dict(as_of=now,account_ready=account is not None,truncated=False,rows=[])
+        if account is None:return result
+        with self.connect() as db:
+            for kind in ('technical','fundamental'):
+                key=kind if symbol=='USDJPY' else kind+':'+symbol
+                # CASE prevents malformed historical JSON from failing the query.
+                found=db.execute("""SELECT id,at,signal,confidence,explanation FROM (
+                    SELECT *,CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END AS m
+                    FROM decisions WHERE kind=? AND at<=?
+                    ) WHERE json_extract(m,'$.account')=? AND json_extract(m,'$.symbol')=?
+                    AND json_extract(m,'$.mode')='observation'
+                    AND signal IN ('BUY','SELL','HOLD','KEEP','CLOSE')
+                    AND confidence BETWEEN 0 AND 1
+                    ORDER BY at DESC,id DESC LIMIT 501""",(key,now,account,symbol)).fetchall()
+                result['truncated']|=len(found)>500
+                result['rows'].extend(dict(row,kind=kind) for row in found[:500])
+        result['rows'].sort(key=lambda row:(row['at'],row['id']))
+        return result
+
     def take_slot(self, slot):
         with self.connect() as db:
             row = db.execute('INSERT OR IGNORE INTO slots(slot,at) VALUES (?,?)', (slot, time.time()))

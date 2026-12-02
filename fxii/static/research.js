@@ -1,14 +1,39 @@
 'use strict';
 let researchData=null;
-let hover=null,priceGeometry=null;
+let hover=null,priceGeometry=null,pricePlotArgs=null,timelinePoints=[];
 const fullJst=t=>new Date(t*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 function chartTime(t,broker){const o=researchData?.clock_offset;return broker?(Number.isFinite(o)?fullJst(t-o)+' JST推定':new Date(t*1000).toISOString().slice(0,16).replace('T',' ')+' srv'):fullJst(t)+' JST'}
 function candleEnd(t,frame){
  if(frame==='MN1'){const d=new Date(t*1000);return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)/1000}
  return t+({M5:300,M15:900,H1:3600,H4:14400,D1:86400,W1:604800}[frame]||0);
 }
+const CHART_HINT='チャート上にカーソルを置くと日時・OHLC・指標を表示します。';
+const DECISION_SIGNALS=['BUY','SELL','HOLD','KEEP','CLOSE'];
+const DECISION_COLORS={BUY:'#47d6b3',SELL:'#ff838a',HOLD:'#f9c876',KEEP:'#68b4ff',CLOSE:'#bd9af5'};
+function cursorAt(point,g){
+ if(!point||!g||!g.bars.length||point.x<105||point.x>g.w-20||point.y<30||point.y>g.h-25)return null;
+ const i=Math.max(0,Math.min(g.bars.length-1,Math.round((point.x-105)*(g.n-1)/(g.w-125))));
+ return {i,price:g.lo+(g.h-25-point.y)/(g.h-55)*(g.hi-g.lo),bar:g.bars[i]};
+}
+function tooltipPosition(x,y,w,h,tw,th){
+ const gap=12,margin=4;
+ return {left:Math.max(margin,Math.min(w-tw-margin,x+gap+tw>w-margin?x-gap-tw:x+gap)),
+ top:Math.max(margin,Math.min(h-th-margin,y+gap+th>h-margin?y-gap-th:y+gap))};
+}
+function hideChartTooltip(id){el(id).hidden=true}
+function showChartTooltip(id,c,point,message){
+ const tip=el(id),r=c.getBoundingClientRect(),p=c.parentElement.getBoundingClientRect();
+ if(!r.width||!r.height){tip.hidden=true;return}
+ tip.textContent=message;tip.hidden=false;
+ const xy=tooltipPosition(r.left-p.left+point.x*r.width/c.width,r.top-p.top+point.y*r.height/c.height,p.width,p.height,tip.offsetWidth,tip.offsetHeight);
+ tip.style.left=xy.left+'px';tip.style.top=xy.top+'px';
+}
+function pointerPoint(c,e){const r=c.getBoundingClientRect();return r.width&&r.height?{x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height}:null}
+function clearPriceHover(){hover=null;hideChartTooltip('priceCursorLabel');el('chartDetail').textContent=CHART_HINT}
+function redrawPrice(){if(pricePlotArgs)plot(...pricePlotArgs)}
 function plot(id,series,bars=[],markers=[],times=[],broker=false){
  const c=el(id),ctx=c.getContext('2d'),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);
+ if(id==='pricechart'){priceGeometry=null;hideChartTooltip('priceCursorLabel');el('chartDetail').textContent=CHART_HINT}
  const vals=series.flatMap(s=>s.values).concat(bars.flatMap(b=>[b.h,b.l])).filter(Number.isFinite);
  if(!vals.length){ctx.fillStyle='#8d9bb0';ctx.fillText('データ蓄積待ち',20,30);return}
  let lo=vals.reduce((a,b)=>Math.min(a,b),Infinity),hi=vals.reduce((a,b)=>Math.max(a,b),-Infinity);
@@ -27,7 +52,77 @@ function plot(id,series,bars=[],markers=[],times=[],broker=false){
  }
  const ts=bars.length?bars.map(b=>b.t):times;
  if(ts.length){ctx.font='11px sans-serif';ctx.fillStyle='#9babc0';for(const i of [...new Set([0,Math.floor((ts.length-1)/2),ts.length-1])]){ctx.textAlign=i===ts.length-1?'right':'left';ctx.fillText(chartTime(ts[i],bars.length>0||broker),x(i),h-5)}ctx.textAlign='left'}
- if(id==='pricechart'){priceGeometry={x,y,n,w,h,lo,hi,bars};if(hover&&bars.length){const i=Math.min(bars.length-1,Math.max(0,Math.round((hover.x-105)*(n-1)/(w-125))));const py=Math.max(30,Math.min(h-25,hover.y));ctx.strokeStyle='#aab8ca';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x(i),30);ctx.lineTo(x(i),h-25);ctx.moveTo(105,py);ctx.lineTo(w-20,py);ctx.stroke();ctx.setLineDash([]);const b=bars[i];el('chartDetail').textContent=chartTime(b.t,true)+' | O '+num(b.o,3)+' H '+num(b.h,3)+' L '+num(b.l,3)+' C '+num(b.c,3)+' | カーソル '+num(lo+(h-25-py)/(h-55)*range,3)+' | '+series.map(s=>s.name+' '+(Number.isFinite(s.values[i])?num(s.values[i],4):'--')).join(' / ')}}
+ if(id==='pricechart'){
+   priceGeometry={x,y,n,w,h,lo,hi,bars};
+   const hit=cursorAt(hover,priceGeometry);
+   if(hit){
+     const {i,bar:b,price}=hit,py=hover.y,precision=researchData?.symbol==='AUDUSD'?5:3;
+     ctx.strokeStyle='#aab8ca';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x(i),30);ctx.lineTo(x(i),h-25);ctx.moveTo(105,py);ctx.lineTo(w-20,py);ctx.stroke();ctx.setLineDash([]);
+     const date=chartTime(b.t,true),value=num(price,precision);
+     showChartTooltip('priceCursorLabel',c,hover,date+'\n価格 '+value);
+     el('chartDetail').textContent=date+' | O '+num(b.o,precision)+' H '+num(b.h,precision)+' L '+num(b.l,precision)+' C '+num(b.c,precision)+' | カーソル '+value+' | '+series.map(s=>s.name+' '+(Number.isFinite(s.values[i])?num(s.values[i],Math.max(4,precision)):'--')).join(' / ');
+   }
+ }
+}
+function decisionName(kind){return kind==='technical'?'テクニカル':'ニュース分析'}
+function decisionWindow(data,days){
+ const end=data.as_of,all=data.rows||[],start=days?end-days*86400:Math.min(end,...all.map(r=>r.at));
+ const from=Number.isFinite(start)&&start<end?start:end-3600;
+ return {from,to:end,rows:all.filter(r=>r.at>=from&&r.at<=end)};
+}
+function decisionPoints(rows,from,to,w,h){
+ const left=112,right=w-28,top=36,lane=(h-64)/2,span=Math.max(1,to-from);
+ const y=(kind,signal)=>top+(kind==='technical'?0:lane)+DECISION_SIGNALS.indexOf(signal)*(lane-24)/4;
+ return {left,right,top,lane,y,points:rows.filter(r=>DECISION_SIGNALS.includes(r.signal)&&['technical','fundamental'].includes(r.kind)).map(row=>({x:left+(row.at-from)/span*(right-left),y:y(row.kind,row.signal),row}))};
+}
+function nearestDecision(p,points,sx=1,sy=1){
+ let best=null,dist=12;
+ for(const v of points){const d=Math.hypot((p.x-v.x)*sx,(p.y-v.y)*sy);if(d<=dist){dist=d;best=v}}
+ return best;
+}
+function clearDecisionTimeline(message){
+ timelinePoints=[];hideChartTooltip('decisionCursorLabel');
+ const c=el('decisionchart');c.getContext('2d').clearRect(0,0,c.width,c.height);
+ el('decisionTimelineStatus').textContent=message;
+ el('decisionPointDetail').textContent='判断点にカーソルを置くと判断日時・信頼度・理由を表示します。';
+ el('decisionTimelineRows').replaceChildren();
+}
+function drawDecisionTimeline(){
+ const d=researchData,source=d?.decision_timeline;
+ if(!d||d.symbol!==el('pairSelect').value||!source||!Number.isFinite(source.as_of)){clearDecisionTimeline('判断履歴未取得');return}
+ const win=decisionWindow(source,Number(el('decisionRange').value)),c=el('decisionchart'),ctx=c.getContext('2d'),w=c.width,h=c.height;
+ clearDecisionTimeline('');
+ const g=decisionPoints(win.rows,win.from,win.to,w,h);timelinePoints=g.points;
+ ctx.font='13px sans-serif';ctx.fillStyle='#d4e2f1';
+ for(const kind of ['technical','fundamental']){
+   const start=g.y(kind,'BUY');
+   ctx.fillStyle='#d4e2f1';ctx.fillText(decisionName(kind),8,start-16);
+   for(const signal of DECISION_SIGNALS){
+     const y=g.y(kind,signal);ctx.fillStyle=DECISION_COLORS[signal];ctx.fillText(signal,16,y+4);
+     ctx.strokeStyle='#35435b';ctx.beginPath();ctx.moveTo(g.left,y);ctx.lineTo(g.right,y);ctx.stroke();
+   }
+ }
+ ctx.fillStyle='#9babc0';ctx.font='12px sans-serif';
+ for(const ratio of [0,.5,1]){
+   const x=g.left+(g.right-g.left)*ratio;ctx.textAlign=ratio===1?'right':ratio===.5?'center':'left';
+   ctx.fillText(fullJst(win.from+(win.to-win.from)*ratio),x,h-7);
+ }
+ ctx.textAlign='left';
+ for(const v of timelinePoints){
+   ctx.fillStyle=DECISION_COLORS[v.row.signal];ctx.beginPath();ctx.arc(v.x,v.y,4.5,0,Math.PI*2);ctx.fill();
+   ctx.strokeStyle='#10192a';ctx.lineWidth=1;ctx.stroke();
+ }
+ const technical=win.rows.filter(r=>r.kind==='technical').length,news=win.rows.filter(r=>r.kind==='fundamental').length;
+ el('decisionTimelineStatus').textContent=d.symbol+' ｜ JST ｜ テクニカル '+technical+'件 / ニュース '+news+'件'+(source.truncated?' ｜ 取得上限あり（各分析最新500件）':'')+(source.account_ready?'':' ｜ 口座未確認')+(win.rows.length?'':' ｜ 対象期間の記録なし');
+ const body=el('decisionTimelineRows');
+ for(const r of win.rows.slice().reverse().slice(0,50)){
+   const row=document.createElement('tr');
+   for(const val of [fullJst(r.at),decisionName(r.kind),r.signal,Math.round(r.confidence*100)+'%',r.explanation]){
+     const cell=document.createElement('td');cell.textContent=val;row.append(cell);
+   }
+   row.children[2].style.color=DECISION_COLORS[r.signal];body.append(row);
+ }
+ if(!win.rows.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=5;cell.textContent='対象期間の判断記録なし';row.append(cell);body.append(row)}
 }
 function moving(b,n){let v=b[0]?.c||0;return b.map(x=>v+=(x.c-v)*2/(n+1))}
 function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect').value)return;const d=researchData,all=d.charts[el('frame').value]?.bars||[],count=Number(el('chartCount').value),b=all.slice(-count),s=d.samples||[];
@@ -38,7 +133,8 @@ function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect')
  if(el('showBB').checked)series.push(line('bb_upper','BB +2σ','#bd9af5'),line('bb_lower','BB -2σ','#bd9af5'),line('bb_middle','BB middle','#8d9bb0'));
  if(el('showLevels').checked)series.push(line('resistance','Resistance','#ff838a'),line('support','Support','#47d6b3'));
  const markers=(d.markers||[]).flatMap(m=>[{t:m.open_time,price:m.open_price,side:m.side,kind:'open'},{t:m.close_time,price:m.close_price,side:m.side,kind:'close'}]).concat((d.positions||[]).map(p=>({t:p.opened,price:p.price,side:p.side,kind:'open'})));
- plot('pricechart',series,b,markers);
+ pricePlotArgs=['pricechart',series,b,markers];redrawPrice();
+ drawDecisionTimeline();
  function sub(id,check,ss){el(id).hidden=!el(check).checked;if(el(check).checked)plot(id,ss,[],[],b.map(x=>x.t),true)}
  sub('macdchart','showMACD',[line('macd','MACD','#68b4ff'),line('macd_signal','Signal','#f9c876'),{name:'Histogram',color:'#47d6b3',hist:true,values:values.map(v=>v?v.macd-v.macd_signal:null)}]);
  sub('rsichart','showRSI',[line('rsi','RSI14','#bd9af5'),{name:'70',color:'#ff838a',values:b.map(()=>70)},{name:'30',color:'#47d6b3',values:b.map(()=>30)}]);
@@ -69,19 +165,29 @@ function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect')
  el('decisionHistory').innerHTML=d.decisions.filter(x=>JSON.stringify(x).toLowerCase().includes(q)).map(x=>{let m={};try{m=JSON.parse(x.metadata)}catch{}const u=m.usage||{};return '<details data-id="'+Number(x.id)+'" '+(oldOpen.has(String(x.id))?'open':'')+'><summary>'+esc(fullJst(x.at)+' '+(x.kind.startsWith('technical')?'テクニカル':'ファンダメンタル')+' '+esc(m.symbol||'USDJPY')+' '+(names[x.signal]||x.signal)+' ('+x.signal+') '+Math.round(x.confidence*100)+'%')+'</summary><h3>判断理由</h3><p>'+esc(x.explanation)+'</p><h3>判断のきっかけ</h3>'+events(m.evidence?.triggers||[])+'<p>API推定費用：'+esc(u.estimated_jpy==null?'記録なし':'¥'+num(u.estimated_jpy))+'</p><p>リスク要因：'+esc((m.risk_flags||[]).join(' / ')||'記録なし')+'</p><details><summary>元の分析データ</summary><pre>'+esc(JSON.stringify(m,null,2))+'</pre></details></details>'}).join('');
 }
 let researchRequest=0;
-async function refreshResearch(){if(!token)return;const seq=++researchRequest;try{const d=await api('research?days='+encodeURIComponent(el('assetRange').value)+'&symbol='+encodeURIComponent(el('pairSelect').value));if(seq!==researchRequest||d.symbol!==el('pairSelect').value)return;researchData=d;drawResearch()}catch(e){if(seq===researchRequest)el('indicatorMap').textContent='データ取得エラー: '+e.message}}
-el('frame').onchange=drawResearch;el('decisionFilter').oninput=drawResearch;
+async function refreshResearch(){if(!token)return;const seq=++researchRequest;try{const d=await api('research?days='+encodeURIComponent(el('assetRange').value)+'&symbol='+encodeURIComponent(el('pairSelect').value));if(seq!==researchRequest||d.symbol!==el('pairSelect').value)return;researchData=d;drawResearch()}catch(e){if(seq===researchRequest){el('indicatorMap').textContent='データ取得エラー: '+e.message;clearDecisionTimeline('判断履歴取得失敗');clearPriceHover();pricePlotArgs=null;plot('pricechart',[])}}}
+el('frame').onchange=()=>{clearPriceHover();drawResearch()};el('decisionFilter').oninput=drawResearch;
 
-for(const id of ['showEma','showBB','showLevels','showMACD','showRSI','showATR','showADX','chartCount'])el(id).onchange=drawResearch;
+for(const id of ['showEma','showBB','showLevels','showMACD','showRSI','showATR','showADX','chartCount'])el(id).onchange=()=>{clearPriceHover();drawResearch()};
 el('exportDecisions').onclick=()=>{if(!researchData)return;const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const rows=[['at','kind','signal','confidence','explanation','metadata'],...researchData.decisions.map(x=>[stamp(x.at),x.kind,x.signal,x.confidence,x.explanation,x.metadata])];const blob=new Blob(['\ufeff'+rows.map(r=>r.map(v=>q(/^[=+@-]/.test(String(v))?"'"+v:v)).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fxii-decisions.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 
 el('assetRange').onchange=refreshResearch;
-el('tabs').addEventListener('click',e=>{const tab=e.target.dataset.tab;if(!tab)return;el('pairToolbar').hidden=tab==='history'||tab==='journal';document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==tab);document.querySelectorAll('[data-tab]').forEach(p=>p.setAttribute('aria-pressed',String(p.dataset.tab===tab)));if(tab==='journal'){journalBefore=0;void refreshJournal()}else drawResearch()});
+el('tabs').addEventListener('click',e=>{const tab=e.target.dataset.tab;if(!tab)return;el('pairToolbar').hidden=tab==='history'||tab==='journal';document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==tab);document.querySelectorAll('[data-tab]').forEach(p=>p.setAttribute('aria-pressed',String(p.dataset.tab===tab)));if(tab==='journal'){journalBefore=0;void refreshJournal()}else {clearPriceHover();hideChartTooltip('decisionCursorLabel');drawResearch()}});
 
-el('pricechart').addEventListener('pointermove',e=>{const c=el('pricechart'),r=c.getBoundingClientRect();hover={x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height};drawResearch()});
-el('pricechart').addEventListener('pointerleave',()=>{hover=null;drawResearch()});
+el('pricechart').addEventListener('pointermove',e=>{hover=pointerPoint(el('pricechart'),e);redrawPrice()});
+el('pricechart').addEventListener('pointerleave',()=>{clearPriceHover();redrawPrice()});
+el('pricechart').addEventListener('pointercancel',()=>{clearPriceHover();redrawPrice()});
+el('decisionRange').onchange=drawDecisionTimeline;
+el('decisionchart').addEventListener('pointermove',e=>{
+ const c=el('decisionchart'),p=pointerPoint(c,e),rect=c.getBoundingClientRect(),hit=p?nearestDecision(p,timelinePoints,rect.width/c.width,rect.height/c.height):null;
+ if(!hit){hideChartTooltip('decisionCursorLabel');return}
+ const d=hit.row;
+ showChartTooltip('decisionCursorLabel',c,p,fullJst(d.at)+' JST\n'+decisionName(d.kind)+' '+d.signal+' '+Math.round(d.confidence*100)+'%');
+ el('decisionPointDetail').textContent=fullJst(d.at)+' JST ｜ '+decisionName(d.kind)+' '+d.signal+' '+Math.round(d.confidence*100)+'% ｜ '+d.explanation;
+});
+for(const event of ['pointerleave','pointercancel'])el('decisionchart').addEventListener(event,()=>hideChartTooltip('decisionCursorLabel'));
 
-el('pairSelect').onchange=()=>{hover=null;const symbol=el('pairSelect').value;el('quoteSymbol').textContent=symbol;el('quote').textContent='--';el('spread').textContent='取得中';el('swaps').textContent='Swap 取得中';el('chartTitle').textContent=symbol+' チャート / 指標マップ';el('assetPairTitle').textContent=symbol+' 通貨別損益';for(const id of ['pricechart','macdchart','rsichart','atrchart','adxchart','pnlchart','realizedchart','lotchart'])plot(id,[]);for(const id of ['indicatorMap','chartDetail','carryView','triggerView','pairAssetSummary','pairAssetStatus','performance','technical','fundamental','technicalReason','fundamentalReason'])el(id).textContent='取得中';el('positions').innerHTML='<tr><td colspan="7">取得中</td></tr>';el('closedtrades').innerHTML='<tr><td colspan="7">取得中</td></tr>';void refreshAll();};
+el('pairSelect').onchange=()=>{clearPriceHover();pricePlotArgs=null;clearDecisionTimeline('取得中');const symbol=el('pairSelect').value;el('quoteSymbol').textContent=symbol;el('quote').textContent='--';el('spread').textContent='取得中';el('swaps').textContent='Swap 取得中';el('chartTitle').textContent=symbol+' チャート / 指標マップ';el('assetPairTitle').textContent=symbol+' 通貨別損益';for(const id of ['pricechart','macdchart','rsichart','atrchart','adxchart','pnlchart','realizedchart','lotchart'])plot(id,[]);for(const id of ['indicatorMap','chartDetail','carryView','triggerView','pairAssetSummary','pairAssetStatus','performance','technical','fundamental','technicalReason','fundamentalReason'])el(id).textContent='取得中';el('positions').innerHTML='<tr><td colspan="7">取得中</td></tr>';el('closedtrades').innerHTML='<tr><td colspan="7">取得中</td></tr>';void refreshAll();};
 
 let journalBefore=0,journalNext=null,journalData=[],journalSeq=0;
 const journalKinds={system:'起動',shutdown:'停止',demo_execution:'デモ発注',position_change:'建玉変化',observation_gap:'観測中断・復旧',feed_health:'観測異常',feed_recovered:'観測復旧',multi_fundamental:'ファンダメンタル分析',multi_technical:'テクニカル分析',ai_context:'AI出力補正',strategy_research:'仮想戦略研究'};
