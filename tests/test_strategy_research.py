@@ -212,6 +212,9 @@ def test_deployment_embedded_python_compiles():
     import re
     from pathlib import Path
     script=(Path(__file__).resolve().parents[1]/'scripts'/'deploy-strategy-research.ps1').read_text(encoding='utf-8')
-    snippets=re.findall(r"@'\n(.*?)\n'@",script,re.S)
-    assert len(snippets)==2
-    for code in snippets:compile(code,'deployment_probe','exec')
+    snippets=re.findall(r"\$(\w+)\s*=\s*@'\n(.*?)\n'@",script,re.S)
+    # All three embedded Python scripts must compile, including the backup
+    # before changing the unresolved order's review state.
+    assert [name for name,_ in snippets]==['probe','backupReview','backupCode']
+    assert len(re.findall(r"@'\n(.*?)\n'@",script,re.S))==len(snippets)
+    for name,code in snippets:compile(code,'deployment_'+name,'exec')
