@@ -21,12 +21,11 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'scripts/deploy-strategy-research.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Host; throw 'PowerShell syntax failure' }
-          foreach ($path in @('scripts/start.ps1','scripts/notification-profile.ps1','scripts/deploy-notifications.ps1','tests/notification_profile.ps1')) {
+          foreach ($path in @('scripts/start.ps1','scripts/deploy-notifications.ps1')) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path), [ref]$tokens, [ref]$errors) | Out-Null
             if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Host; throw 'Notification PowerShell syntax failure' }
           }
-          & ./tests/notification_profile.ps1
           node --check fxii/static/app.js
           if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax failure' }
           node --check fxii/static/research.js

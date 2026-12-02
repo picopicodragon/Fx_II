@@ -63,7 +63,7 @@ New-Item -ItemType Directory -Path (Split-Path $stage -Parent) -Force | Out-Null
 git --no-pager worktree add --detach $stage $Expected
 Check-Exit 'Isolated checkout failed'
 Write-Host "`n=== 2. ISOLATED BUILD AND FULL REGRESSION ==="
-$keys = @('FXII_HOME','FXII_BRIDGE_DIR','FXII_DEMO_EXECUTION','FXII_OFFICIAL_SWAP_POLL','FXII_OFFICIAL_SWAP_PERMISSION','FXII_EXTERNAL_INDEX_PERMISSION','FXII_EXTERNAL_INDEX_FILE','OPENAI_API_KEY','PYTHONPATH','GMAIL_ENABLED','GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','FXII_LINE_EXPECTED_BOT_ID')
+$keys = @('FXII_HOME','FXII_BRIDGE_DIR','FXII_DEMO_EXECUTION','FXII_OFFICIAL_SWAP_POLL','FXII_OFFICIAL_SWAP_PERMISSION','FXII_EXTERNAL_INDEX_PERMISSION','FXII_EXTERNAL_INDEX_FILE','OPENAI_API_KEY','PYTHONPATH','GMAIL_ENABLED','GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','GMAIL_SMTP_HOST','GMAIL_SMTP_PORT','LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','FXII_LINE_EXPECTED_BOT_ID')
 $saved = Save-Env $keys
 try {
     Set-Location $stage
@@ -74,12 +74,12 @@ try {
     $env:FXII_OFFICIAL_SWAP_PERMISSION='0'
     $env:FXII_EXTERNAL_INDEX_PERMISSION='0'
     $env:PYTHONPATH=$stage
-    foreach ($key in @('OPENAI_API_KEY','GMAIL_ENABLED','GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','FXII_LINE_EXPECTED_BOT_ID')) {
+    foreach ($key in @('OPENAI_API_KEY','GMAIL_ENABLED','GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','GMAIL_SMTP_HOST','GMAIL_SMTP_PORT','LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','FXII_LINE_EXPECTED_BOT_ID')) {
         [Environment]::SetEnvironmentVariable($key,$null,'Process')
     }
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
-    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py
+    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py
     Check-Exit 'Research tests failed'
     & $python -m pytest -q
     Check-Exit 'Full regression failed'
@@ -101,7 +101,7 @@ try {
     $env:FXII_OFFICIAL_SWAP_PERMISSION='0'
     $env:FXII_EXTERNAL_INDEX_PERMISSION='0'
     $env:PYTHONPATH=$stage
-    foreach ($key in @('OPENAI_API_KEY','GMAIL_ENABLED','GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','FXII_LINE_EXPECTED_BOT_ID')) {
+    foreach ($key in @('OPENAI_API_KEY','GMAIL_ENABLED','GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','GMAIL_SMTP_HOST','GMAIL_SMTP_PORT','LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','FXII_LINE_EXPECTED_BOT_ID')) {
         [Environment]::SetEnvironmentVariable($key,$null,'Process')
     }
     $probe = @'
@@ -171,8 +171,6 @@ if ($ValidateOnly) {
 }
 
 Write-Host "`n=== 4. SAFE STOP PREFLIGHT ==="
-. (Join-Path $stage 'scripts\notification-profile.ps1')
-if (Import-FxIINotificationProfile) { Write-Host 'Protected notification profile loaded' }
 $headers = @{'X-FXII-Token'=(Get-Token)}
 $demo = Get-DemoState
 $demoOptIn = $demo.process_opt_in -eq $true

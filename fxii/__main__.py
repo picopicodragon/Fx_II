@@ -27,6 +27,11 @@ def main():
         try:msvcrt.locking(lock_file.fileno(),msvcrt.LK_NBLCK,1)
         except OSError:
             print('Fx_II is already running. Only one instance is allowed.');sys.exit(3)
+    if os.name=='nt':
+        from .notification_environment import load_user_notification_environment
+        notice=load_user_notification_environment()
+        if notice['missing']:print('Notification user settings missing: '+', '.join(notice['missing']))
+        if not notice['pin_configured']:print('LINE sender not pinned; LINE sends disabled until verified locally.')
     import uvicorn
     print('Fx_II: open http://127.0.0.1:8765/  (demo accounts only)')
     from .webapp import app

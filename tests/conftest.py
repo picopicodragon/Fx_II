@@ -10,7 +10,7 @@ from fxii.bridge import Bridge, STATE_FIELDS
 def isolated_notification_environment(monkeypatch):
     # Never let workstation credentials alter test behavior or send real mail.
     for key in ('LINE_ACCESS_TOKEN','LINE_USER_ID','LINE_URL','GMAIL_ENABLED',
-                'GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','GMAIL_SMTP_HOST','GMAIL_SMTP_PORT'):
+                'GMAIL_USER','GMAIL_TO','GMAIL_APP_PASSWORD','GMAIL_SMTP_HOST','GMAIL_SMTP_PORT','FXII_LINE_EXPECTED_BOT_ID'):
         monkeypatch.delenv(key,raising=False)
 
 
