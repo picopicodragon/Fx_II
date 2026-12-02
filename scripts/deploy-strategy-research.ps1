@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $env:GIT_PAGER = 'cat'
 $production = 'develop/v0.4.0'
-$branch = 'develop/v0.4.0-strategy-research'
+$branch = 'develop/v0.4.0-trade-cooldown'
 $url = 'http://127.0.0.1:8765'
 Set-Location $Root
 $python = Join-Path $Root '.venv\Scripts\python.exe'
@@ -49,7 +49,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -ne 'dc6db5c90b255fd267ccfdce1ad63c94b8f3895b') { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -notin @('dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b')) { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -285,7 +285,7 @@ if ($demo.execution_enabled -or $demo.process_opt_in -ne $demoOptIn) { throw 'Un
 $swap=Invoke-RestMethod "$url/api/swap-reference" -Headers $headers -TimeoutSec 30
 if ($swap.validity_hours -ne 48) { throw '48-hour swap policy missing' }
 $html=(Invoke-WebRequest "$url/" -UseBasicParsing -TimeoutSec 15).Content
-foreach ($id in @('strategyStart','strategyStop','strategyResearch','strategyExternalSave','demoManualOn')) {
+foreach ($id in @('strategyStart','strategyStop','strategyResearch','strategyExternalSave','demoManualOn','min_minutes_between_trades','priceCursorLabel','decisionchart')) {
     if ($html -notmatch ('id="'+$id+'"')) { throw "Missing dashboard element $id" }
 }
 $research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30

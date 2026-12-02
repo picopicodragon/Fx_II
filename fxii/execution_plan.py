@@ -62,6 +62,7 @@ class Limits:
     risk_cap:float=.05
     currency_gross:float=0
     currency_cap:float=3
+    min_minutes_between_trades:int=180
 
 def plan(c,l,side,atr,advisory,confidence,fund_side,decision_age,fund_age,market,*,demo,margin_verified,consistent,spread_cap_pips=2.5,demo_trial=False):
     risk_table=TRIAL_RISK if demo_trial is True else RISK
@@ -87,7 +88,8 @@ def research_plan(c,l,side,atr,advisory,market,*,spread_cap_pips=2.5):
 
 def _size_plan(c,l,side,atr,advisory,spread_cap_pips,risk_table,cap_table):
     if l.equity<=l.daily_start*.97 or l.equity<=l.high_water*.92:raise ValueError("Loss limit")
-    if l.positions>=3 or l.symbol_positions or l.minutes_since_trade<180:raise ValueError("Position or cooldown limit")
+    if type(l.min_minutes_between_trades) is not int or not 30<=l.min_minutes_between_trades<=1440:raise ValueError("Invalid trade cooldown")
+    if l.positions>=3 or l.symbol_positions or l.minutes_since_trade<l.min_minutes_between_trades:raise ValueError("Position or cooldown limit")
     positive(advisory)
     if advisory>5:raise ValueError("Invalid advisory")
     pip=.01 if c.symbol.endswith("JPY") else .0001

@@ -6,3 +6,6 @@
 ## Compact high-contrast price cursor
 - Price chart only: two lines of date/time and interpolated numeric price in bright pale yellow (`#ffff80`), bold with a thin black text shadow. No background, border, padding, box shadow or separate OHLC/indicator detail panel. The existing chart footnote explains estimated JST; server-time fallback retains `srv`. The decision timeline tooltip and data are unchanged.
 - When the previous chart/timeline commit is already running, the static assets can be fast-forwarded without restarting Fx_II or MT4. Verify the running API has `decision_timeline` and the served assets match the checkout. Do not use this no-restart procedure for an older backend.
+
+## Configurable new-entry cooldown
+- Settings UI now exposes the existing `min_minutes_between_trades` field (integer 30–1440 minutes; default 180). Saving preserves the existing validated local config. All demo auto-entry attempt and paper/comparison/research entry gates use that interval, not a fixed 180-minute floor. Demo clock starts at the latest recorded OPEN attempt across pairs, paper at last entry, comparison per book/pair, and research per strategy. Existing position, review, account, market, risk and execution permission checks remain unchanged; no change to exits or AI analysis cooldown.

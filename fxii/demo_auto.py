@@ -106,7 +106,7 @@ def plan_candidate(engine,primary,pairs,state,settings,symbol,now):
     capital=settings.virtual_capital_jpy
     from .demo_review import loss_budget
     remaining=loss_budget(engine.store,primary,settings,now)
-    limits=Limits(capital,primary['free_margin'],capital,capital,capital,leverage_cap=min(settings.portfolio_leverage_cap,(1 if symbol=='MXNJPY' else 2) if max(h['atr_ratio'],m['atr_ratio'])>1.5 else (2 if symbol=='MXNJPY' else 3)),risk_cap=min(settings.risk_per_trade_pct/100,remaining/capital))
+    limits=Limits(capital,primary['free_margin'],capital,capital,capital,minutes_since_trade=settings.min_minutes_between_trades,min_minutes_between_trades=settings.min_minutes_between_trades,leverage_cap=min(settings.portfolio_leverage_cap,(1 if symbol=='MXNJPY' else 2) if max(h['atr_ratio'],m['atr_ratio'])>1.5 else (2 if symbol=='MXNJPY' else 3)),risk_cap=min(settings.risk_per_trade_pct/100,remaining/capital))
     r=plan(c,limits,side,h['atr'],t.get('suggested_leverage'),conf,f['signal'],now-t['at'],now-f['at'],'open',demo=True,margin_verified=True,consistent=consistent,spread_cap_pips=min(2.5,settings.max_spread_pips),demo_trial=True)
     risk_cap=capital*min(TRIAL_RISK[symbol],limits.risk_cap,.03)
     gross_cap=capital*min(TRIAL_CAPS[symbol],limits.leverage_cap,limits.currency_cap,t['suggested_leverage'],5)
@@ -160,8 +160,8 @@ def tick(engine,primary,pairs,state,settings,mode):
         now=time.time()
         with engine.store.connect() as db:
             last=db.execute("SELECT MAX(created) FROM demo_transport WHERE action='OPEN'").fetchone()[0]
-        if last and now-last<max(180,settings.min_minutes_between_trades)*60:
-            remaining=math.ceil((last+max(180,settings.min_minutes_between_trades)*60-now)/60)
+        if last and now-last<settings.min_minutes_between_trades*60:
+            remaining=math.ceil((last+settings.min_minutes_between_trades*60-now)/60)
             engine.store.set('demo_block_v2',f'Order attempt cooldown; {remaining} min remaining')
             return
         reasons=[];candidates=[]

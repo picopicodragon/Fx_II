@@ -60,7 +60,7 @@ def tick(engine,primary,pairs,state,settings,mode):
             if meta.get('account')!=account or meta.get('symbol')!=symbol or meta.get('suggested_leverage')!=tech.get('suggested_leverage'):continue
             with store.connect() as db:
                 if db.execute('SELECT 1 FROM execution_intents WHERE account=? AND server=? AND symbol=? AND decision_id=?',(account,server,symbol,d['id'])).fetchone():continue
-            l=Limits(equity,primary['free_margin'],equity,x['daily_start'],x['high_water'],minutes_since_trade=(now-last)/60 if last else 180,leverage_cap=settings.portfolio_leverage_cap,risk_cap=settings.risk_per_trade_pct/100)
+            l=Limits(equity,primary['free_margin'],equity,x['daily_start'],x['high_water'],minutes_since_trade=(now-last)/60 if last else settings.min_minutes_between_trades,min_minutes_between_trades=settings.min_minutes_between_trades,leverage_cap=settings.portfolio_leverage_cap,risk_cap=settings.risk_per_trade_pct/100)
             result=plan(c,l,side,p['frames']['H1']['atr'],tech.get('suggested_leverage'),min(tech['confidence'],fund['confidence']),fund['signal'],now-tech['at'],now-fund['at'],mode,demo=True,margin_verified=True,consistent=True,spread_cap_pips=settings.max_spread_pips)
             i=prepare(store,account,server,d['id'],result,demo=True)
             fresh=b.snapshot()

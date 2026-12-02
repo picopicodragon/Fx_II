@@ -365,7 +365,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
             if book:openrow,mark_available,equity,daily,high=mark_book(db,bkey,book,marks,mode,now,day)
             else:openrow=None;mark_available=True;equity=daily=high=capital
             last_trade=db.execute('SELECT MAX(opened) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',bkey).fetchone()[0]
-            limits=Limits(equity,equity,equity,daily,high,minutes_since_trade=(now-last_trade)/60 if last_trade else 1440,
+            limits=Limits(equity,equity,equity,daily,high,minutes_since_trade=(now-last_trade)/60 if last_trade else settings.min_minutes_between_trades,min_minutes_between_trades=settings.min_minutes_between_trades,
                           leverage_cap=min(settings.portfolio_leverage_cap,3),risk_cap=settings.risk_per_trade_pct/100)
             local=[]
             for s in SYMBOLS:
@@ -381,7 +381,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                     if row['eligible'] and db.execute('SELECT 1 FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND symbol=? AND side=? AND bar=?',(*bkey,s,side,row['bar'])).fetchone():
                         row.update(eligible=False,reason='Signal already simulated')
                     local.append(row)
-            if enabled and book and not openrow and mark_available and mode=='open' and (not last_trade or now-last_trade>=max(180,settings.min_minutes_between_trades)*60):
+            if enabled and book and not openrow and mark_available and mode=='open' and (not last_trade or now-last_trade>=settings.min_minutes_between_trades*60):
                 eligible=[x for x in local if x['eligible']]
                 if eligible:
                     x=max(eligible,key=lambda v:(v['score_jpy'],v['symbol'],v['side']));c=contracts[x['symbol']];r=x['plan']

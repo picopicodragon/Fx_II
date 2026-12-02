@@ -36,3 +36,43 @@ def test_minimum():
 
 def test_conversion_stale():
     with pytest.raises(ValueError):run(c=replace(contract(),conversion_age=121))
+
+
+@pytest.mark.parametrize("minutes",[30,60,180,360,1440])
+def test_configurable_cooldown_boundary(minutes):
+    from fxii.execution_plan import research_plan
+    allowed=replace(limits(),minutes_since_trade=minutes,min_minutes_between_trades=minutes)
+    blocked=replace(allowed,minutes_since_trade=minutes-0.01)
+    assert run(l=allowed)["lots"]>0
+    assert research_plan(contract(),allowed,"BUY",.1,2,"open")["lots"]>0
+    with pytest.raises(ValueError,match="cooldown"):run(l=blocked)
+    with pytest.raises(ValueError,match="cooldown"):research_plan(contract(),blocked,"BUY",.1,2,"open")
+
+@pytest.mark.parametrize("value",[0,29,1441,60.5,True])
+def test_invalid_cooldown(value):
+    from fxii.config import Settings
+    with pytest.raises(ValueError):Settings(min_minutes_between_trades=value)
+    with pytest.raises(ValueError,match="Invalid trade cooldown"):
+        run(l=replace(limits(),minutes_since_trade=1440,min_minutes_between_trades=value))
+
+def test_cooldown_settings_persist_and_ui(system,monkeypatch):
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    from fxii import webapp
+    from fxii.config import load_settings
+    from fxii.multi_engine import MultiEngine
+    store,bridge,_=system
+    monkeypatch.setattr(webapp,'engine',MultiEngine(store,bridge))
+    client=TestClient(webapp.app,base_url='http://127.0.0.1:8765')
+    headers={'X-FXII-Token':client.get('/api/bootstrap').json()['token']}
+    assert load_settings().min_minutes_between_trades==180
+    assert client.post('/api/settings',json={'min_minutes_between_trades':60}).status_code==401
+    response=client.post('/api/settings',headers=headers,json={'min_minutes_between_trades':60})
+    assert response.status_code==200
+    assert response.json()['min_minutes_between_trades']==60
+    assert load_settings().min_minutes_between_trades==60
+    assert client.post('/api/settings',headers=headers,json={'min_minutes_between_trades':29}).status_code==422
+    assert load_settings().min_minutes_between_trades==60
+    static=Path(__file__).resolve().parents[1]/'fxii'/'static'
+    assert 'id="min_minutes_between_trades" type="number" min="30" max="1440" step="1" required' in (static/'index.html').read_text(encoding='utf-8')
+    assert (static/'app.js').read_text(encoding='utf-8').count("'min_minutes_between_trades'")==2
