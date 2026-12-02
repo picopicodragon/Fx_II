@@ -188,5 +188,7 @@ def tick(engine,primary,pairs,state,settings,mode):
             return
         engine.store.set('demo_block_v2',' | '.join(reasons)[:1000])
     except (ValueError,OSError,KeyError,TypeError,ArithmeticError,sqlite3.Error) as ex:
-        transport.revoke(engine)
-        engine.store.set('demo_block_v2',str(ex))
+        try:transport.revoke(engine)
+        finally:
+            engine.store.set('demo_block_v2',str(ex))
+            engine.store.event('WARN','demo_execution_halt','Demo entry permission revoked: '+type(ex).__name__)

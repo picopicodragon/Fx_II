@@ -5,14 +5,31 @@ SERVER='RakutenSecurities-Demo'
 EXECUTOR_VERSION='1.020'
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 
+def read_executor_heartbeat(path):
+    """Only retry a read-only heartbeat on a possible Windows sharing conflict.
+    No retry of command/lease publication or ambiguous broker outcome.
+    Freshness and identity are validated after the final successful read.
+    """
+    for delay in (.05,.10,.20,.40,None):
+        try:
+            before=path.stat()
+            data=rows(path)
+            after=path.stat()
+            if (before.st_mtime_ns,before.st_size)!=(after.st_mtime_ns,after.st_size):
+                if delay is None:raise ValueError('Executor heartbeat changed during read')
+            else:return data,after.st_mtime
+        except PermissionError as ex:
+            if getattr(ex,'winerror',None) not in (None,32,33) or delay is None:raise
+        time.sleep(delay)
+
 def evidence(engine,primary):
     if not primary:raise ValueError('Primary snapshot unavailable')
     if primary.get('demo')!=1 or primary.get('server')!=SERVER or primary.get('currency')!='JPY':raise ValueError('Rakuten JPY demo required')
     if primary.get('age_seconds',999)>35:raise ValueError('Primary snapshot stale')
     p=engine.bridge.path/'demo_v040'/'executor.csv'
+    r,mtime=read_executor_heartbeat(p)
     now=time.time()
-    if not -5<=now-p.stat().st_mtime<=15:raise ValueError('Stale executor heartbeat')
-    r=rows(p)
+    if not -5<=now-mtime<=15:raise ValueError('Stale executor heartbeat')
     if len(r)!=1 or len(r[0])!=8:raise ValueError('Malformed executor heartbeat')
     a,s,t,enabled,allowed,count,version,currency=r[0]
     if (int(a),s,currency)!=(primary['account'],SERVER,'JPY') or abs(now-int(t))>15 or enabled not in ('0','1') or allowed not in ('0','1') or int(count)<0 or version not in ('1.000','1.010',EXECUTOR_VERSION):raise ValueError('Executor mismatch')

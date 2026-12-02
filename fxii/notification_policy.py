@@ -28,14 +28,14 @@ def activate(store):
 
 def enqueue_mail(db,category,key,body,now=None,force=False):
     cfg=mail.config()
-    if not cfg:return False
+    if not cfg and category not in URGENT:return False
     schema(db)
     now=time.time() if now is None else now
     fp=hashlib.sha256(key.encode()).hexdigest()
-    binding=mail.gmail_binding(cfg)
+    binding=mail.gmail_binding(cfg) if cfg else 'unconfigured'
     if not force and db.execute('SELECT 1 FROM primary_mail_outbox WHERE recipient=? AND fingerprint=? AND created>?',(binding,fp,now-line.COOLDOWN)).fetchone():return False
-    db.execute('INSERT INTO primary_mail_outbox(created,fingerprint,recipient,category,body) VALUES(?,?,?,?,?)',(now,fp,binding,category,'【Fx_II '+category+'】\n'+datetime.fromtimestamp(now,line.JST).strftime('%Y/%m/%d %H:%M JST')+'\n'+line.safe_text(body)))
-    return True
+    db.execute('INSERT INTO primary_mail_outbox(created,fingerprint,recipient,category,body,status) VALUES(?,?,?,?,?,?)',(now,fp,binding,category,'【Fx_II '+category+'】\n'+datetime.fromtimestamp(now,line.JST).strftime('%Y/%m/%d %H:%M JST')+'\n'+line.safe_text(body),'pending' if cfg else 'unconfigured'))
+    return bool(cfg)
 
 def event_hook(db,level,kind,message):
     if kind=='demo_order_alert':

@@ -118,7 +118,7 @@ async function streamLoop(){
  }
 }
 async function refreshGmail(){
- try{const g=await api('gmail');el('gmailTest').disabled=!g.configured;el('gmailStatus').textContent=(g.configured?'設定済み':'無効・未設定')+' ｜ 本日 '+g.daily+'通 ｜ 今月 '+g.monthly+'通（Fx_II通数上限なし） ｜ 通常 '+g.digest_minutes+'分集約 ｜ 待機 '+(g.queue?.pending||0)+' ｜ 失敗 '+(g.queue?.failed||0)+' ｜ 結果不明 '+(g.queue?.unknown||0)+' ｜ '+(g.backoff_seconds?'送信障害待機 '+Math.ceil(g.backoff_seconds/60)+'分 ｜ ':'')+(g.last_at?fullJst(g.last_at)+' ｜ ':'')+(g.last||'未送信');}
+ try{const g=await api('gmail');el('gmailTest').disabled=!g.configured;el('gmailStatus').textContent=(g.configured?'設定済み':'無効・未設定')+' ｜ 本日 '+g.daily+'通 ｜ 今月 '+g.monthly+'通（Fx_II通数上限なし） ｜ 通常 '+g.digest_minutes+'分集約 ｜ 待機 '+(g.queue?.pending||0)+' ｜ 失敗 '+(g.queue?.failed||0)+' ｜ 未設定による未送信 '+(g.queue?.unconfigured||0)+' ｜ 結果不明 '+(g.queue?.unknown||0)+' ｜ '+(g.backoff_seconds?'送信障害待機 '+Math.ceil(g.backoff_seconds/60)+'分 ｜ ':'')+(g.last_at?fullJst(g.last_at)+' ｜ ':'')+(g.last||'未送信');}
  catch(e){el('gmailStatus').textContent='Gmail 状態取得失敗';}
 }
 el('gmailTest').onclick=async()=>{if(!confirm('Gmailへテスト送信しますか？'))return;el('gmailTest').disabled=true;try{const g=await api('gmail/test','POST',{});el('gmailResult').textContent=g.status+' : '+g.detail;}catch(e){el('gmailResult').textContent=e.message;}finally{el('gmailTest').disabled=false;await refreshGmail();}};
