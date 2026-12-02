@@ -6,6 +6,7 @@ from . import line_notify as line
 
 KEY='notification_policy_v1'
 POSITION='ポジション変化'
+URGENT=(POSITION,'警告・異常','復旧','発注異常')
 def active(db):
     row=db.execute('SELECT value FROM kv WHERE key=?',(KEY,)).fetchone()
     return bool(row and row[0]=='gmail_primary')
@@ -37,6 +38,9 @@ def enqueue_mail(db,category,key,body,now=None,force=False):
     return True
 
 def event_hook(db,level,kind,message):
+    if kind=='demo_order_alert':
+        enqueue_mail(db,'発注異常','order-alert:'+line.safe_text(message),line.safe_text(message),force=True)
+        return
     notice=line.event_notice(level,kind,message)
     if notice:enqueue_mail(db,*notice)
     elif kind in ('system','shutdown','multi_fundamental','multi_technical','settings','execution','demo_execution','feed_recovered'):
@@ -96,27 +100,42 @@ def tick_mail(store,now=None,transport=None):
     now=time.time() if now is None else now
     day=datetime.fromtimestamp(now,line.JST).strftime('%Y-%m-%d')
     binding=mail.gmail_binding(cfg)
+    marks=','.join('?' for _ in URGENT)
     with mail.LOCK:
         with store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             schema(db);mail.schema(db)
             db.execute("UPDATE primary_mail_outbox SET status='expired' WHERE status='pending' AND (recipient<>? OR created<?)",(binding,now-86400))
-            d,m,t=mail.counts(db,day)
-            if d>=20 or m>=300 or d-t>=18:return
-            pending=[dict(r) for r in db.execute("""SELECT * FROM primary_mail_outbox WHERE status='pending' AND recipient=?
-                ORDER BY CASE category WHEN 'ポジション変化' THEN 0 WHEN '警告・異常' THEN 1 ELSE 2 END,id LIMIT 10""",(binding,))]
-            if not pending:return
-            urgent=pending[0]['category'] in (POSITION,'警告・異常')
-            last=db.execute("SELECT MAX(at) FROM gmail_log WHERE kind!='test'").fetchone()[0] or 0
-            if now-last<(60 if urgent else 1800):return
-            batch=db.execute("INSERT INTO gmail_log(at,day,kind,status,detail) VALUES(?,?,'primary','sending','結果未確定')",(now,day)).lastrowid
+            if mail.backoff(db,now):return
+            pending=[dict(r) for r in db.execute(f"""SELECT * FROM primary_mail_outbox WHERE status='pending' AND recipient=? AND category IN ({marks})
+                ORDER BY CASE category WHEN 'ポジション変化' THEN 0 WHEN '発注異常' THEN 1 ELSE 2 END,id LIMIT 10""",(binding,*URGENT))]
+            if pending:
+                kind='urgent'
+                subject='【Fx_II】重要・取引通知'
+                body='Fx_II 楽天デモ重要通知\n\n'+'\n\n'.join(r['body'] for r in pending)
+            else:
+                last=db.execute("SELECT MAX(at) FROM gmail_log WHERE kind='digest'").fetchone()[0]
+                if last is not None and now-last<mail.DIGEST_SECONDS:return
+                normal=f"status='pending' AND recipient=? AND category NOT IN ({marks})"
+                args=(binding,*URGENT)
+                first=db.execute('SELECT MIN(created) FROM primary_mail_outbox WHERE '+normal,args).fetchone()[0]
+                if first is None or now-first<mail.DIGEST_SECONDS:return
+                # One digest represents every included event through explicit
+                # category counts. Full detail remains in the local journal.
+                pending=[dict(r) for r in db.execute('SELECT id,category,body FROM primary_mail_outbox WHERE '+normal+' ORDER BY id',args)]
+                counts={}
+                for r in pending:counts[r['category']]=counts.get(r['category'],0)+1
+                examples=pending[-10:]
+                body='Fx_II 通常通知集約 / '+str(len(pending))+'件\n'+'\n'.join(k+': '+str(v)+'件' for k,v in sorted(counts.items()))+'\n\n直近詳細 '+str(len(examples))+'件\n'+'\n\n'.join(r['body'] for r in examples)
+                if len(pending)>len(examples):body+='\n\nその他 '+str(len(pending)-len(examples))+'件。全履歴はローカルジャーナルを参照。'
+                kind='digest';subject='【Fx_II】通常通知集約'
+            batch=db.execute("INSERT INTO gmail_log(at,day,kind,status,detail) VALUES(?,?,?,'sending','結果未確定')",(now,day,kind)).lastrowid
             for r in pending:db.execute("UPDATE primary_mail_outbox SET status='sending',batch_id=? WHERE id=?",(batch,r['id']))
-        body='Fx_II 楽天デモ通知\n\n'+'\n\n'.join(r['body'] for r in pending)
         for v in cfg:
             if v:body=body.replace(v,'[非表示]')
-        try:result=(transport or mail.send)(cfg,body[:12000],'【Fx_II】運用通知')
+        try:result=(transport or mail.send)(cfg,body[:12000],subject)
         except Exception:result='unknown'
         with store.connect() as db:
-            db.execute('UPDATE gmail_log SET status=?,detail=? WHERE id=?',(result,'Gmail主通知',batch))
+            db.execute('UPDATE gmail_log SET status=?,detail=? WHERE id=?',(result,'Gmail重要通知' if kind=='urgent' else 'Gmail通常集約',batch))
             db.execute("UPDATE primary_mail_outbox SET status=? WHERE batch_id=?",('accepted' if result=='accepted' else 'unknown' if result=='unknown' else 'failed',batch))
         return result

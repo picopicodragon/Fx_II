@@ -64,7 +64,7 @@ def atomic(path, line):
     os.replace(tmp,path)
 
 def poll(engine):
-    now=time.time();uncertain=False
+    now=time.time();uncertain=False;alerts=[]
     with engine.store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         pending=db.execute("SELECT * FROM demo_transport WHERE status IN ('publishing','sent','unknown')").fetchall()
@@ -81,9 +81,12 @@ def poll(engine):
                 state='acknowledged' if code=='OK' and ticket>0 and (action=='OPEN' or ticket==p.get('ticket')) else 'rejected' if code.startswith('REJECT_') and ticket==0 else 'unknown'
                 db.execute('UPDATE demo_transport SET status=?,detail=?,ticket=? WHERE id=?',(state,code,ticket or None,r['id']))
                 uncertain=uncertain or state=='unknown'
+                if state in ('rejected','unknown') and r['status']!=state:alerts.append(f"{r['symbol']} order #{r['id']}: {state}")
             elif now>r['expires']+10 or r['status']=='unknown':
                 db.execute("UPDATE demo_transport SET status='unknown',detail='Unconfirmed; never resend' WHERE id=?",(r['id'],));uncertain=True
+                if r['status']!='unknown':alerts.append(f"{r['symbol']} order #{r['id']}: unknown")
     if uncertain:revoke(engine)
+    for alert in alerts:engine.store.event('WARN','demo_order_alert',alert)
 
 def submit(engine,primary,symbol,action,payload,decision_id=None):
     """Internal trusted plan only; never call with arbitrary HTTP payload."""

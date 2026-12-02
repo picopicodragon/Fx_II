@@ -1,0 +1,6 @@
+# Notification policy (Gmail-first)
+- No Fx_II daily/monthly Gmail count cap, including manual test count. Google/provider limits still apply. Manual test spacing remains 30 seconds.
+- Normal events are aggregated after 120 minutes, with explicit category totals and up to 10 latest details; local journal retains event history. No empty digest. Urgent position, warning, recovery and order-anomaly events bypass digest timing; worker runs approximately every 15 seconds when idle. Up to 10 urgent items per mail, independent of normal digest timing.
+- Existing position-change LINE path, credentials, provider and local LINE budgets are unchanged. Order rejects/unknown are Gmail warnings, not verified position changes.
+- Existing one-hour duplicate-key suppression for ordinary events/warnings remains. Gmail errors trigger a shared local backoff (SMTP 4xx 15 min, 5xx/failed 60 min, other/unknown 5 min). Failed or ambiguous batches are not auto resent. Queued unsent events retain existing 24h lifetime and recipient binding. No historical automatic replay. SMTP acceptance is not delivery confirmation.
+- No credential change, no alternate sender, no provider calls in tests. Current sender identity and SMTP configuration must be diagnosed/restored locally before deployment if incorrect.

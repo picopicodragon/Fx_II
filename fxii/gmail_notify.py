@@ -5,6 +5,15 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 JST=ZoneInfo('Asia/Tokyo')
 LOCK=threading.Lock()
+DIGEST_SECONDS=7200
+
+def backoff(db,now):
+    row=db.execute('SELECT at,status FROM gmail_log ORDER BY id DESC LIMIT 1').fetchone()
+    if not row or row[1]=='accepted':return 0
+    status=row[1]
+    delay=900 if status.startswith('SMTP 4') else 3600 if status.startswith('SMTP 5') or status=='failed' else 300
+    return max(0,int(row[0]+delay-now+0.999))
+
 
 def config():
     if os.getenv('GMAIL_ENABLED','').lower()!='true':return None
@@ -36,8 +45,12 @@ def send(cfg,body,subject):
 def status(store):
     day=datetime.now(JST).strftime('%Y-%m-%d')
     with store.connect() as db:
-        schema(db);d,m,t=counts(db,day);r=db.execute('SELECT status,detail FROM gmail_log ORDER BY id DESC LIMIT 1').fetchone()
-    return dict(configured=config() is not None,daily=d,monthly=m,last=(r[0]+' '+r[1]) if r else None)
+        schema(db);d,m,t=counts(db,day);r=db.execute('SELECT status,detail,at FROM gmail_log ORDER BY id DESC LIMIT 1').fetchone()
+        waiting=backoff(db,time.time())
+        queue={}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='primary_mail_outbox'").fetchone():
+            queue={row[0]:row[1] for row in db.execute('SELECT status,COUNT(*) FROM primary_mail_outbox GROUP BY status')}
+    return dict(configured=config() is not None,daily=d,monthly=m,last=(r[0]+' '+r[1]) if r else None,last_at=r[2] if r else None,local_count_limit=None,digest_minutes=DIGEST_SECONDS//60,backoff_seconds=waiting,queue=queue)
 
 def deliver(store,kind,rows,reason,transport=send,now=None):
     cfg=config()
@@ -45,8 +58,8 @@ def deliver(store,kind,rows,reason,transport=send,now=None):
     now=time.time() if now is None else now;day=datetime.fromtimestamp(now,JST).strftime('%Y-%m-%d')
     with LOCK:
         with store.connect() as db:
-            db.execute('BEGIN IMMEDIATE');schema(db);d,m,t=counts(db,day)
-            if d>=20 or m>=300 or (kind=='test' and t>=2) or (kind!='test' and d-t>=18):return dict(status='blocked',detail='Gmail内部送信枠到達')
+            db.execute('BEGIN IMMEDIATE');schema(db)
+            if backoff(db,now):return dict(status='blocked',detail='Gmail送信障害後の待機中')
             if kind=='test' and db.execute("SELECT 1 FROM gmail_log WHERE kind='test' AND at>?",(now-30,)).fetchone():return dict(status='blocked',detail='30秒間隔')
             if kind!='test':
                 rows=[r for r in rows if not db.execute('SELECT 1 FROM gmail_items WHERE outbox_id=?',(r['id'],)).fetchone()]
@@ -83,6 +96,6 @@ def fallback(store,reason,now=None,transport=send):
         if not rows:return
         warning=rows[0]['body'].startswith('【Fx_II 警告・異常】')
         last=db.execute("SELECT MAX(at) FROM gmail_log WHERE kind!='test'").fetchone()[0] or 0
-        if now-last<(60 if warning else 1800):return
+        if not warning and now-last<DIGEST_SECONDS:return
         if warning:rows=[r for r in rows if r['body'].startswith('【Fx_II 警告・異常】')]
     return deliver(store,'fallback',rows,reason,transport,now)
