@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const elements=new Map();
 function el(id){if(!elements.has(id))elements.set(id,{addEventListener(){},style:{},hidden:true,value:'',textContent:'',replaceChildren(){},children:[]});return elements.get(id)}
 const sandbox=vm.createContext({el,console,Math,Date,Number,Set,JSON,Array,Infinity});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/research.js'),'utf8')+'\nthis.helpers={cursorAt,tooltipPosition,decisionWindow,decisionPoints,nearestDecision,pointerPoint};',sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/research.js'),'utf8')+'\nthis.helpers={cursorAt,tooltipPosition,decisionWindow,decisionPoints,nearestDecision,pointerPoint,priceCursorText};',sandbox);
 const h=sandbox.helpers;
 test('cursor snaps to candle but interpolates price, rejects axes and missing bars',()=>{
  const g={bars:[{t:1},{t:2},{t:3}],n:3,w:1100,h:320,lo:.66,hi:.67};
@@ -27,4 +27,20 @@ test('decision points share real time axis and keep independent lanes',()=>{
  assert.equal(g.points[2].x,g.left+.75*(g.right-g.left));
  assert.equal(h.nearestDecision(g.points[2],g.points,1,1).row.signal,'CLOSE');
  assert.equal(h.nearestDecision({x:-100,y:-100},g.points,1,1),null);
+});
+
+test('compact price cursor uses bright text, no panel, and pair precision',()=>{
+ const t=Date.UTC(2026,11,2,3,0)/1000;
+ vm.runInContext('researchData={clock_offset:0}',sandbox);
+ assert.equal(h.priceCursorText(t,155.467,'USDJPY'),'2026/12/02 12:00\n155.467');
+ assert.equal(h.priceCursorText(t,.66512,'AUDUSD'),'2026/12/02 12:00\n0.66512');
+ vm.runInContext('researchData={}',sandbox);
+ assert.equal(h.priceCursorText(t,155.467,'USDJPY'),'2026-12-02 03:00 srv\n155.467');
+ const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
+ const css=fs.readFileSync(path.join(__dirname,'../fxii/static/style.css'),'utf8');
+ const js=fs.readFileSync(path.join(__dirname,'../fxii/static/research.js'),'utf8');
+ assert.ok(html.includes('id="priceCursorLabel"'));assert.ok(html.includes('id="decisionchart"'));
+ assert.doesNotMatch(html,/id="chartDetail"/);assert.doesNotMatch(js,/chartDetail/);
+ const rule=css.match(/#priceCursorLabel\{([^}]+)\}/)[1];
+ for(const property of ['padding:0','border:0','background:transparent','box-shadow:none','color:#ffff80','font-weight:700','text-shadow:'])assert.ok(rule.includes(property));
 });
