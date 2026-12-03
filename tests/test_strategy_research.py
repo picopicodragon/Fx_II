@@ -119,6 +119,7 @@ def test_paper_trade_and_protection_when_stopped(system,monkeypatch):
     with store.connect() as db:
         trade=db.execute("SELECT * FROM strategy_trades WHERE strategy='D_CARRY'").fetchone()
         assert trade['lots']==.01 and trade['daily_swap']==13
+        assert db.execute('SELECT COUNT(*) FROM strategy_exit_trials WHERE trade_id=?',(trade['id'],)).fetchone()[0]==6
     store.set('strategy_research_enabled_v1','false')
     from dataclasses import replace
     c=replace(c,bid=trade['sl']-.001,ask=trade['sl']+.014)
@@ -126,6 +127,7 @@ def test_paper_trade_and_protection_when_stopped(system,monkeypatch):
     book=next(x for x in r.report(store,q)['books'] if x['strategy']=='D_CARRY')
     assert book['open']==0 and book['closed']==1 and book['price_pnl']<0
     assert book['hypothetical_swap']==0
+    assert r.report(store,q)['exit_research']['complete_cohorts']==1
     assert not (b.path/'demo_v040'/'command.csv').exists()
 
 def test_independent_context_with_position(system):

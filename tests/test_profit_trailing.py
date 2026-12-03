@@ -67,8 +67,23 @@ def test_paired_persistence_and_legacy(system):
         assert len(out['groups'])==6
         fixed=next(x for x in out['groups'] if x['variant']=='TP-00')
         assert fixed['matched_price_pnl']==pytest.approx(310)
+        trail=next(x for x in out['groups'] if x['variant']=='TR-20')
+        assert trail['mean_peak_retention_pct']==pytest.approx(100*.59/.75)
         assert p.report(db,(key[0]+1,key[1]))['cohort_count']==0
     assert r.report(store,q)['exit_research']['complete_cohorts']==1
 
 def test_mixed_exit_policy_blocks_selection():
     assert r.advisory([{'mixed_exit_policy':True}],0)['status']=='mixed_exit_policy_history_review_required'
+
+
+def test_variant_deadline_and_missing_quote(system):
+    store,b,_=system;q=b.snapshot();key=(q['account'],q['server']);now=100000.
+    c=Contract('USDJPY',150,150.005,100000,.001,100,.01,20,.01,1,1,1,600000,0)
+    with store.connect() as db:
+        cur=db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(*key,'B_LEAD','USDJPY','BUY',1,now,now+60,150,.01,100000,149,150.3,0,'{}'))
+        p.register(db,cur.lastrowid,.1)
+        p.mark(db,key,{},'open',now+61)
+        assert p.report(db,key)['complete_cohorts']==0
+        p.mark(db,key,{'USDJPY':c},'open',now+62)
+        assert p.report(db,key)['complete_cohorts']==1
+        assert {row[0] for row in db.execute('SELECT reason FROM strategy_exit_trials')}=={'TIME'}

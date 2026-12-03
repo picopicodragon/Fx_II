@@ -413,7 +413,8 @@ def advisory(books,now):
     out=dict(status='insufficient_comparable_evidence',strategy=None,execution_enabled=False,
              minimum_closed=30,minimum_elapsed_days=20,
              basis='price_only_positive_and_stressed_hypothetical_net; no verified settlement or full costs')
-    if any(b.get('mixed_exit_policy',False) for b in books):
+    exit_policies={p for b in books for p in b.get('exit_policies',[])}
+    if len(exit_policies)>1 or any(b.get('mixed_exit_policy',False) for b in books):
         out['status']='mixed_exit_policy_history_review_required';return out
     if any(b.get('mixed_policy',False) for b in books):
         out['status']='mixed_policy_history_review_required';return out
@@ -449,6 +450,7 @@ def report(store,primary):
             policies={row[0] or 'legacy' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
             exit_policies={row[0] or 'fixed_tp_legacy' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.exit_policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
             out['books'].append(dict(exit_policies=sorted(exit_policies),mixed_exit_policy=len(exit_policies)>1,mixed_policy=bool(policies- {RESEARCH_POLICY}),policies=sorted(policies),strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
+        out['exit_policy_history']=[dict(row) for row in db.execute("""SELECT strategy,COALESCE(json_extract(detail,'$.exit_policy'),'fixed_tp_legacy') AS exit_policy,COALESCE(json_extract(detail,'$.policy'),'legacy') AS entry_policy,COUNT(closed) AS closed,COUNT(*)-COUNT(closed) AS open,COALESCE(SUM(pnl),0) AS price_pnl,COALESCE(SUM(hypothetical_swap),0) AS hypothetical_swap FROM strategy_trades WHERE account=? AND server=? GROUP BY strategy,exit_policy,entry_policy ORDER BY strategy,exit_policy,entry_policy""",key)]
         out['recent_trades']=[dict(row) for row in db.execute("SELECT strategy,symbol,side,lots,opened,entry,sl,tp,closed,exit,pnl,hypothetical_swap,reason,COALESCE(json_extract(detail,'$.policy'),'legacy') AS policy,COALESCE(json_extract(detail,'$.exit_policy'),'fixed_tp_legacy') AS exit_policy FROM strategy_trades WHERE account=? AND server=? ORDER BY id DESC LIMIT 20",key)]
         for s in SYMBOLS:
             for h in HORIZONS:

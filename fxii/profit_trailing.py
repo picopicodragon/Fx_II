@@ -65,7 +65,7 @@ def mark(db,key,marks,mode,now):
 
 def report(db,key):
     rows=[dict(r) for r in db.execute("""SELECT t.strategy,t.symbol,t.side,t.id AS cohort,t.opened,t.entry,t.tp AS target,t.sl,
-            v.variant,v.armed,v.peak,v.trail_price,v.closed,v.pnl,v.hypothetical_swap,v.reason
+            v.variant,v.armed,v.peak,v.trail_price,v.closed,v.exit,v.pnl,v.hypothetical_swap,v.reason
         FROM strategy_exit_trials v JOIN strategy_trades t ON t.id=v.trade_id
         WHERE t.account=? AND t.server=? ORDER BY t.id,v.variant""",key)]
     cohorts={}
@@ -76,7 +76,9 @@ def report(db,key):
         for variant in VARIANTS:
             rs=[r for r in rows if r['strategy']==strategy and r['variant']==variant]
             matched=[r for r in rs if r['cohort'] in complete]
+            retention=[100*(1 if r['side']=='BUY' else -1)*(r['exit']-r['entry'])/r['peak'] for r in matched if r['peak']>0]
             groups.append(dict(strategy=strategy,variant=variant,entries=len(rs),closed=sum(r['closed'] is not None for r in rs),
+                mean_peak_retention_pct=sum(retention)/len(retention) if retention else None,
                 matched_closed=len(matched),matched_price_pnl=sum(r['pnl'] for r in matched),
                 matched_hypothetical_swap=sum(r['hypothetical_swap'] for r in matched),
                 matched_win_rate=100*sum(r['pnl']>0 for r in matched)/len(matched) if matched else None))
