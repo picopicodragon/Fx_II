@@ -47,6 +47,10 @@ def test_nonflat_research_tick_uses_paper_equity(system,monkeypatch):
     assert out['latest']['positions']['USDJPY']=='LONG'
     assert out['latest']['paper_margin_model']['account_free_margin_used'] is False
     assert next(x for x in out['books'] if x['strategy']=='D_CARRY')['open']==1
+    assert len(out['books'])==6 and len(out['latest']['candidates'])==48
+    assert next(x for x in out['books'] if x['strategy']=='F_PULLBACK')['open']==0
+    f=[x for x in out['latest']['candidates'] if x['strategy']=='F_PULLBACK' and x['symbol']=='USDJPY']
+    assert len(f)==2 and all(not x['eligible'] and x['reason']=='Pullback closed-bar evidence unavailable' for x in f)
     assert not (b.path/'demo_v040'/'command.csv').exists()
 
 def test_short_observation_gap_is_logged_without_warning(system):

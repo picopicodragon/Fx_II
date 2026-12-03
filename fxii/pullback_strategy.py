@@ -17,6 +17,9 @@ def evidence(engine,primary,pairs,now):
         try:
             p=pairs[symbol]
             if not p.get('ready'):continue
+            # A quote-only adapter can support the other paper strategies without
+            # providing the extra closed-bar provenance required by F_PULLBACK.
+            if not all(callable(getattr(b,name,None)) for name in ('snapshot','clock_offset','bars')):continue
             q=b.snapshot();offset=b.clock_offset(primary['account'])
             if not q or (q['account'],q['server'],q['symbol'],q['demo'])!=(primary['account'],primary['server'],symbol,1):continue
             if offset not in (7200,10800) or not 0<=q['age_seconds']<=35 or not 0<=q['quote_age_seconds']<=120 or abs(q['epoch']-offset-now)>120:continue
@@ -28,7 +31,7 @@ def evidence(engine,primary,pairs,now):
                 if tf in ('M15','H1','H4') and (bars[-1]['t']-bars[-2]['t']!=seconds or now-(bars[-1]['t']+seconds-offset)>seconds+120):raise ValueError('Stale or gapped pullback bar')
                 prior[tf]=metrics(bars[:-1])
             out[symbol]=prior
-        except (ValueError,OSError,KeyError,TypeError,ArithmeticError):continue
+        except (AttributeError,ValueError,OSError,KeyError,TypeError,ArithmeticError):continue
     return out
 
 def signal(side,frames,prior,model=None):

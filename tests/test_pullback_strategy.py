@@ -131,3 +131,21 @@ def test_f_tick_registers_six_variants_without_broker_dispatch(system,monkeypatc
     assert next(x for x in out['books'] if x['strategy']=='F_PULLBACK')['open']==1
     assert next(x for x in out['exit_research']['active'] if x['variant']=='TR-20')['armed']==1
     assert not (b.path/'demo_v040'/'command.csv').exists()
+
+
+@pytest.mark.parametrize('missing',['snapshot','clock_offset','bars'])
+def test_incomplete_bridge_only_excludes_affected_pair(missing):
+    from fxii.monitor import metrics
+    now=1800000000.;offset=7200;epoch=int(now)+offset
+    quote=dict(account=123,server='RakutenSecurities-Demo',symbol='AUDJPY',demo=1,age_seconds=1,quote_age_seconds=2,epoch=epoch)
+    bars={}
+    for tf,seconds in (('M15',900),('H1',3600),('H4',14400),('D1',86400)):
+        last=epoch//seconds*seconds-seconds
+        bars[tf]=[dict(t=last-(79-i)*seconds,o=150+i*.001,h=150+i*.001+.01,l=150+i*.001-.01,c=150+i*.001) for i in range(80)]
+    good=SimpleNamespace(snapshot=lambda:quote,clock_offset=lambda account:offset,bars=lambda tf:bars[tf])
+    bad=SimpleNamespace(snapshot=lambda:dict(quote,symbol='USDJPY'),clock_offset=lambda account:offset,bars=lambda tf:bars[tf])
+    delattr(bad,missing)
+    engine=SimpleNamespace(bridges=lambda:{'USDJPY':bad,'AUDJPY':good})
+    frames={tf:metrics(v) for tf,v in bars.items()}
+    pairs={s:dict(ready=True,frames=frames) for s in ('USDJPY','AUDJPY')}
+    assert set(p.evidence(engine,quote,pairs,now))=={'AUDJPY'}
