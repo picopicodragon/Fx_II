@@ -126,7 +126,7 @@ el('gmailTest').onclick=async()=>{if(!confirm('Gmailへテスト送信します�
 
 el('saveCapital').onclick=()=>submit('settings',{virtual_capital_jpy:Number(el('virtualCapital').value)});
 el('shadowBaseline').onclick=()=>{if(confirm('現在のデモ口座を仮想資金の初回基準に設定します。注文は発行しません。'))submit('shadow/baseline',{})};
-async function resourceHistory(){try{const d=await api('resources'),c=el('resourceChart'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);for(const [key,color] of [['cpu_pct','#47d6b3'],['ram_pct','#f9c876'],['disk_pct','#82aaff']]){ctx.strokeStyle=color;ctx.beginPath();let first=true;d.samples.forEach((r,i)=>{if(!Number.isFinite(r[key])){first=true;return;}const x=i*c.width/Math.max(1,d.samples.length-1),y=c.height*(1-r[key]/100);if(first)ctx.moveTo(x,y);else ctx.lineTo(x,y);first=false});ctx.stroke()}el('resourceDetail').textContent='CPU 緑 / RAM 黄 / Disk 青 ｜ '+d.samples.length+'件（1分間隔）'}catch(e){el('resourceDetail').textContent='履歴取得失敗'}}
+async function resourceHistory(){try{const d=await api('resources');plot('resourceChart',[['cpu_pct','CPU','#47d6b3'],['ram_pct','RAM','#f9c876'],['disk_pct','Disk','#82aaff']].map(([key,name,color])=>({name,color,values:d.samples.map(r=>r[key])})),[],[],d.samples.map(r=>r.at),false,{elapsed:true,maxGap:180});el('resourceDetail').textContent='CPU 緑 / RAM 黄 / Disk 青 ｜ '+d.samples.length+'件（1分間隔）'}catch(e){plot('resourceChart',[]);el('resourceDetail').textContent='履歴取得失敗'}}
 window.addEventListener('load',()=>{setInterval(()=>{if(token)void resourceHistory()},60000)});
 
 el('paperOn').onclick=()=>{if(confirm('仮想売買のみ開始します。MT4へ注文は発行しません。'))submit('execution/paper-mode',{enabled:true,confirmation:'PAPER ONLY'})};

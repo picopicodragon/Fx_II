@@ -200,6 +200,32 @@ class Store:
         perf=dict(total=count,**totals,win_rate_pct=100*sum(t['net']>0 for t in alltrades)/count if count else 0) if h or count else None
         return dict(samples=samples,trades=list(reversed(alltrades[-1000:])),realized=realized,performance=perf,history_at=float(h[0]) if h else None)
 
+    def portfolio_floating_range(self,account,server,days=1,now=None):
+        """Four observed Fx_II pairs in the same UTC minute, no partial sums."""
+        now=int(time.time() if now is None else now)
+        since=now-days*86400 if days else 0
+        width={1:60,7:300,30:1800,90:3600,0:86400}[days]
+        with self.connect() as db:
+            rows=[dict(r) for r in db.execute("""
+                WITH minutes AS (
+                    SELECT at,COUNT(*) AS pair_count,
+                        CASE WHEN COUNT(*)=4 AND COUNT(floating)=4 THEN SUM(floating) END AS floating
+                    FROM pair_samples
+                    WHERE account=? AND server=? AND at>=? AND at<=?
+                      AND symbol IN ('USDJPY','MXNJPY','AUDJPY','AUDUSD')
+                    GROUP BY at
+                ), selected AS (
+                    SELECT MAX(at) AS at FROM minutes GROUP BY at/?
+                )
+                SELECT m.* FROM minutes m JOIN selected s ON s.at=m.at ORDER BY m.at
+            """,(account,server,since,now,width))]
+        import math
+        for r in rows:
+            if r['floating'] is not None and not math.isfinite(r['floating']):r['floating']=None
+        return dict(samples=rows,complete_count=sum(r['floating'] is not None for r in rows),
+                    incomplete_count=sum(r['floating'] is None for r in rows),
+                    bucket_seconds=width,expected_pairs=4,basis='same recorded minute; latest minute per bucket; floating only, no separate swap or realized P/L')
+
     def import_adjustments(self,account,rows):
         with self.connect() as db:
             for r in rows:

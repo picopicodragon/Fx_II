@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const elements=new Map();
 function el(id){if(!elements.has(id))elements.set(id,{addEventListener(){},style:{},hidden:true,value:'',textContent:'',replaceChildren(){},children:[]});return elements.get(id)}
 const sandbox=vm.createContext({el,console,Math,Date,Number,Set,JSON,Array,Infinity});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/research.js'),'utf8')+'\nthis.helpers={cursorAt,tooltipPosition,decisionWindow,decisionPoints,nearestDecision,pointerPoint,priceCursorText};',sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/research.js'),'utf8')+'\nthis.helpers={cursorAt,tooltipPosition,decisionWindow,decisionPoints,nearestDecision,pointerPoint,priceCursorText,seriesCursorAt,graphFormat,graphCursorText,decisionCursorAt};',sandbox);
 const h=sandbox.helpers;
 test('cursor snaps to candle but interpolates price, rejects axes and missing bars',()=>{
  const g={bars:[{t:1},{t:2},{t:3}],n:3,w:1100,h:320,lo:.66,hi:.67};
@@ -43,4 +43,28 @@ test('compact price cursor uses bright text, no panel, and pair precision',()=>{
  assert.doesNotMatch(html,/id="chartDetail"/);assert.doesNotMatch(js,/chartDetail/);
  const rule=css.match(/#priceCursorLabel\{([^}]+)\}/)[1];
  for(const property of ['padding:0','border:0','background:transparent','box-shadow:none','color:#ffff80','font-weight:700','text-shadow:'])assert.ok(rule.includes(property));
+});
+
+test('all numeric graphs expose actual sampled values, correct units, and gaps',()=>{
+ const g={times:[100,160,400],series:[{name:'合計',values:[12,null,-5]}],left:105,right:1080,top:30,bottom:195,elapsed:true,from:100,to:400,maxGap:120,x:i=>105+([100,160,400][i]-100)/300*975};
+ assert.equal(h.seriesCursorAt({x:105,y:100},g).values[0].value,12);
+ assert.equal(h.seriesCursorAt({x:300,y:100},g).values[0].value,null);
+ assert.equal(h.seriesCursorAt({x:690,y:100},g),null);
+ assert.equal(h.seriesCursorAt({x:20,y:100},g),null);
+ assert.equal(h.graphFormat('totalpnlchart',-12,'USDJPY'),'-12.00円');
+ assert.equal(h.graphFormat('resourceChart',43.22),'43.2%');
+ assert.equal(h.graphFormat('lotchart',.02),'0.02 Lot');
+ assert.equal(h.graphFormat('atrchart',.00123,'AUDUSD'),'0.00123');
+ assert.equal(h.graphFormat('totalpnlchart',null),'未取得');
+});
+test('decision cursor reports time even between actual decision points',()=>{
+ assert.equal(h.decisionCursorAt({x:150,y:90},{left:100,right:200,top:30,bottom:300,from:1000,to:2000}),1500);
+ assert.equal(h.decisionCursorAt({x:50,y:90},{left:100,right:200,top:30,bottom:300,from:1000,to:2000}),null);
+});
+test('all canvases have cursor labels and total floating is separate',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
+ for(const id of ['macdchart','rsichart','atrchart','adxchart','equitychart','totalpnlchart','pnlchart','realizedchart','lotchart','budgetchart','resourceChart']){
+  assert.ok(html.includes('id="'+id+'CursorLabel"'));assert.ok(html.includes('id="'+id+'Wrap"'));
+ }
+ assert.ok(html.includes('id="totalPnlStatus"'));
 });

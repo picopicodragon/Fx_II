@@ -20,3 +20,6 @@
 
 /* Compact, high-contrast price cursor; no obscuring background. */
 #priceCursorLabel{padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;color:#ffff80;font-weight:700;font-size:13px;line-height:1.2;white-space:pre-line;text-shadow:0 0 2px #000,1px 1px 1px #000,-1px -1px 1px #000,1px -1px 1px #000,-1px 1px 1px #000}
+
+/* Common compact crosshair labels; resource canvas also responsive. */
+.compact-graph-cursor,#decisionCursorLabel{padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;color:#ffff80;font-weight:700;font-size:13px;line-height:1.2;white-space:pre-line;text-shadow:0 0 2px #000,1px 1px 1px #000,-1px -1px 1px #000,1px -1px 1px #000,-1px 1px 1px #000}.chart-cursor-wrap canvas{cursor:crosshair;width:100%;height:auto}.chart-cursor-wrap[hidden],.chart-cursor-wrap canvas[hidden],.chart-cursor-label[hidden]{display:none}#resourceChart{background:#10192a;border-radius:7px}
