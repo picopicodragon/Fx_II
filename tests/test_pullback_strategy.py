@@ -74,3 +74,60 @@ def test_timing_actual_entries(system):
         assert x['mean_entry_improvement_pips']==pytest.approx(10) and x['mean_lead_minutes']==5
         assert x['closed_before_a']==1 and x['stop_exit_pct']==100
         assert p.timing_report(db,(key[0]+1,key[1]),now)['entries']==0
+
+
+def test_evidence_rejects_stale_future_and_mismatched_closed_bars():
+    from fxii.monitor import metrics
+    now=1800000000.;offset=7200;epoch=int(now)+offset
+    quote=dict(account=123,server='RakutenSecurities-Demo',symbol='USDJPY',demo=1,age_seconds=1,quote_age_seconds=2,epoch=epoch)
+    bars={}
+    for tf,seconds in (('M15',900),('H1',3600),('H4',14400),('D1',86400)):
+        last=epoch//seconds*seconds-seconds
+        bars[tf]=[dict(t=last-(79-i)*seconds,o=150+i*.001,h=150+i*.001+.01,l=150+i*.001-.01,c=150+i*.001) for i in range(80)]
+    bridge=SimpleNamespace(snapshot=lambda:quote,clock_offset=lambda account:offset,bars=lambda tf:bars[tf])
+    engine=SimpleNamespace(bridges=lambda:{'USDJPY':bridge})
+    pairs={'USDJPY':dict(ready=True,frames={tf:metrics(v) for tf,v in bars.items()})}
+    out=p.evidence(engine,quote,pairs,now)
+    assert out['USDJPY']['M15']['t']==bars['M15'][-2]['t']
+    quote['quote_age_seconds']=121
+    assert not p.evidence(engine,quote,pairs,now)
+    quote['quote_age_seconds']=2
+    pairs['USDJPY']['frames']['M15']['t']+=900
+    assert not p.evidence(engine,quote,pairs,now)
+    pairs['USDJPY']['frames']['M15']['t']-=900
+    bars['M15'][-2]['t']-=900
+    assert not p.evidence(engine,quote,pairs,now)
+
+def test_f_tick_registers_six_variants_without_broker_dispatch(system,monkeypatch):
+    from fxii import manual_swap as m,demo_transport
+    from dataclasses import replace
+    store,b,_=system;primary=b.snapshot();now=time.time()
+    pair,ctx=setup()
+    pair.update(ready=True,positions=[])
+    pairs={'USDJPY':pair}
+    c=Contract('USDJPY',150,150.005,100000,.001,100,.01,20,.01,1,1,1,600000,0)
+    engine=SimpleNamespace(store=store,bridge=b)
+    monkeypatch.setattr(demo_transport,'submit',lambda *a,**kw:pytest.fail('paper dispatched'))
+    monkeypatch.setattr(r,'feeds',lambda *a:({'USDJPY':c},{'USDJPY':c}))
+    monkeypatch.setattr(r,'evidence',lambda *a:({'USDJPY':{3600:150}}, {'USDJPY':(int(now//3600)*3600,3600,150)}))
+    monkeypatch.setattr(p,'evidence',lambda *a:{'USDJPY':pair['pullback_prior']})
+    monkeypatch.setattr(r,'ai_context',lambda *a:ctx)
+    ref=dict(date=m.day(now),basis='assume_daily',pairs={s:dict(buy='1',sell='-1') for s in r.SYMBOLS})
+    m.register(store,primary,ref,now)
+    store.set('strategy_research_enabled_v1','true')
+    state=dict(account=primary['account'],server=primary['server'])
+    r.tick(engine,primary,pairs,state,Settings(),'open',now)
+    out=r.report(store,primary)
+    assert len(out['books'])==6 and len(out['latest']['candidates'])==48
+    with store.connect() as db:
+        trade=db.execute("SELECT * FROM strategy_trades WHERE strategy='F_PULLBACK'").fetchone()
+        assert trade and trade['bar']==pair['frames']['M15']['t']
+        assert db.execute('SELECT COUNT(*) FROM strategy_exit_trials WHERE trade_id=?',(trade['id'],)).fetchone()[0]==6
+    assert not next(x for x in out['books'] if x['strategy']=='F_PULLBACK')['mixed_policy']
+    store.set('strategy_research_enabled_v1','false')
+    c=replace(c,bid=trade['tp']+.01,ask=trade['tp']+.015)
+    r.tick(engine,primary,pairs,state,Settings(),'open',now+5)
+    out=r.report(store,primary)
+    assert next(x for x in out['books'] if x['strategy']=='F_PULLBACK')['open']==1
+    assert next(x for x in out['exit_research']['active'] if x['variant']=='TR-20')['armed']==1
+    assert not (b.path/'demo_v040'/'command.csv').exists()
