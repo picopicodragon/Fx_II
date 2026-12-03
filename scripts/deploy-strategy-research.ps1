@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $env:GIT_PAGER = 'cat'
 $production = 'develop/v0.4.0'
-$branch = 'develop/v0.4.0-trailing-profit'
+$branch = 'develop/v0.4.0-pullback'
 $url = 'http://127.0.0.1:8765'
 Set-Location $Root
 $python = Join-Path $Root '.venv\Scripts\python.exe'
@@ -49,7 +49,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -notin @('dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0')) { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -notin @('dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae')) { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -80,7 +80,7 @@ try {
     }
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
-    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py tests/test_requote_review.py tests/test_decision_timeline.py tests/test_profit_trailing.py
+    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py tests/test_requote_review.py tests/test_decision_timeline.py tests/test_profit_trailing.py tests/test_pullback_strategy.py
     Check-Exit 'Research tests failed'
     & $python -m pytest -q
     Check-Exit 'Full regression failed'
@@ -155,8 +155,9 @@ for n in (-5,-1,0,1,5):
     unit=c.size*r['lots']*bounds['conversion_high']
     assert abs(price-r['sl'])*unit<=loss+.01 and price*unit<=gross+.01
 print(json.dumps(dict(historical_replay=True,nominal_loss=p['loss'],wire_loss=loss,nominal_notional=p['notional'],wire_notional=gross,execution_enabled=False)))
-assert not x['execution_enabled'] and len(x['books'])==5
-assert len(x['latest']['candidates'])==40
+assert not x['execution_enabled'] and len(x['books'])==6
+assert len(x['latest']['candidates'])==48
+assert 'F_PULLBACK' in x['strategies'] and x['pullback_research']['execution_enabled'] is False
 assert x['latest']['paper_margin_model']==dict(rate=.05,broker_verified=False,account_free_margin_used=False)
 assert not any(v['reason']=='Market / fresh closed-bar data unavailable' for v in x['latest']['candidates'] if 'reason' in v)
 print(json.dumps(dict(paper_margin_model=x['latest']['paper_margin_model'],paper_quote_symbols=sorted(marks),paper_contract_symbols=sorted(contracts),broker_positions=x['latest']['positions'],excluded_reasons=dict(Counter(v.get('reason','eligible') for v in x['latest']['candidates']))),indent=2))
@@ -289,7 +290,7 @@ foreach ($id in @('strategyStart','strategyStop','strategyResearch','strategyExt
     if ($html -notmatch ('id="'+$id+'"')) { throw "Missing dashboard element $id" }
 }
 $research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
-if ($research.execution_enabled -ne $false -or $research.exit_research.policy -ne 'target_trailing_v1' -or $research.exit_research.primary -ne 'TR-20') { throw 'Paper trailing research not verified' }
+if ($research.execution_enabled -ne $false -or $research.exit_research.policy -ne 'target_trailing_v1' -or $research.exit_research.primary -ne 'TR-20' -or $research.strategies -notcontains 'F_PULLBACK' -or $research.pullback_research.policy -ne 'trend_pullback_early_v1') { throw 'Paper trailing research not verified' }
 Write-Host 'STARTUP VERIFICATION PASS'
 
 Write-Host "`n=== 9. GITHUB SYNCHRONIZATION ==="

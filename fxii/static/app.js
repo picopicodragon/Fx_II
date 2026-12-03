@@ -199,7 +199,7 @@ async function refreshStrategies(){
    for(const [s,v] of Object.entries(x.latest.directions||{}))lines.push(s+' 相場判断 '+v.fundamental.direction+'('+v.fundamental.assessment+') / '+v.technical.direction+'('+v.technical.assessment+') / 旧操作 '+v.fundamental.signal+'・'+v.technical.signal+' / 実保有 '+(x.latest.positions?.[s]||'UNKNOWN'));
    const reasons={};for(const c of x.latest.candidates||[]){const k=c.eligible?'適合':c.reason;reasons[k]=(reasons[k]||0)+1;}
    lines.push('候補集計：'+Object.entries(reasons).map(([k,v])=>k+' '+v+'件').join(' / '));
-   lines.push('候補（最大40件） / 待機理由');
+   lines.push('候補（最大48件） / 待機理由');
    for(const c of x.latest.candidates||[])lines.push(c.strategy+' '+c.symbol+' '+c.side+' '+(c.eligible?'候補 '+num(c.net_jpy)+'円（仮定）':c.reason)+(c.context_blockers?.length?' / 未解決: '+c.context_blockers.join('、'):'')+(c.context_observations?.length?' / 観測: '+c.context_observations.join('、'):''));
    for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+p.family+' '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason+(p.model_gate_reason?' / モデル: '+p.model_gate_reason:''))+(p.nonoverlap_count!==undefined?' / 独立区間 '+p.nonoverlap_count+'件':''));
   }
@@ -207,11 +207,12 @@ async function refreshStrategies(){
   const ex=x.exit_research;if(ex){lines.push('利益確定比較（同一建値・仮想のみ）：主方式 TR-20 / 完了比較 '+ex.complete_cohorts+'/'+ex.cohort_count+'件');for(const g of ex.groups||[])lines.push(g.strategy+' '+g.variant+' / 比較可能 '+g.matched_closed+'件 / 為替 '+num(g.matched_price_pnl)+'円 / 仮定Swap '+num(g.matched_hypothetical_swap)+'円 / 最大利益保持率 '+(g.mean_peak_retention_pct===null?'未評価':num(g.mean_peak_retention_pct)+'%'));for(const t of (ex.active||[]).filter(t=>t.variant===ex.primary))lines.push(t.strategy+' '+t.symbol+' '+t.side+' 追跡目標 '+t.target+' / '+(t.armed?'追跡中 利確ライン '+num(t.trail_price,5):'目標待ち'));}
   if((x.books||[]).some(b=>b.mixed_exit_policy))lines.push('固定TPと追従方式の混在履歴：自動比較選択は保留');
   for(const h of x.exit_policy_history||[])lines.push('方式別実績 '+h.strategy+' / '+h.exit_policy+' / '+h.entry_policy+' / 決済 '+h.closed+' / 為替 '+num(h.price_pnl)+'円');
+  const pb=x.pullback_research;if(pb)lines.push('F_PULLBACK 建値比較（同通貨・方向、24h以内のA実際仮想建玉） '+pb.matched+'/'+pb.entries+'件 / 照合待ち '+pb.pending+' / 未成立 '+pb.unmatched_24h+' / 建値改善 '+(pb.mean_entry_improvement_pips===null?'未評価':num(pb.mean_entry_improvement_pips)+'pips')+' / 先行 '+(pb.mean_lead_minutes===null?'未評価':num(pb.mean_lead_minutes)+'分')+' / SL決済 '+pb.stop_exits+'/'+pb.closed+' / Aより前にF決済 '+pb.closed_before_a+'件');
   lines.push('直近仮想取引');for(const t of (x.recent_trades||[]).slice(0,8))lines.push(t.strategy+' '+t.symbol+' '+t.side+' '+t.lots+' Lot / '+(t.closed?t.reason+' 為替 '+num(t.pnl)+'円 仮定Swap '+num(t.hypothetical_swap)+'円':'保有中 SL '+t.sl+(t.exit_policy==='target_trailing_v1'?' 追跡開始目標 ':' 固定TP ')+t.tp));
   el('strategyResearch').textContent=lines.join('\n');
  }catch(e){el('strategyResearch').textContent=e.message}
 }
-el('strategyStart').onclick=async()=>{if(confirm('5戦略の独立した仮想取引を開始します。MT4注文は発行しません。')){await submit('strategy-research/mode',{enabled:true,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()}};
+el('strategyStart').onclick=async()=>{if(confirm('6戦略の独立した仮想取引を開始します。MT4注文は発行しません。')){await submit('strategy-research/mode',{enabled:true,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()}};
 el('strategyStop').onclick=async()=>{await submit('strategy-research/mode',{enabled:false,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()};
 el('strategyRefresh').onclick=refreshStrategies;
 window.addEventListener('load',()=>setInterval(()=>{if(token)void refreshStrategies()},60000));

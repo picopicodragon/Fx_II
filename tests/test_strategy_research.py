@@ -53,7 +53,7 @@ def test_manual_carry_unknown_and_hypothesis(system):
     assert x['source']=='operator_reference' and x['buy_per_10000_day']==135 and not x['settlement_verified']
     assert not r.ai_carry(store,q,'USDJPY',p,now+172800)['verified']
 
-def test_four_books_no_dispatch(system,monkeypatch):
+def test_six_books_no_dispatch(system,monkeypatch):
     from fxii import demo_transport,manual_swap as m
     store,b,_=system;q=b.snapshot();now=time.time()
     e=SimpleNamespace(store=store,bridge=b)
@@ -63,8 +63,8 @@ def test_four_books_no_dispatch(system,monkeypatch):
     store.set('strategy_research_enabled_v1','true')
     r.tick(e,q,{}, {},Settings(),'open',now)
     out=r.report(store,q)
-    assert not out['execution_enabled'] and len(out['books'])==5
-    assert len(out['latest']['candidates'])==40 and all(not x['eligible'] for x in out['latest']['candidates'])
+    assert not out['execution_enabled'] and len(out['books'])==6
+    assert len(out['latest']['candidates'])==48 and all(not x['eligible'] for x in out['latest']['candidates'])
     assert not (b.path/'command.csv').exists()
     assert r.report(store,dict(q,account=q['account']+1))['books']==[]
     store.set('strategy_research_enabled_v1','false')

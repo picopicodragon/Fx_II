@@ -11,8 +11,9 @@ from .execution_plan import Limits,research_plan,TRIAL_CONFIDENCE,TRIAL_RISK
 from .demo_rank import scenario,SWAP_WEIGHT
 from .research_quotes import feeds,PAPER_MARGIN_RATE
 from . import profit_trailing as exits
+from . import pullback_strategy as pullback
 
-STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER')
+STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER','F_PULLBACK')
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 HORIZONS=(1,4,24,168)
 INTERVAL=60
@@ -196,6 +197,8 @@ def hypothesis(strategy,side,p,ctx,model):
     if strong_adverse:raise ValueError('Strong adverse trend')
     if context_blockers(ctx)[0]:raise ValueError('AI context insufficient, conflicting or unresolved risk')
     if f.get('direction')==opposing and f.get('confidence',0)>=.65:raise ValueError('Opposing macro direction')
+    if strategy=='F_PULLBACK':
+        return pullback.signal(side,p['frames'],p.get('pullback_prior',{}),model)['move']
     if strategy=='B_LEAD':
         if not model or not model.get('usable') or sign*model['predicted_bp']<=0:raise ValueError('No validated-direction lead hypothesis')
         return math.expm1(model['predicted_bp']/10000)*h['close']
@@ -213,11 +216,19 @@ def hypothesis(strategy,side,p,ctx,model):
 
 def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limits,now):
     blockers,observations=context_blockers(ctx)
-    base=dict(strategy=strategy,symbol=symbol,side=side,eligible=False,policy=RESEARCH_POLICY,context_blockers=blockers,context_observations=observations)
+    base=dict(strategy=strategy,symbol=symbol,side=side,eligible=False,policy=pullback.POLICY if strategy=='F_PULLBACK' else RESEARCH_POLICY,context_blockers=blockers,context_observations=observations)
     try:
         if not reference or reference['basis'] not in DAILY_BASES:raise ValueError('Daily swap reference unavailable')
+        if strategy=='F_PULLBACK' and (not model or not model.get('usable') or not 0<=now-model.get('close_utc',0)<=300):model=None
         move=hypothesis(strategy,side,p,ctx,model)
         h=p['frames']['H1'];sign=1 if side=='BUY' else -1
+        setup=pullback.signal(side,p['frames'],p.get('pullback_prior',{}),model) if strategy=='F_PULLBACK' else None
+        if setup:
+            base['pullback']=setup
+            # Avoid chasing a rebound or entering a fresh breakdown after the closed signal.
+            if abs((c.ask+c.bid)/2-h['close'])>.35*h['atr']:raise ValueError('Pullback quote moved away from setup')
+            if ctx['fundamental']['direction'] not in (side,'NEUTRAL') or ctx['technical']['direction'] not in (side,'NEUTRAL'):raise ValueError('Pullback AI direction opposing')
+            if min(ctx['fundamental']['confidence'],ctx['technical']['confidence'])<settings.min_confidence:raise ValueError('Pullback AI confidence insufficient')
         conf=min(ctx['fundamental']['confidence'],ctx['technical']['confidence']) if strategy=='A_TREND' else None
         # Independent research sizing, not the real position's KEEP/CLOSE leverage.
         advisory=2
@@ -232,23 +243,29 @@ def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limit
         days=settings.swing_days
         # B uses 1h model; do not assign seven days of carry to that prediction.
         # C uses a 24h target; A/D retain the configured swing horizon.
-        hours=1 if strategy=='B_LEAD' else 24 if strategy=='C_REVERSAL' else days*24
+        hours=1 if strategy=='B_LEAD' else pullback.HOURS if strategy=='F_PULLBACK' else 24 if strategy=='C_REVERSAL' else days*24
         credits=hours//24
         daily=cash(reference,symbol,side,r['lots'],c.size,primary)
         swap=daily*credits
         if strategy=='A_TREND':fx=scenario(c,dict(r,equity=limits.equity),side,conf,swap,days)['fx_scenario_jpy']
         else:
-            if strategy in ('B_LEAD','C_REVERSAL'):move+=h['close']-(c.ask+c.bid)/2
+            if strategy in ('B_LEAD','C_REVERSAL','F_PULLBACK'):move+=h['close']-(c.ask+c.bid)/2
             fx=(sign*move-(c.ask-c.bid))*c.size*r['lots']*c.quote_to_jpy
         if strategy=='D_CARRY' and daily<=0:raise ValueError('Positive carry required')
         # Positive swap is halved for the D adverse-move eligibility test.
         # Negative carry always charged in full; no ranking multiplier in net.
         stress=fx+(swap*.5 if strategy=='D_CARRY' and swap>0 else swap)
         net=fx+swap;score=fx+SWAP_WEIGHT*swap
+        if setup:
+            # Stress half of favorable scenario, full spread, full negative carry.
+            unit=c.size*r['lots']*c.quote_to_jpy
+            stress=(.5*sign*move-(c.ask-c.bid))*unit+(swap*.5 if swap>0 else swap)
+            if fx<=0:raise ValueError('Pullback price scenario nonpositive')
+            if setup['model_support']:score+=.05*max(0,fx)
         if stress<=0 or net<=0 or score<=0:raise ValueError('Nonpositive unweighted/stress scenario')
         downside=max(0,-daily)*max(1,credits)
         if r['planned_loss_jpy']+downside>limits.equity*min(limits.risk_cap,TRIAL_RISK[symbol])+1e-8:raise ValueError('Combined risk exceeds limit')
-        return dict(base,eligible=True,bar=h['t'],plan=r,net_jpy=net,fx_jpy=fx,swap_jpy=swap,score_jpy=score,
+        return dict(base,eligible=True,bar=setup['signal_bar'] if setup else h['t'],plan=r,net_jpy=net,fx_jpy=fx,swap_jpy=swap,score_jpy=score,
                     daily_swap=daily,hours=hours,reference=reference,stress_jpy=stress,confidence_proxy=conf,settlement_verified=False,
                     margin_model='paper_notional_5pct_v1',broker_margin_verified=False,
                     prediction=model if strategy=='B_LEAD' else None)
@@ -348,6 +365,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
         for s in SYMBOLS:
             try:contexts[s]=ai_context(store,primary,state,s,now)
             except (ValueError,KeyError,TypeError,ArithmeticError):pass
+    pullback_prior=pullback.evidence(engine,primary,pairs,now) if mode=='open' and hist else {}
     candidates=[]
     day=datetime.fromtimestamp(now,JST).date().isoformat()
     with store.connect() as db:
@@ -388,7 +406,10 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                     elif s not in contracts:row['reason']='Paper contract validation failed'
                     elif s not in contexts:row['reason']='Fresh AI context unavailable'
                     elif equity<=daily*(1-min(3,settings.daily_loss_limit_pct)/100) or equity<=high*(1-min(8,settings.max_drawdown_pct)/100):row['reason']='Book loss limit'
-                    else:row=evaluate(strategy,s,side,pairs[s],contracts[s],contexts[s],lookup.get((s,1)),ref,primary,settings,limits,now)
+                    elif strategy=='F_PULLBACK' and s not in pullback_prior:row['reason']='Pullback closed-bar evidence unavailable'
+                    else:
+                        pair=dict(pairs[s],pullback_prior=pullback_prior[s]) if strategy=='F_PULLBACK' else pairs[s]
+                        row=evaluate(strategy,s,side,pair,contracts[s],contexts[s],lookup.get((s,1)),ref,primary,settings,limits,now)
                     if row['eligible'] and db.execute('SELECT 1 FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND symbol=? AND side=? AND bar=?',(*bkey,s,side,row['bar'])).fetchone():
                         row.update(eligible=False,reason='Signal already simulated')
                     local.append(row)
@@ -431,13 +452,14 @@ def advisory(books,now):
     return out
 
 def report(store,primary):
-    out=dict(enabled=store.get('strategy_research_enabled_v1')=='true',execution_enabled=False,books=[],forecasts=[],latest=None,external_status='not_connected',selection=advisory([],time.time()))
+    out=dict(enabled=store.get('strategy_research_enabled_v1')=='true',execution_enabled=False,strategies=list(STRATEGIES),books=[],forecasts=[],latest=None,external_status='not_connected',selection=advisory([],time.time()))
     try:key=(identity(primary),primary['server'])
     except (ValueError,KeyError,TypeError):return out
     with store.connect() as db:
         from .strategy_external import summary as external_summary
         out['external']=external_summary(db,key)
         out['exit_research']=exits.report(db,key)
+        out['pullback_research']=pullback.timing_report(db,key,time.time())
         out['external_status']='prospective_inputs_only'
         out['evaluation_hours']=db.execute('SELECT COUNT(*) FROM strategy_evaluations WHERE account=? AND server=?',key).fetchone()[0]
         cycle=db.execute('SELECT data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
@@ -449,7 +471,7 @@ def report(store,primary):
             closed,opened,pnl,swap,wins=db.execute('SELECT COUNT(closed),COUNT(*)-COUNT(closed),COALESCE(SUM(pnl),0),COALESCE(SUM(hypothetical_swap),0),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',(*key,b['strategy'])).fetchone()
             policies={row[0] or 'legacy' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
             exit_policies={row[0] or 'fixed_tp_legacy' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.exit_policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
-            out['books'].append(dict(exit_policies=sorted(exit_policies),mixed_exit_policy=len(exit_policies)>1,mixed_policy=bool(policies- {RESEARCH_POLICY}),policies=sorted(policies),strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
+            out['books'].append(dict(exit_policies=sorted(exit_policies),mixed_exit_policy=len(exit_policies)>1,mixed_policy=bool(policies- {pullback.POLICY if b['strategy']=='F_PULLBACK' else RESEARCH_POLICY}),policies=sorted(policies),strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
         out['exit_policy_history']=[dict(row) for row in db.execute("""SELECT strategy,COALESCE(json_extract(detail,'$.exit_policy'),'fixed_tp_legacy') AS exit_policy,COALESCE(json_extract(detail,'$.policy'),'legacy') AS entry_policy,COUNT(closed) AS closed,COUNT(*)-COUNT(closed) AS open,COALESCE(SUM(pnl),0) AS price_pnl,COALESCE(SUM(hypothetical_swap),0) AS hypothetical_swap FROM strategy_trades WHERE account=? AND server=? GROUP BY strategy,exit_policy,entry_policy ORDER BY strategy,exit_policy,entry_policy""",key)]
         out['recent_trades']=[dict(row) for row in db.execute("SELECT strategy,symbol,side,lots,opened,entry,sl,tp,closed,exit,pnl,hypothetical_swap,reason,COALESCE(json_extract(detail,'$.policy'),'legacy') AS policy,COALESCE(json_extract(detail,'$.exit_policy'),'fixed_tp_legacy') AS exit_policy FROM strategy_trades WHERE account=? AND server=? ORDER BY id DESC LIMIT 20",key)]
         for s in SYMBOLS:
