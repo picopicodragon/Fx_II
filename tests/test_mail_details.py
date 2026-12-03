@@ -59,3 +59,13 @@ def test_unknown_exception_and_ordinary_dedup(system,monkeypatch):
         rows=[r[0] for r in db.execute('SELECT body FROM primary_mail_outbox')]
     assert len(rows)==1 and '詳細原因は未特定' in rows[0]
     assert 'private secret' not in rows[0]
+
+
+def test_halt_uses_only_known_stored_block_reason(system,monkeypatch):
+    configured(monkeypatch);store,_,_=system;p.activate(store)
+    store.set('demo_block_v2','First execution acknowledged; review before further entries')
+    store.event('WARN','demo_execution_halt','Demo entry permission revoked: ValueError')
+    with store.connect() as db:body=db.execute('SELECT body FROM primary_mail_outbox').fetchone()[0]
+    assert '前回発注の確認が必要' in body
+    body=d.warning('WARN','demo_execution_halt','Demo entry permission revoked: ValueError','secret raw exception text')
+    assert 'secret raw' not in body and '検証に失敗' in body

@@ -45,7 +45,9 @@ def event_hook(db,level,kind,message):
     notice=line.event_notice(level,kind,message)
     if notice:
         category,key,body=notice
-        if category=='警告・異常':body=detail.warning(level,kind,message)
+        if category=='警告・異常':
+            row=db.execute("SELECT value FROM kv WHERE key='demo_block_v2'").fetchone() if kind=='demo_execution_halt' else None
+            body=detail.warning(level,kind,message,row[0] if row else None)
         elif category=='復旧':body=detail.recovery(message)
         enqueue_mail(db,category,key,body)
     elif kind in ('system','shutdown','multi_fundamental','multi_technical','settings','execution','demo_execution','feed_recovered'):

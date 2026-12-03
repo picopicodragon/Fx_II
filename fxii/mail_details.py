@@ -36,7 +36,12 @@ REASONS={'Not enough news':'ニュース情報量不足','Fresh pair fundamental
     'Executor disabled':'MT4発注EAが有効ではない',
     'First execution acknowledged; review before further entries':'前回発注の確認が必要',
     'Account not flat':'口座に保有または未決注文が存在',
-    'Balance changed':'口座残高の変化を検出'}
+    'Balance changed':'口座残高の変化を検出',
+    'Arm identity changed':'発注許可時と現在の口座・設定の識別情報が不一致',
+    'Executor heartbeat changed during read':'発注EA状態ファイルが読み取り中に変化',
+    'Malformed executor heartbeat':'発注EA状態ファイルの形式不正',
+    'Primary snapshot stale after heartbeat read':'発注EA状態確認後に基準価格が鮮度上限を超過',
+    'Manual swap reference changed before dispatch':'発注直前に手動スワップ参照が変化'}
 HOSTS={'www.federalreserve.gov':'米FRB','www.boj.or.jp':'日本銀行','news.google.com':'Googleニュース',
     'www.rba.gov.au':'豪準備銀行','www.bls.gov':'米労働統計局','www.banxico.org.mx':'メキシコ中央銀行',
     'www.abs.gov.au':'豪統計局','www.inegi.org.mx':'メキシコ統計局','en.www.inegi.org.mx':'メキシコ統計局'}
@@ -80,7 +85,7 @@ def news_details(message):
         out.append('・'+HOSTS[m[1]]+'：'+detail)
     return list(dict.fromkeys(out))[:6]
 
-def warning(level,kind,message):
+def warning(level,kind,message,block_reason=None):
     sy=symbols(message);target='、'.join(sy) if sy else '共通処理（個別通貨未特定）'
     title=LABELS.get(kind,'その他の監視イベント')
     lines=['重要度：'+LEVEL.get(level,'警告'),'対象：'+title+' / '+target]
@@ -99,7 +104,7 @@ def warning(level,kind,message):
             lines.append('・'+((m[1]+'：') if m[1] else '')+STATE[m[2]]+' / '+STATE[m[3]]+' / '+STATE[m[4]]+' → 見送り / 方向不明 / '+STATE[m[5]])
         lines+=['影響：当該AI判断から新規売買を採用しません。','確認：AI品質評価で判断方向・根拠・リスクを確認。']
     elif kind=='demo_execution_halt':
-        lines+=['状況：新規デモ発注許可を解除。','原因：'+cause(message),
+        lines+=['状況：新規デモ発注許可を解除。','原因：'+(REASONS[block_reason] if isinstance(block_reason,str) and block_reason in REASONS else cause(message)),
                 '影響：新規発注停止。既存ポジションを決済したという通知ではありません。',
                 '確認：MT4の取引・口座履歴、未解決注文、発注停止理由を確認。自動再開しません。']
     elif kind in ('multi_technical','multi_fundamental','analysis'):
