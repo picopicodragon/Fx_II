@@ -95,6 +95,8 @@ class MultiEngine(Engine):
             state['last_poll']=now;save_state(self.store,state)
             from .economic_calendar import update as update_calendar
             update_calendar(self.store)
+            from .ai_quality import ingest_macro_local
+            self.store.set('ai_macro_local_status',json.dumps(ingest_macro_local(self.store,now)))
             from .news import fetch_controlled
             articles,errors=fetch_controlled(self.store,[*settings.rss_urls,*EXTRA_FEEDS,*OFFICIAL_FEEDS],market_open=trading(mode))
             unique={a['title'].casefold():a for a in articles}

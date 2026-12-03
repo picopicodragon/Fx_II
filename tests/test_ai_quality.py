@@ -90,3 +90,28 @@ def test_review_does_not_call_for_missing_data(system,monkeypatch):
     store,b,_=system
     monkeypatch.setattr(review,'review',lambda *a:pytest.fail('Unexpected paid review'))
     assert review.auto_review(store,b.snapshot(),Settings(ai_quality_review_enabled=True),'USDJPY',dict(market_assessment='insufficient',market_direction='UNKNOWN')) is None
+
+
+def test_local_macro_import_requires_permission(system,tmp_path,monkeypatch):
+    from datetime import datetime,timezone
+    store,b,_=system;now=time.time()
+    f=tmp_path/'macro.json';f.write_text(json.dumps([dict(currency='USD',indicator='CPI',release_utc=datetime.fromtimestamp(now-60,timezone.utc).isoformat(),consensus=None,actual=3.2,previous=None,unit='pct',source='permitted',permission_confirmed=True)]))
+    monkeypatch.setenv('FXII_MACRO_FILE',str(f));monkeypatch.delenv('FXII_MACRO_PERMISSION',raising=False)
+    assert q.ingest_macro_local(store)['status']=='disabled'
+    monkeypatch.setenv('FXII_MACRO_PERMISSION','1')
+    assert q.ingest_macro_local(store)['accepted']==1
+
+def test_approved_review_model_and_cost(system):
+    store,b,_=system;s=b.snapshot()
+    store.put_decision('technical','HOLD',.5,'test',dict(account=s['account'],server=s['server'],symbol='USDJPY',mode='observation',quality_policy=q.POLICY,market_direction='UNKNOWN',evidence={'indicators':{}},risk_flags=[]))
+    class Client:
+        def __init__(self):self.responses=self
+        def create(self,**kw):
+            assert kw['model']=='gpt-6-luna'
+            return SimpleNamespace(status='completed',output_text='{"direction":"UNKNOWN","reason":"comparison"}',usage=SimpleNamespace(input_tokens=1000,output_tokens=100))
+    settings=Settings(ai_quality_review_enabled=True,ai_quality_review_model='gpt-6-luna')
+    x=review.review(store,s,settings,'USDJPY',Client())
+    assert x['model']=='gpt-6-luna'
+    assert x['cost_jpy']==pytest.approx(.00015*180*1.5)
+    assert q.report(store,s,settings)['reviews'][0]['model']=='gpt-6-luna'
+    with pytest.raises(ValueError):Settings(ai_quality_review_model='unapproved-model')

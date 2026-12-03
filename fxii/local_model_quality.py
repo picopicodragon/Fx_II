@@ -16,6 +16,32 @@ def fit(rows,steps=120):
         w=[a-.15*(b/len(train)+(.01*a if i else 0)) for i,(a,b) in enumerate(zip(w,g))]
     return lambda x:prob(z(x))
 
+def boosted_stumps(rows,steps=12):
+    """Small deterministic gradient-boosted logistic stumps; train only."""
+    prior=min(.999,max(.001,statistics.mean(y for x,y in rows)))
+    intercept=math.log(prior/(1-prior))
+    xs=[x for x,y in rows];ys=[y for x,y in rows]
+    logits=[intercept]*len(rows);trees=[]
+    def sigmoid(z):return 1/(1+math.exp(-max(-30,min(30,z))))
+    thresholds=[]
+    for j in range(len(xs[0])):
+        v=sorted(x[j] for x in xs)
+        for f in (.2,.4,.6,.8):
+            thresholds.append((j,v[min(len(v)-1,int(len(v)*f))]))
+    for _ in range(steps):
+        residual=[y-sigmoid(z) for y,z in zip(ys,logits)]
+        best=None
+        for j,t in thresholds:
+            left=[i for i,x in enumerate(xs) if x[j]<=t];right=[i for i,x in enumerate(xs) if x[j]>t]
+            if min(len(left),len(right))<10:continue
+            l=statistics.mean(residual[i] for i in left);r=statistics.mean(residual[i] for i in right)
+            gain=len(left)*l*l+len(right)*r*r
+            if best is None or gain>best[0]:best=(gain,j,t,l,r)
+        if best is None:break
+        _,j,t,l,r=best;trees.append((j,t,.5*l,.5*r))
+        logits=[z+(.5*l if x[j]<=t else .5*r) for x,z in zip(xs,logits)]
+    return lambda x:sigmoid(intercept+sum(l if x[j]<=t else r for j,t,l,r in trees))
+
 def research(hist,closes,now):
     out=[]
     for s,target in hist.items():
@@ -45,7 +71,19 @@ def research(hist,closes,now):
             brier=statistics.mean((a-b)**2 for a,b in zip(p,y));baseline=statistics.mean((prior-b)**2 for b in y)
             hit=statistics.mean((a>=.5)==bool(b) for a,b in zip(p,y));majority=statistics.mean((prior>=.5)==bool(b) for b in y)
             passed=baseline>0 and brier<baseline*.95 and hit>=.55 and hit>majority and 0<=now-origin<=300
+            boost=boosted_stumps(train)
+            alternatives=[]
+            for name,model in (('BOOSTED_STUMPS',boost),('FIXED_ENSEMBLE',lambda v:(fn(v)+boost(v))/2)):
+                guesses=[model(v) for v,_ in test];err=statistics.mean((a-b)**2 for a,b in zip(guesses,y));acc=statistics.mean((a>=.5)==bool(b) for a,b in zip(guesses,y))
+                alternatives.append(dict(family=name,holdout_hit=acc,brier=err,probability_up=model(x),research_gate_passed=baseline>0 and err<baseline*.95 and acc>=.55 and acc>majority and 0<=now-origin<=300,execution_enabled=False))
+            # Same direction of 1h and 4h movement is a simple momentum regime;
+            # opposite direction is a pullback proxy, not a full F_PULLBACK setup.
+            regime='PULLBACK_PROXY' if x[0]*x[1]<0 else 'MOMENTUM_OR_FLAT'
+            pb=[(v,label) for v,label in train if v[0]*v[1]<0];pt=[(v,label) for v,label in test if v[0]*v[1]<0]
+            conditional=dict(train_count=len(pb),test_count=len(pt),probability_up=None,holdout_hit=None)
+            if len(pb)>=60 and len(pt)>=30 and len({label for v,label in pb})==2:
+                pf=fit(pb);conditional.update(holdout_hit=statistics.mean((pf(v)>=.5)==bool(label) for v,label in pt),probability_up=pf(x) if regime=='PULLBACK_PROXY' else None)
             out.append(dict(base,origin_utc=origin,train_count=len(train),test_count=len(test),brier=brier,baseline_brier=baseline,
-                holdout_hit=hit,baseline_hit=majority,probability_up=fn(x),research_gate_passed=passed,reason='Research only; no dispatch promotion'))
+                holdout_hit=hit,baseline_hit=majority,probability_up=fn(x),research_gate_passed=passed,alternatives=alternatives,regime=regime,pullback_proxy=conditional,reason='Research only; no dispatch promotion'))
         except (ValueError,TypeError,KeyError,ArithmeticError) as ex:out.append(dict(base,reason=str(ex)))
     return out

@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS ai_quality_quotes (account INTEGER NOT NULL,server TE
 CREATE INDEX IF NOT EXISTS ai_quality_quote_time ON ai_quality_quotes(account,server,symbol,at);
 CREATE TABLE IF NOT EXISTS ai_macro_releases (currency TEXT NOT NULL,indicator TEXT NOT NULL,released REAL NOT NULL,observed REAL NOT NULL,data TEXT NOT NULL,PRIMARY KEY(currency,indicator,released));
 CREATE TABLE IF NOT EXISTS ai_quality_reviews (decision_id INTEGER PRIMARY KEY,account INTEGER NOT NULL,server TEXT NOT NULL,symbol TEXT NOT NULL,at REAL NOT NULL,status TEXT NOT NULL,cost_jpy REAL NOT NULL,base_direction TEXT NOT NULL,review_direction TEXT,reason TEXT,ledger_id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS ai_quality_review_models (decision_id INTEGER PRIMARY KEY REFERENCES ai_quality_reviews(decision_id),model TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS comparison_books (
  account INTEGER NOT NULL, server TEXT NOT NULL, book TEXT NOT NULL,
  capital REAL NOT NULL, started REAL NOT NULL, day TEXT NOT NULL,

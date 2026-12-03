@@ -187,8 +187,8 @@ def evaluate_rows(rows,quotes,now):
 def report(store,primary,settings,now=None):
     now=time.time() if now is None else now
     month=datetime.fromtimestamp(now,JST).strftime('%Y-%m')
-    out=dict(policy=POLICY,execution_enabled=False,source_health=source_health(store,now),market_inputs=market_inputs(store,now),
-        budget=store.budget_breakdown(month,settings.monthly_api_budget_jpy),review_model='gpt-5.4-mini',quality_review_enabled=settings.ai_quality_review_enabled,
+    out=dict(policy=POLICY,execution_enabled=False,source_health=source_health(store,now),market_inputs=market_inputs(store,now),macro_local=json.loads(store.get('ai_macro_local_status','{}')),
+        budget=store.budget_breakdown(month,settings.monthly_api_budget_jpy),review_model=settings.ai_quality_review_model,baseline_model=settings.model,baseline_model_retirement_notice='gpt-4.1-mini-2025-04-14: 2027-01-14; verify migration before shutdown',quality_review_enabled=settings.ai_quality_review_enabled,
         scope='active demo account/server; 30 days, latest 500 decisions; new exact quote evidence only')
     try:key=(identity(primary),primary['server'])
     except (ValueError,KeyError,TypeError):return dict(out,status='account_unavailable')
@@ -224,19 +224,42 @@ def report(store,primary,settings,now=None):
                 coverage=e.get('headline_coverage',{}).get(s),timeframes=e.get('timeframe_context'),market_input_present='quality_market_inputs' in e,
                 risk=classify_context(meta.get('market_direction'),meta.get('market_assessment'),meta.get('risk_flags',[])))
         quotes={s:[dict(r) for r in db.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at>=? AND at<=? ORDER BY at',(*key,s,now-30*86400,now))] for s in SYMBOLS}
-        reviews=[dict(r) for r in db.execute('SELECT * FROM ai_quality_reviews WHERE account=? AND server=? ORDER BY at DESC LIMIT 50',key)]
-        out['reviews']=[{k:r[k] for k in ('decision_id','at','symbol','status','cost_jpy','base_direction','review_direction','reason')} for r in reviews]
+        reviews=[dict(r) for r in db.execute('SELECT r.*,COALESCE(m.model,\'gpt-5.4-mini\') AS model FROM ai_quality_reviews r LEFT JOIN ai_quality_review_models m ON m.decision_id=r.decision_id WHERE r.account=? AND r.server=? ORDER BY r.at DESC LIMIT 50',key)]
+        out['reviews']=[{k:r[k] for k in ('decision_id','at','symbol','model','status','cost_jpy','base_direction','review_direction','reason')} for r in reviews]
         compare=[]
         for r in reviews:
             if r['status']!='completed':continue
             for h in HORIZONS:
                 a=outcome(quotes[r['symbol']],r['at'],r['base_direction'],h,now);b=outcome(quotes[r['symbol']],r['at'],r['review_direction'],h,now)
-                if a['status']=='observed' and b['status']=='observed':compare.append(dict(horizon_minutes=h,base_hit=a['hit'],review_hit=b['hit'],base_move_bp=a.get('net_spread_bp'),review_move_bp=b.get('net_spread_bp')))
-        out['review_comparison']={str(h):dict(count=len(rs),base_directional=sum(x['base_hit'] is not None for x in rs),review_directional=sum(x['review_hit'] is not None for x in rs),
-            base_hits=sum(x['base_hit'] is True for x in rs),review_hits=sum(x['review_hit'] is True for x in rs)) for h in HORIZONS if (rs:=[x for x in compare if x['horizon_minutes']==h])}
+                if a['status']=='observed' and b['status']=='observed':compare.append(dict(model=r['model'],horizon_minutes=h,base_hit=a['hit'],review_hit=b['hit'],base_move_bp=a.get('net_spread_bp'),review_move_bp=b.get('net_spread_bp')))
+        out['review_comparison']={model+':'+str(h):dict(count=len(rs),base_directional=sum(x['base_hit'] is not None for x in rs),review_directional=sum(x['review_hit'] is not None for x in rs),
+            base_hits=sum(x['base_hit'] is True for x in rs),review_hits=sum(x['review_hit'] is True for x in rs)) for model in sorted({x['model'] for x in compare}) for h in HORIZONS if (rs:=[x for x in compare if x['model']==model and x['horizon_minutes']==h])}
     out['evaluation']=evaluate_rows(verified,quotes,now);out['quote_counts']={s:len(q) for s,q in quotes.items()}
     total=sum(r['jpy'] or 0 for r in out['api_72h']);normal=sum(r['jpy'] or 0 for r in out['api_72h'] if r['kind']!='quality_review')
     # Projection only; startup/quiet market periods are not representative.
     out['budget_projection']=dict(total_30d_jpy=round(total*10,2),normal_30d_jpy=round(normal*10,2),review_cap_jpy=min(300,settings.monthly_api_budget_jpy*.1),
         increase_consideration=total*10>settings.monthly_api_budget_jpy,basis='72h linear projection; reservations included, not invoice or automatic increase')
     return dict(out,status='ok')
+
+
+def ingest_macro_local(store,now=None):
+    """Optional provider-produced local JSON, explicit permission; no network fetch."""
+    import os
+    from pathlib import Path
+    now=time.time() if now is None else now
+    raw=os.environ.get('FXII_MACRO_FILE','')
+    if not raw or os.environ.get('FXII_MACRO_PERMISSION')!='1':return dict(status='disabled',accepted=0,rejected=0)
+    try:
+        p=Path(raw)
+        if not p.is_absolute() or raw.startswith(('\\\\','//')):raise ValueError('Absolute local path required')
+        if not 0<=now-p.stat().st_mtime<=86400:raise ValueError('Stale macro file')
+        with p.open('rb') as f:raw_data=f.read(65537)
+        if len(raw_data)>65536:raise ValueError('Oversize macro file')
+        data=json.loads(raw_data)
+        if not isinstance(data,list) or not 1<=len(data)<=50:raise ValueError('Invalid macro list')
+    except (OSError,ValueError,TypeError,UnicodeError):return dict(status='invalid_or_unavailable',accepted=0,rejected=0)
+    accepted=rejected=0
+    for body in data:
+        try:register_macro(store,body,now);accepted+=1
+        except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError):rejected+=1
+    return dict(status='local_file',accepted=accepted,rejected=rejected)

@@ -24,6 +24,7 @@ class Settings(BaseModel):
     auto_trade: bool = True
     monthly_api_budget_jpy: int = Field(default=3000, ge=100, le=100000)
     ai_quality_review_enabled: bool = False
+    ai_quality_review_model: str = 'gpt-5.4-mini'
     risk_per_trade_pct: float = Field(default=1.0, gt=0, le=5.0)
     max_risk_per_trade_pct: float = Field(default=5.0, gt=0, le=5.0)
     daily_loss_limit_pct: float = Field(default=3.0, gt=0, le=5.0)
@@ -67,6 +68,7 @@ class Settings(BaseModel):
             raise ValueError("This version is demo-only, USDJPY-only, gpt-4.1-mini-only")
         if (self.api_price_input_usd_per_m, self.api_price_output_usd_per_m) != (0.40, 1.60):
             raise ValueError("The approved model price must not be changed without a code review")
+        if self.ai_quality_review_model not in ('gpt-5.4-mini','gpt-6-luna'):raise ValueError('Unapproved review model')
         if self.risk_per_trade_pct > self.max_risk_per_trade_pct:
             raise ValueError("risk exceeds the max risk cap")
         for seq, expected in ((self.technical_times_jst, 4), (self.fundamental_times_jst, 1)):
