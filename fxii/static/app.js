@@ -204,7 +204,9 @@ async function refreshStrategies(){
    for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+p.family+' '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason+(p.model_gate_reason?' / モデル: '+p.model_gate_reason:''))+(p.nonoverlap_count!==undefined?' / 独立区間 '+p.nonoverlap_count+'件':''));
   }
   lines.push('外部指数：許諾済み時刻付き観測のみ。登録数 '+(x.external?.samples??0)+' / FX整列数 '+(x.external?.aligned??0)+' / 検証済予測数 '+(x.external?.evaluated??0)+' / ローカル取込 '+(x.latest?.local_external_input?.status||'未確認'));
-  lines.push('直近仮想取引');for(const t of (x.recent_trades||[]).slice(0,8))lines.push(t.strategy+' '+t.symbol+' '+t.side+' '+t.lots+' Lot / '+(t.closed?t.reason+' 為替 '+num(t.pnl)+'円 仮定Swap '+num(t.hypothetical_swap)+'円':'保有中 SL '+t.sl+' TP '+t.tp));
+  const ex=x.exit_research;if(ex){lines.push('利益確定比較（同一建値・仮想のみ）：主方式 TR-20 / 完了比較 '+ex.complete_cohorts+'/'+ex.cohort_count+'件');for(const g of ex.groups||[])lines.push(g.strategy+' '+g.variant+' / 比較可能 '+g.matched_closed+'件 / 為替 '+num(g.matched_price_pnl)+'円 / 仮定Swap '+num(g.matched_hypothetical_swap)+'円');for(const t of (ex.active||[]).filter(t=>t.variant===ex.primary))lines.push(t.strategy+' '+t.symbol+' '+t.side+' 追跡目標 '+t.target+' / '+(t.armed?'追跡中 利確ライン '+num(t.trail_price,5):'目標待ち'));}
+  if((x.books||[]).some(b=>b.mixed_exit_policy))lines.push('固定TPと追従方式の混在履歴：自動比較選択は保留');
+  lines.push('直近仮想取引');for(const t of (x.recent_trades||[]).slice(0,8))lines.push(t.strategy+' '+t.symbol+' '+t.side+' '+t.lots+' Lot / '+(t.closed?t.reason+' 為替 '+num(t.pnl)+'円 仮定Swap '+num(t.hypothetical_swap)+'円':'保有中 SL '+t.sl+(t.exit_policy==='target_trailing_v1'?' 追跡開始目標 ':' 固定TP ')+t.tp));
   el('strategyResearch').textContent=lines.join('\n');
  }catch(e){el('strategyResearch').textContent=e.message}
 }

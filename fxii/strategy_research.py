@@ -10,6 +10,7 @@ from .manual_swap import identity,current,DAILY_BASES,cash
 from .execution_plan import Limits,research_plan,TRIAL_CONFIDENCE,TRIAL_RISK
 from .demo_rank import scenario,SWAP_WEIGHT
 from .research_quotes import feeds,PAPER_MARGIN_RATE
+from . import profit_trailing as exits
 
 STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER')
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
@@ -277,7 +278,13 @@ def mark_book(db,bkey,book,marks,mode,now,day):
             sign=1 if openrow['side']=='BUY' else -1;price=q.bid if sign>0 else q.ask
             floating=sign*(price-openrow['entry'])*q.size*openrow['lots']*q.quote_to_jpy
             reason='SL' if sign*(price-openrow['sl'])<=0 else 'TP' if sign*(price-openrow['tp'])>=0 else 'TIME' if now>=openrow['deadline'] else None
-            if openrow['strategy']=='E_ROLLOVER':
+            trial=db.execute('SELECT * FROM strategy_exit_trials WHERE trade_id=? AND variant=?',(openrow['id'],exits.PRIMARY)).fetchone()
+            if trial is not None:
+                reason=trial['reason'] if trial['closed'] is not None else None
+                if reason:price,floating=trial['exit'],trial['pnl']
+            elif json.loads(openrow['detail']).get('exit_policy')==exits.POLICY:
+                raise ValueError('Missing primary exit trial')
+            elif openrow['strategy']=='E_ROLLOVER':
                 from .rollover_strategy import exit_reason
                 reason=exit_reason(openrow,q,now,reason)
             if reason and mode in ('open','closing','reopen'):
@@ -286,8 +293,9 @@ def mark_book(db,bkey,book,marks,mode,now,day):
                 if openrow['strategy']=='E_ROLLOVER':
                     from .rollover_strategy import hypothetical_credit
                     swap=hypothetical_credit(openrow,now,reason)
+                if trial is not None:swap=trial['hypothetical_swap']
                 db.execute('UPDATE strategy_trades SET closed=?,exit=?,pnl=?,hypothetical_swap=?,reason=? WHERE id=?',
-                           (now,price,floating,swap,reason,openrow['id']))
+                           (trial['closed'] if trial is not None else now,price,floating,swap,reason,openrow['id']))
                 openrow=None;floating=0
         except (ValueError,KeyError,TypeError,ArithmeticError):mark_available=False
     realized=db.execute('SELECT COALESCE(SUM(pnl),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND closed IS NOT NULL',bkey).fetchone()[0]
@@ -311,11 +319,13 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
         # Keep exit monitoring at the existing engine cadence, independent of model recomputation.
         with store.connect() as db:
             opened=db.execute('SELECT 1 FROM strategy_trades WHERE account=? AND server=? AND closed IS NULL',key).fetchone()
-        if opened:
+            trials=db.execute('SELECT 1 FROM strategy_exit_trials v JOIN strategy_trades t ON t.id=v.trade_id WHERE t.account=? AND t.server=? AND v.closed IS NULL LIMIT 1',key).fetchone()
+        if opened or trials:
             marks,_=feeds(engine,primary)
             day=datetime.fromtimestamp(now,JST).date().isoformat()
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
+                exits.mark(db,key,marks,mode,now)
                 for book in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=?',key).fetchall():
                     mark_book(db,(*key,book['strategy']),book,marks,mode,now,day)
         return
@@ -354,6 +364,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                     db.execute('INSERT OR IGNORE INTO strategy_forecasts(account,server,symbol,bar,horizon,issued,base_price,predicted,detail) VALUES(?,?,?,?,?,?,?,?,?)',
                                (*key,m['symbol'],m['bar'],m['horizon'],now,hist[m['symbol']][m['bar']],m['predicted_bp'],json.dumps(m,allow_nan=False)))
         else:external=[]
+        exits.mark(db,key,marks,mode,now)
         for strategy in STRATEGIES:
             bkey=(*key,strategy)
             book=db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? AND strategy=?',bkey).fetchone()
@@ -385,8 +396,10 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                 eligible=[x for x in local if x['eligible']]
                 if eligible:
                     x=max(eligible,key=lambda v:(v['score_jpy'],v['symbol'],v['side']));c=contracts[x['symbol']];r=x['plan']
-                    db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                               (*bkey,x['symbol'],x['side'],x['bar'],now,(x['prediction']['close_utc']+3600 if x['prediction'] else x.get('exit_target',now+x['hours']*3600)),c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(x,allow_nan=False)))
+                    detail=dict(x,exit_policy=exits.POLICY)
+                    trade=db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                               (*bkey,x['symbol'],x['side'],x['bar'],now,(x['prediction']['close_utc']+3600 if x['prediction'] else x.get('exit_target',now+x['hours']*3600)),c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(detail,allow_nan=False)))
+                    exits.register(db,trade.lastrowid,pairs[x['symbol']]['frames']['H1']['atr'])
             candidates.extend(local)
         if mode=='open' and hist:
             hour=int(now//3600)*3600
@@ -400,6 +413,8 @@ def advisory(books,now):
     out=dict(status='insufficient_comparable_evidence',strategy=None,execution_enabled=False,
              minimum_closed=30,minimum_elapsed_days=20,
              basis='price_only_positive_and_stressed_hypothetical_net; no verified settlement or full costs')
+    if any(b.get('mixed_exit_policy',False) for b in books):
+        out['status']='mixed_exit_policy_history_review_required';return out
     if any(b.get('mixed_policy',False) for b in books):
         out['status']='mixed_policy_history_review_required';return out
     if len(books)!=len(STRATEGIES) or any(b['closed']<30 or b.get('open',0) or now-b['started']<20*86400 for b in books):return out
@@ -421,6 +436,7 @@ def report(store,primary):
     with store.connect() as db:
         from .strategy_external import summary as external_summary
         out['external']=external_summary(db,key)
+        out['exit_research']=exits.report(db,key)
         out['external_status']='prospective_inputs_only'
         out['evaluation_hours']=db.execute('SELECT COUNT(*) FROM strategy_evaluations WHERE account=? AND server=?',key).fetchone()[0]
         cycle=db.execute('SELECT data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
@@ -431,8 +447,9 @@ def report(store,primary):
         for b in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? ORDER BY strategy',key):
             closed,opened,pnl,swap,wins=db.execute('SELECT COUNT(closed),COUNT(*)-COUNT(closed),COALESCE(SUM(pnl),0),COALESCE(SUM(hypothetical_swap),0),COALESCE(SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END),0) FROM strategy_trades WHERE account=? AND server=? AND strategy=?',(*key,b['strategy'])).fetchone()
             policies={row[0] or 'legacy' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
-            out['books'].append(dict(mixed_policy=bool(policies- {RESEARCH_POLICY}),policies=sorted(policies),strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
-        out['recent_trades']=[dict(row) for row in db.execute("SELECT strategy,symbol,side,lots,opened,entry,sl,tp,closed,exit,pnl,hypothetical_swap,reason,COALESCE(json_extract(detail,'$.policy'),'legacy') AS policy FROM strategy_trades WHERE account=? AND server=? ORDER BY id DESC LIMIT 20",key)]
+            exit_policies={row[0] or 'fixed_tp_legacy' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.exit_policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
+            out['books'].append(dict(exit_policies=sorted(exit_policies),mixed_exit_policy=len(exit_policies)>1,mixed_policy=bool(policies- {RESEARCH_POLICY}),policies=sorted(policies),strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
+        out['recent_trades']=[dict(row) for row in db.execute("SELECT strategy,symbol,side,lots,opened,entry,sl,tp,closed,exit,pnl,hypothetical_swap,reason,COALESCE(json_extract(detail,'$.policy'),'legacy') AS policy,COALESCE(json_extract(detail,'$.exit_policy'),'fixed_tp_legacy') AS exit_policy FROM strategy_trades WHERE account=? AND server=? ORDER BY id DESC LIMIT 20",key)]
         for s in SYMBOLS:
             for h in HORIZONS:
                 n,mae,hit=db.execute("SELECT COUNT(*),AVG(ABS(predicted-actual)),AVG(CASE WHEN predicted*actual>0 THEN 100.0 ELSE 0.0 END) FROM strategy_forecasts WHERE account=? AND server=? AND symbol=? AND horizon=? AND status='observed'",(*key,s,h)).fetchone()

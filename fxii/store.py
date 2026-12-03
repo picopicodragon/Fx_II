@@ -57,6 +57,13 @@ CREATE TABLE IF NOT EXISTS strategy_trades (
  UNIQUE(account,server,strategy,symbol,side,bar)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS strategy_single_open ON strategy_trades(account,server,strategy) WHERE closed IS NULL;
+CREATE TABLE IF NOT EXISTS strategy_exit_trials (
+ trade_id INTEGER NOT NULL REFERENCES strategy_trades(id), variant TEXT NOT NULL, atr REAL NOT NULL,
+ armed INTEGER NOT NULL DEFAULT 0, peak REAL NOT NULL DEFAULT 0, trail_price REAL,
+ closed REAL, exit REAL, pnl REAL, hypothetical_swap REAL, reason TEXT,
+ PRIMARY KEY(trade_id,variant)
+);
+CREATE INDEX IF NOT EXISTS strategy_exit_trials_open ON strategy_exit_trials(closed,trade_id);
 CREATE TABLE IF NOT EXISTS strategy_forecasts (
  account INTEGER NOT NULL, server TEXT NOT NULL, symbol TEXT NOT NULL,
  bar INTEGER NOT NULL, horizon INTEGER NOT NULL, issued REAL NOT NULL,

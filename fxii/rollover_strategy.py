@@ -31,7 +31,7 @@ def scenario(c,r,side,reference,primary,move,now):
                 adverse_jpy=adverse,rollover_basis='hypothetical_one_day_not_verified')
 
 def exit_reason(row,q,now,reason):
-    if reason in ('SL','TP'):return reason
+    if reason in ('SL','TP','TRAIL'):return reason
     d=json.loads(row['detail']);at=d['rollover_at']
     if now>=at+5400:return 'ROLLOVER_TIMEOUT'
     if now>=d['exit_target'] and q.ask-q.bid<=d['exit_spread_cap']+1e-12:return 'ROLLOVER_EXIT'
