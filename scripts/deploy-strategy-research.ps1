@@ -3,12 +3,13 @@ param(
     [Parameter(Mandatory=$true)][string]$Expected,
     [switch]$StartPaper,
     [switch]$ValidateOnly,
+    [switch]$PositionSafe,
     [int]$ReviewRequoteOrderId=0
 )
 $ErrorActionPreference = 'Stop'
 $env:GIT_PAGER = 'cat'
 $production = 'develop/v0.4.0'
-$branch = 'develop/v0.4.0-chart-cursors'
+$branch = 'develop/v0.4.0-position-safe'
 $url = 'http://127.0.0.1:8765'
 Set-Location $Root
 $python = Join-Path $Root '.venv\Scripts\python.exe'
@@ -49,7 +50,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -notin @('dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e')) { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -notin @('dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e','e91688c54e46f04f0ce608771fb187ef06f24738')) { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -57,6 +58,11 @@ $remote = Get-Revision "origin/$production"
 foreach ($parent in @($current,$remote)) {
     git merge-base --is-ancestor $parent $Expected
     Check-Exit 'Branch divergence; do not force push'
+}
+if ($PositionSafe) {
+    if ($StartPaper -or $ReviewRequoteOrderId -gt 0) { throw 'PositionSafe cannot start research or review orders during deployment' }
+    git diff --quiet $current $Expected -- mt4 fxii/demo_transport.py fxii/bridge.py fxii/dispatch_envelope.py fxii/demo_review.py fxii/engine.py
+    Check-Exit 'EA or protected execution paths changed; flat deployment required'
 }
 Write-Host "COMMIT VERIFICATION PASS: $Expected"
 $stage = Join-Path $env:LOCALAPPDATA ('Fx_II\StrategyValidation\' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '_' + [guid]::NewGuid().ToString('N').Substring(0,8))
@@ -81,7 +87,7 @@ try {
     }
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
-    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py tests/test_requote_review.py tests/test_decision_timeline.py tests/test_profit_trailing.py tests/test_pullback_strategy.py tests/test_ai_quality.py tests/test_portfolio_floating.py
+    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py tests/test_requote_review.py tests/test_decision_timeline.py tests/test_profit_trailing.py tests/test_pullback_strategy.py tests/test_ai_quality.py tests/test_portfolio_floating.py tests/test_position_safe_deploy.py
     Check-Exit 'Research tests failed'
     & $python -m pytest -q
     Check-Exit 'Full regression failed'
@@ -187,7 +193,25 @@ if ($ValidateOnly) {
 Write-Host "`n=== 4. SAFE STOP PREFLIGHT ==="
 $headers = @{'X-FXII-Token'=(Get-Token)}
 $demo = Get-DemoState
-$demoOptIn = $demo.process_opt_in -eq $true
+$demoOptIn = (-not $PositionSafe) -and ($demo.process_opt_in -eq $true)
+$positionBaseline=Join-Path $stage 'position_before.json'
+function Invoke-PositionEvidence([string]$Phase,[string]$Output='') {
+    Push-Location $stage
+    try {
+        $envSaved=Save-Env @('PYTHONPATH')
+        try {
+            $env:PYTHONPATH=$stage
+            $guardArgs=@('-m','fxii.position_safe_deploy',$Phase,'--baseline',$positionBaseline)
+            if ($Output) { $guardArgs+=@('--output',$Output) }
+            & $python @guardArgs
+            Check-Exit 'Position-safe evidence failed; do not rearm; inspect MT4 and deployment state'
+        } finally { Restore-Env $envSaved }
+    } finally { Pop-Location }
+}
+function Assert-DeploymentState($State) {
+    if (-not $PositionSafe) { Assert-Flat $State; return }
+    if ($State.executor.connected -ne $true -or $null -eq $State.executor.orders -or $State.executor.orders -gt 1 -or $State.execution_enabled -ne $false -or @($State.orders | Where-Object { $_.status -in @('publishing','sent','unknown') }).Count -gt 0) { throw 'Position-safe preflight refused' }
+}
 $researchBefore=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
 if ($ReviewRequoteOrderId -gt 0) {
     if ($demo.execution_enabled -or $demo.executor.connected -ne $true -or $null -eq $demo.executor.orders -or $demo.executor.orders -ne 0) { throw 'Stopped flat executor required for requote review' }
@@ -221,11 +245,17 @@ with closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=15
     } finally { Pop-Location }
     $demo=Get-DemoState
 }
-Assert-Flat $demo
+Assert-DeploymentState $demo
 Invoke-RestMethod "$url/api/execution/demo-auto" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"enabled":false}' -TimeoutSec 90 | Out-Null
 Start-Sleep -Seconds 16
 $demo=Get-DemoState
-Assert-Flat $demo
+Assert-DeploymentState $demo
+if ($PositionSafe) {
+    Invoke-PositionEvidence 'capture'
+    Write-Host 'Check the MT4 Trade tab matches the printed ticket, side, lots, entry, SL and TP. Do not edit or close orders.' -ForegroundColor Yellow
+    if ((Read-Host 'Type KEEP-POSITION after confirming broker SL/TP and no other orders') -cne 'KEEP-POSITION') { throw 'Position-safe update cancelled; current process unchanged, demo entries revoked' }
+    Invoke-PositionEvidence 'verify' (Join-Path $stage 'position_pre_stop.json')
+}
 if ($demo.execution_enabled) { throw 'Demo execution not revoked' }
 $owners=@(Get-NetTCPConnection -LocalPort 8765 -State Listen | Select-Object -ExpandProperty OwningProcess -Unique)
 if ($owners.Count -ne 1) { throw 'Cannot identify one Fx_II listener' }
@@ -240,6 +270,7 @@ do {
 } while ((Get-Date) -lt $deadline)
 if ($running.Count -gt 0 -or @(Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue).Count -gt 0) { throw 'Old Fx_II still running; deployment stopped' }
 
+if ($PositionSafe) { Invoke-PositionEvidence 'verify' (Join-Path $stage 'position_stopped.json') }
 Write-Host "`n=== 6. DATABASE BACKUP ==="
 $backup=Join-Path $stage 'production_backup'
 New-Item -ItemType Directory -Path $backup -Force | Out-Null
@@ -252,6 +283,7 @@ target=Path(sys.argv[1]);source=home()/'fxii.sqlite3'
 if not source.is_file():raise SystemExit('Production DB missing')
 with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as src:
     if src.execute("SELECT COUNT(*) FROM demo_transport WHERE status IN ('publishing','sent','unknown')").fetchone()[0]:raise SystemExit('Unresolved database order')
+    if src.execute("SELECT COUNT(*) FROM commands WHERE status IN ('pending','publishing','sent','unknown')").fetchone()[0]:raise SystemExit('Unresolved legacy command')
     with closing(sqlite3.connect(target/'fxii.sqlite3')) as dst:
         src.backup(dst)
         if dst.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise SystemExit('Backup integrity failed')
@@ -293,6 +325,7 @@ if (-not $token) { throw 'Startup unverified; inspect Fx_II console' }
 $headers=@{'X-FXII-Token'=$token}
 $demo=Get-DemoState
 if ($demo.execution_enabled -or $demo.process_opt_in -ne $demoOptIn) { throw 'Unexpected demo permission state after startup' }
+if ($PositionSafe) { Invoke-PositionEvidence 'verify' (Join-Path $stage 'position_restarted.json') }
 $swap=Invoke-RestMethod "$url/api/swap-reference" -Headers $headers -TimeoutSec 30
 if ($swap.validity_hours -ne 48) { throw '48-hour swap policy missing' }
 $html=(Invoke-WebRequest "$url/" -UseBasicParsing -TimeoutSec 15).Content
@@ -319,8 +352,11 @@ if ($StartPaper) {
 $research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
 $demo=Get-DemoState
 if ($demo.execution_enabled -or $research.execution_enabled -ne $false) { throw 'Unexpected order permission' }
+if ($PositionSafe -and $demo.process_opt_in -ne $false) { throw 'Position-safe process unexpectedly armed' }
 [pscustomobject]@{
     version=(Get-Revision 'HEAD')
+    position_safe=[bool]$PositionSafe
+    position_evidence=if ($PositionSafe) {$positionBaseline} else {$null}
     demo_execution_enabled=$demo.execution_enabled
     demo_process_opt_in=$demo.process_opt_in
     executor_connected=$demo.executor.connected
