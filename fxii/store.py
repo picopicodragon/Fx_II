@@ -209,7 +209,10 @@ class Store:
             rows=[dict(r) for r in db.execute("""
                 WITH minutes AS (
                     SELECT at,COUNT(*) AS pair_count,
-                        CASE WHEN COUNT(*)=4 AND COUNT(floating)=4 THEN SUM(floating) END AS floating
+                        CASE WHEN COUNT(*)=4 AND COUNT(floating)=4 THEN SUM(floating) END AS floating,
+                        CASE WHEN COUNT(*)=4 AND COUNT(swap)=4 THEN SUM(swap) END AS swap,
+                        CASE WHEN COUNT(*)=4 AND COUNT(buy)=4 THEN SUM(buy) END AS buy,
+                        CASE WHEN COUNT(*)=4 AND COUNT(sell)=4 THEN SUM(sell) END AS sell
                     FROM pair_samples
                     WHERE account=? AND server=? AND at>=? AND at<=?
                       AND symbol IN ('USDJPY','MXNJPY','AUDJPY','AUDUSD')
@@ -221,10 +224,36 @@ class Store:
             """,(account,server,since,now,width))]
         import math
         for r in rows:
-            if r['floating'] is not None and not math.isfinite(r['floating']):r['floating']=None
+            if any(r[k] is None or not math.isfinite(r[k]) for k in ('floating','swap','buy','sell')):
+                for k in ('floating','swap','buy','sell'):r[k]=None
         return dict(samples=rows,complete_count=sum(r['floating'] is not None for r in rows),
                     incomplete_count=sum(r['floating'] is None for r in rows),
-                    bucket_seconds=width,expected_pairs=4,basis='same recorded minute; latest minute per bucket; floating only, no separate swap or realized P/L')
+                    bucket_seconds=width,expected_pairs=4,basis='same recorded minute; latest minute per bucket; separate floating, order swap, buy lots and sell lots')
+
+    def portfolio_realized(self,account,server):
+        """Cumulative acquired closed trades only, grouped by broker close time.
+        Missing history is unknown, not proof of zero profit or a flat account.
+        """
+        import math
+        symbols=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
+        with self.connect() as db:
+            rows=[dict(r) for r in db.execute("SELECT ticket,symbol,close_time,net,pnl,swap,commission FROM pair_trades WHERE account=? AND server=? AND symbol IN ('USDJPY','MXNJPY','AUDJPY','AUDUSD') ORDER BY close_time,ticket,symbol",(account,server))]
+            history={}
+            for symbol in symbols:
+                h=db.execute('SELECT value FROM kv WHERE key=?',('pair_history:'+json.dumps((account,server,symbol)),)).fetchone()
+                history[symbol]=float(h[0]) if h else None
+        # Account tickets must be unique. Do not present a misleading aggregate
+        # if a corrupted or ambiguous imported record exists.
+        totals=dict(net=0.,pnl=0.,swap=0.,commission=0.);series=[];seen=set()
+        for r in rows:
+            if r['ticket'] in seen or not all(math.isfinite(r[k]) for k in totals):
+                return dict(samples=[],history_at=history,trade_count=len(rows),status='invalid_history')
+            seen.add(r['ticket'])
+            for k in totals:totals[k]+=r[k]
+            point=dict(at=r['close_time'],**totals)
+            if series and series[-1]['at']==point['at']:series[-1]=point
+            else:series.append(point)
+        return dict(samples=series,history_at=history,trade_count=len(rows),status='acquired_history' if rows else 'no_acquired_trades')
 
     def import_adjustments(self,account,rows):
         with self.connect() as db:

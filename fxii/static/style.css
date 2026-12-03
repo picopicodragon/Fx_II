@@ -23,3 +23,6 @@
 
 /* Common compact crosshair labels; resource canvas also responsive. */
 .compact-graph-cursor,#decisionCursorLabel{padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;color:#ffff80;font-weight:700;font-size:13px;line-height:1.2;white-space:pre-line;text-shadow:0 0 2px #000,1px 1px 1px #000,-1px -1px 1px #000,1px -1px 1px #000,-1px 1px 1px #000}.chart-cursor-wrap canvas{cursor:crosshair;width:100%;height:auto}.chart-cursor-wrap[hidden],.chart-cursor-wrap canvas[hidden],.chart-cursor-label[hidden]{display:none}#resourceChart{background:#10192a;border-radius:7px}
+
+/* Account-wide and selected-pair graphs are separate, full-width groups. */
+.asset-group{border:1px solid var(--line);border-radius:10px;padding:16px;margin:16px 0;min-width:0}.asset-group .asset-group-title{margin:0 0 10px;padding:0 0 10px;border-bottom:1px solid var(--line);font-size:20px}.asset-group h3{margin:20px 0 8px;font-size:15px}.asset-group details{margin-top:16px}.asset-group .chart-cursor-wrap{margin-bottom:8px}@media(max-width:600px){.asset-group{padding:10px}.asset-group .asset-group-title{font-size:18px}}

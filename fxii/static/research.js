@@ -1,15 +1,15 @@
 'use strict';
 let researchData=null;
 let hover=null,priceGeometry=null,pricePlotArgs=null,timelinePoints=[];
-const GRAPH_IDS=['macdchart','rsichart','atrchart','adxchart','equitychart','totalpnlchart','pnlchart','realizedchart','lotchart','budgetchart','resourceChart'];
+const GRAPH_IDS=['macdchart','rsichart','atrchart','adxchart','equitychart','totalpnlchart','totalrealizedchart','totallotchart','budgetchart','pnlchart','realizedchart','lotchart','resourceChart'];
 const graphGeometry=new Map(),graphHover=new Map();
 let timelineGeometry=null,timelineImage=null;
 function graphLabel(id){return id+'CursorLabel'}
 function graphFormat(id,v,symbol){
  if(!Number.isFinite(v))return '未取得';
  if(id==='resourceChart')return v.toFixed(1)+'%';
- if(id==='lotchart')return v.toFixed(2)+' Lot';
- if(['equitychart','totalpnlchart','pnlchart','realizedchart','budgetchart'].includes(id))return v.toLocaleString('ja-JP',{minimumFractionDigits:2,maximumFractionDigits:2})+'円';
+ if(id==='lotchart'||id==='totallotchart')return v.toFixed(2)+' Lot';
+ if(['equitychart','totalpnlchart','totalrealizedchart','pnlchart','realizedchart','budgetchart'].includes(id))return v.toLocaleString('ja-JP',{minimumFractionDigits:2,maximumFractionDigits:2})+'円';
  if(['macdchart','atrchart'].includes(id))return v.toFixed(symbol==='AUDUSD'?5:3);
  return v.toFixed(2);
 }
@@ -172,14 +172,17 @@ function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect')
  sub('rsichart','showRSI',[line('rsi','RSI14','#bd9af5'),{name:'70',color:'#ff838a',values:b.map(()=>70)},{name:'30',color:'#47d6b3',values:b.map(()=>30)}]);
  sub('atrchart','showATR',[line('atr','ATR14','#68b4ff')]);
  sub('adxchart','showADX',[line('adx','ADX14','#f9c876'),{name:'25',color:'#8d9bb0',values:b.map(()=>25)}]);
- plot('realizedchart',['net','pnl','swap'].map((k,i)=>({name:['純損益','為替差損益','注文Swap'][i],color:['#68b4ff','#47d6b3','#f9c876'][i],values:(d.realized||[]).map(r=>r[k])})),[],[],(d.realized||[]).map(r=>r.at),true,{elapsed:true});
+ function realizedLines(id,rows){plot(id,['net','pnl','swap','commission'].map((k,i)=>({name:['純損益','為替差損益','注文Swap','手数料'][i],color:['#68b4ff','#47d6b3','#f9c876','#bd9af5'][i],values:rows.map(r=>r[k])})),[],[],rows.map(r=>r.at),true,{elapsed:true})}
+ realizedLines('realizedchart',d.realized||[]);
+ const real=d.portfolio_realized||{};realizedLines('totalrealizedchart',real.samples||[]);
+ el('totalRealizedStatus').textContent=real.status==='invalid_history'?'決済履歴不整合・集計保留':real.status==='account_unavailable'?'口座未確認':'取得済み決済 '+(real.trade_count??0)+'件 / 履歴取得記録 '+Object.values(real.history_at||{}).filter(Number.isFinite).length+'/4通貨（全期間の取得保証なし）';
  const statesMap={UP:'上向き',DOWN:'下向き',HIGH:'高位',LOW:'低位',MID:'中立'};
  const stateRows=['ema','macd','rsi','bb','atr','adx','breakout'];
  const keys=['ema20','ema50','rsi','macd','macd_signal','bb_upper','bb_lower','atr','adx','support','resistance','change_pct'];
  el('indicatorMap').innerHTML='<table><thead><tr><th>指標</th>'+Object.keys(d.charts).map(k=>'<th>'+esc(k)+'</th>').join('')+'</tr></thead><tbody>'+stateRows.map(k=>'<tr><th>'+esc(k.toUpperCase())+' 状態</th>'+Object.values(d.charts).map(v=>{const st=v.states?.[k];return '<td class="state-'+(st==='UP'?'up':st==='DOWN'?'down':st==='HIGH'||st==='LOW'?'alert':'neutral')+'">'+esc(statesMap[st]||'--')+'</td>'}).join('')+'</tr>').join('')+keys.map(k=>'<tr><th>'+esc(k)+'</th>'+Object.values(d.charts).map(v=>'<td>'+(v.metrics?num(v.metrics[k],4):'--')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
  function lines(id,keys,names,rows=s){const width=({1:60,7:300,30:1800,90:3600,0:86400})[Number(el('assetRange').value)]||60;plot(id,keys.map((k,i)=>({name:names[i],color:['#68b4ff','#47d6b3','#f9c876'][i],values:rows.map(x=>x[k])})),[],[],rows.map(x=>x.at),false,{elapsed:true,maxGap:width*2})}
  lines('equitychart',['equity','balance','free_margin'],['有効証拠金','残高','余力']);
- const total=d.portfolio_floating||{},tr=total.samples||[];lines('totalpnlchart',['floating'],['4通貨合計含み損益'],tr);
+ const total=d.portfolio_floating||{},tr=total.samples||[];lines('totalpnlchart',['floating','swap'],['含み損益','注文Swap'],tr);lines('totallotchart',['buy','sell'],['BUY Lot','SELL Lot'],tr);
  el('totalPnlStatus').textContent='4通貨同一記録分 / 完全 '+(total.complete_count??0)+'件 / 不足 '+(total.incomplete_count??0)+'件'+(tr.length&&Number.isFinite(tr[tr.length-1].floating)?' / 最終 '+num(tr[tr.length-1].floating)+'円':' / 最新完全値なし');lines('pnlchart',['floating','swap'],['含み損益','注文Swap'],d.pair_samples||[]);lines('lotchart',['buy','sell'],['BUY Lot','SELL Lot'],d.pair_samples||[]);renderPairDetails(d);
  el('adjustments').innerHTML=(d.adjustments||[]).map(a=>'<div class="entry">'+esc(chartTime(a.at,true)+' '+num(a.amount)+' '+a.comment)+'</div>').join('')||'残高調整履歴なし・未取得';
  const bv=d.budget_view||{},daily=bv.daily||[];
@@ -199,13 +202,13 @@ function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect')
  el('decisionHistory').innerHTML=d.decisions.filter(x=>JSON.stringify(x).toLowerCase().includes(q)).map(x=>{let m={};try{m=JSON.parse(x.metadata)}catch{}const u=m.usage||{};return '<details data-id="'+Number(x.id)+'" '+(oldOpen.has(String(x.id))?'open':'')+'><summary>'+esc(fullJst(x.at)+' '+(x.kind.startsWith('technical')?'テクニカル':'ファンダメンタル')+' '+esc(m.symbol||'USDJPY')+' '+(names[x.signal]||x.signal)+' ('+x.signal+') '+Math.round(x.confidence*100)+'%')+'</summary><h3>判断理由</h3><p>'+esc(x.explanation)+'</p><h3>判断のきっかけ</h3>'+events(m.evidence?.triggers||[])+'<p>API推定費用：'+esc(u.estimated_jpy==null?'記録なし':'¥'+num(u.estimated_jpy))+'</p><p>リスク要因：'+esc((m.risk_flags||[]).join(' / ')||'記録なし')+'</p><details><summary>元の分析データ</summary><pre>'+esc(JSON.stringify(m,null,2))+'</pre></details></details>'}).join('');
 }
 let researchRequest=0;
-async function refreshResearch(){if(!token)return;const seq=++researchRequest;try{const d=await api('research?days='+encodeURIComponent(el('assetRange').value)+'&symbol='+encodeURIComponent(el('pairSelect').value));if(seq!==researchRequest||d.symbol!==el('pairSelect').value)return;researchData=d;drawResearch()}catch(e){if(seq===researchRequest){el('indicatorMap').textContent='データ取得エラー: '+e.message;clearDecisionTimeline('判断履歴取得失敗');clearAllGraphHover();pricePlotArgs=null;for(const id of ['pricechart',...GRAPH_IDS.filter(x=>x!=='resourceChart')])plot(id,[]);el('totalPnlStatus').textContent='取得失敗'}}}
+async function refreshResearch(){if(!token)return;const seq=++researchRequest;try{const d=await api('research?days='+encodeURIComponent(el('assetRange').value)+'&symbol='+encodeURIComponent(el('pairSelect').value));if(seq!==researchRequest||d.symbol!==el('pairSelect').value)return;researchData=d;drawResearch()}catch(e){if(seq===researchRequest){el('indicatorMap').textContent='データ取得エラー: '+e.message;clearDecisionTimeline('判断履歴取得失敗');clearAllGraphHover();pricePlotArgs=null;for(const id of ['pricechart',...GRAPH_IDS.filter(x=>x!=='resourceChart')])plot(id,[]);el('totalPnlStatus').textContent='取得失敗';el('totalRealizedStatus').textContent='取得失敗'}}}
 el('frame').onchange=()=>{clearAllGraphHover();drawResearch()};el('decisionFilter').oninput=drawResearch;
 
 for(const id of ['showEma','showBB','showLevels','showMACD','showRSI','showATR','showADX','chartCount'])el(id).onchange=()=>{clearAllGraphHover();drawResearch()};
 el('exportDecisions').onclick=()=>{if(!researchData)return;const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const rows=[['at','kind','signal','confidence','explanation','metadata'],...researchData.decisions.map(x=>[stamp(x.at),x.kind,x.signal,x.confidence,x.explanation,x.metadata])];const blob=new Blob(['\ufeff'+rows.map(r=>r.map(v=>q(/^[=+@-]/.test(String(v))?"'"+v:v)).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fxii-decisions.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 
-el('assetRange').onchange=()=>{clearAllGraphHover();for(const id of ['equitychart','totalpnlchart','pnlchart','realizedchart','lotchart'])plot(id,[]);el('totalPnlStatus').textContent='取得中';void refreshResearch()};
+el('assetRange').onchange=()=>{clearAllGraphHover();for(const id of ['equitychart','totalpnlchart','totallotchart','pnlchart','lotchart'])plot(id,[]);el('totalPnlStatus').textContent='取得中';void refreshResearch()};
 el('tabs').addEventListener('click',e=>{const tab=e.target.dataset.tab;if(!tab)return;clearAllGraphHover();el('pairToolbar').hidden=tab==='history'||tab==='journal';document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==tab);document.querySelectorAll('[data-tab]').forEach(p=>p.setAttribute('aria-pressed',String(p.dataset.tab===tab)));if(tab==='quality'){void refreshQuality()}else if(tab==='journal'){journalBefore=0;void refreshJournal()}else {clearPriceHover();hideChartTooltip('decisionCursorLabel');drawResearch()}});
 
 el('pricechart').addEventListener('pointermove',e=>{hover=pointerPoint(el('pricechart'),e);redrawPrice()});

@@ -438,6 +438,7 @@ def research(days:int=1,symbol:str='USDJPY'):
         'pending_triggers':pair_state.get('pending',[]),'last_triggers':pair_state.get('last_triggers',[]),
         'charts':charts,'samples':engine.store.sample_range(s['account'],days) if s else [],
         'portfolio_floating':engine.store.portfolio_floating_range(s['account'],s['server'],days) if s and s.get('demo')==1 and s.get('server')=='RakutenSecurities-Demo' else {'samples':[],'complete_count':0,'incomplete_count':0,'expected_pairs':4},
+        'portfolio_realized':engine.store.portfolio_realized(s['account'],s['server']) if s and s.get('demo')==1 and s.get('server')=='RakutenSecurities-Demo' else {'samples':[],'history_at':{},'trade_count':0,'status':'account_unavailable'},
         'pair_samples':data['samples'],'pair_performance':data['performance'],'pair_trades':data['trades'],'history_at':data.get('history_at'),
         'decisions':engine.store.decisions(1000),'decision_timeline':engine.store.decision_timeline(s['account'] if s and s.get('demo')==1 and s.get('server')=='RakutenSecurities-Demo' else None,symbol),'realized':data['realized'],'markers':data['trades'],
         'positions':positions,'adjustments':engine.store.adjustments(s['account']) if s else []}

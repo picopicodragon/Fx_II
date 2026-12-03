@@ -75,3 +75,15 @@ test('cursor shows per-series values and preserves actual timestamp',()=>{
  assert.equal(hit.t,160);assert.equal(hit.values[0].value,.03);assert.equal(hit.values[1].value,.01);
  assert.match(h.graphCursorText('lotchart',hit,false,'USDJPY'),/BUY Lot 0\.03 Lot\nSELL Lot 0\.01 Lot/);
 });
+
+test('asset groups contain exactly five account and three pair charts, all with cursors',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
+ const account=html.split('id="accountAssetGroup"')[1].split('id="pairAssetGroup"')[0];
+ const pair=html.split('id="pairAssetGroup"')[1].split('data-page="history"')[0];
+ const ids=s=>[...s.matchAll(/<canvas id="([^"]+)"/g)].map(x=>x[1]);
+ assert.deepEqual(ids(account),['equitychart','totalpnlchart','totalrealizedchart','totallotchart','budgetchart']);
+ assert.deepEqual(ids(pair),['pnlchart','realizedchart','lotchart']);
+ for(const id of [...ids(account),...ids(pair)])assert.ok(html.includes('id="'+id+'CursorLabel"'));
+ assert.equal(h.graphFormat('totallotchart',.04),'0.04 Lot');
+ assert.equal(h.graphFormat('totalrealizedchart',-57),' -57.00円'.trim());
+});
