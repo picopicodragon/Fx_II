@@ -193,6 +193,8 @@ def portfolio():
     from .news_relevance import currencies
     out['classified_news']=[dict(n,currencies=currencies(n)) for n in json.loads(engine.store.get('news_cache','[]'))]
     out['shadow']=report(engine.store,{s:b for s,b in engine.bridges().items() if s!='AUDUSD'},primary,{p['symbol']:p for p in out['pairs'] if p['symbol']!='AUDUSD'},load_settings(),out['market_mode'])
+    from .portfolio import position_overview
+    out['position_overview']=position_overview(engine.bridges())
     return out
 
 

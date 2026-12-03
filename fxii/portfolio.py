@@ -74,3 +74,63 @@ def overview(primary):
     account=s['account'] if s else None
     server=s['server'] if s else None
     return {'phase':'observation_only','portfolio_cap_pct_plan':PORTFOLIO_CAP,'pairs':[inspect(primary,account,server)]+[inspect(Observer(symbol,primary.path/'observe'/symbol),account,server) for symbol in ('MXNJPY','AUDJPY')]}
+
+
+def position_overview(bridges):
+    """Current managed positions, independent of indicator/carry readiness.
+
+    Do not infer zero from missing feeds, stale quotes or account identity
+    changes. MT4 P/L excludes order swap, consistent with asset history.
+    """
+    symbols=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
+    def missing(symbol):
+        return dict(symbol=symbol,status='unavailable',buy=None,sell=None,floating=None)
+    def ident(q,symbol):
+        if not q or q.get('demo')!=1 or q.get('server')!='RakutenSecurities-Demo' or q.get('currency')!='JPY' or q.get('symbol')!=symbol or type(q.get('account')) is not int or q['account']<=0:
+            raise ValueError('Invalid demo identity')
+        if not 0<=q['age_seconds']<=35:
+            raise ValueError('Stale observer identity')
+        return (q['account'],q['server'],q['currency'])
+    def fresh_quote(q):
+        if not 0<=q['quote_age_seconds']<=120 or not 0<q['bid']<q['ask'] or not all(math.isfinite(q[k]) for k in ('bid','ask')):
+            raise ValueError('Stale or invalid quote')
+    result={s:missing(s) for s in symbols}
+    try:
+        primary=bridges['USDJPY'];key=ident(primary.snapshot(),'USDJPY')
+        tickets=set()
+        for s in symbols:
+            try:
+                b=bridges[s];q=b.snapshot()
+                if ident(q,s)!=key:raise ValueError('Account mismatch')
+                fresh_quote(q)
+                positions=b.positions()
+                last=b.snapshot()
+                if ident(last,s)!=key:raise ValueError('Account changed')
+                fresh_quote(last)
+                local=set();buy=sell=floating=0.
+                for p in positions:
+                    if (p['symbol']!=s or p['magic']!=260112 or p['side'] not in ('BUY','SELL') or
+                        type(p['ticket']) is not int or p['ticket']<=0 or p['ticket'] in local or
+                        type(p['lots']) not in (int,float) or not math.isfinite(p['lots']) or p['lots']<=0 or
+                        type(p['pnl']) not in (int,float) or not math.isfinite(p['pnl'])):
+                        raise ValueError('Invalid position data')
+                    local.add(p['ticket'])
+                    if p['side']=='BUY':buy+=p['lots']
+                    else:sell+=p['lots']
+                    floating+=p['pnl']
+                if not all(math.isfinite(x) for x in (buy,sell,floating)):raise ValueError('Invalid aggregate')
+                if tickets & local:
+                    # Inconsistent cross-symbol ticket evidence: suppress all totals.
+                    raise ArithmeticError('Duplicate account ticket')
+                tickets.update(local)
+                result[s]=dict(symbol=s,status='observed',buy=buy,sell=sell,floating=floating)
+            except (ValueError,OSError,KeyError,TypeError,AttributeError):
+                continue
+        if ident(primary.snapshot(),'USDJPY')!=key:raise ValueError('Account changed')
+    except (ValueError,OSError,KeyError,TypeError,AttributeError,ArithmeticError):
+        result={s:missing(s) for s in symbols}
+    rows=[result[s] for s in symbols]
+    complete=sum(r['status']=='observed' for r in rows)
+    total={k:sum(r[k] for r in rows) if complete==4 else None for k in ('buy','sell','floating')}
+    return dict(as_of=time.time(),pairs=rows,complete_count=complete,expected_pairs=4,total=total,
+                currency='JPY',scope='Fx_II managed four pairs, price P/L excludes order swap')

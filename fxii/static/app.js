@@ -35,10 +35,12 @@ el('settingsForm').addEventListener('focusin',()=>editing=true);
 el('settingsForm').onsubmit=e=>{e.preventDefault();let patch={};for(let id of ['monthly_api_budget_jpy','risk_per_trade_pct','max_spread_pips','min_confidence','daily_loss_limit_pct','max_drawdown_pct','monitor_seconds','min_minutes_between_trades','ai_cooldown_minutes','swing_days'])patch[id]=Number(el(id).value);patch.auto_manage_positions=el('auto_manage_positions').checked;editing=false;submit('settings',patch)};
 el('resolve').onclick=()=>{if(confirm('MT4の「取引」と「口座履歴」で該当注文の約定有無を照合しましたか？')&&prompt('解除する場合 I VERIFIED MT4 HISTORY と入力してください')==='I VERIFIED MT4 HISTORY')submit('resolve',{confirmation:'I VERIFIED MT4 HISTORY'})};
 window.addEventListener('load',initialize,{once:true});
+window.addEventListener('load',()=>setInterval(checkPositionOverviewAge,5000),{once:true});
 
 async function refreshPortfolio(){
  try{
   const p=await api('portfolio');
+  renderPositionOverview(p.position_overview);
   const modes={open:'通常取引予定',closing:'終了前',reopen:'再開直後',preopen:'再開準備',weekend:'週末休場予定',maintenance:'定期保守予定',special_closed:'特別休場',unknown:'不明'};el('marketStatus').textContent='市場: '+(modes[p.market_mode]||'不明');
   const selectedSymbol=el('pairSelect').value;const related=(p.classified_news||[]).filter(n=>n.currencies.some(c=>c==='USD'||c===selectedSymbol.slice(0,3)||c===selectedSymbol.slice(3)));el('news').innerHTML=related.length?related.slice(0,12).map(n=>'<div class="newsitem"><a target="_blank" rel="noopener noreferrer" href="'+esc(n.url)+'">'+esc(n.title)+'</a><small>'+esc(n.source)+' / '+stamp(n.at)+'</small></div>').join(''):'<p>関連ニュース未取得</p>';
   el('calendarStatus').textContent=(p.calendar?.stale?'カレンダー未取得・古い: ':'BLS発表予定: ')+(p.calendar?.events||[]).map(e=>stamp(e.at)+' '+e.title).join(' ｜ ')+(p.calendar?.source==='operator_supplied_BLS_ICS'?' / ローカル公式ICS（提供元・更新日時は手動確認）':'')+(p.calendar?.error?' / '+p.calendar.error+(p.calendar.http_status?' HTTP '+p.calendar.http_status:''):'');
@@ -55,7 +57,7 @@ async function refreshPortfolio(){
    const q=x.quote||{},c=x.official_swap||{},h=x.frames.H1||{};
    return '<div class="entry"><b>'+esc(x.symbol)+'</b> '+(x.ready?'観測正常':'確認待ち')+' ｜ Bid/Ask '+num(q.bid,3)+' / '+num(q.ask,3)+' ｜ Spread '+num(q.spread_pips)+' pips<br>契約 '+num(q.contract_size,0)+' ｜ Tick Value '+num(q.tick_value)+' ｜ 予定リスク '+num(x.risk_pct_plan,1)+'%（未適用）<br>公式Swap参考 1Lot BUY '+num(c.official_buy_jpy_per_lot)+' / SELL '+num(c.official_sell_jpy_per_lot)+' 円（付与未検証） '+esc(c.status||'UNAVAILABLE')+' ｜ H1 RSI '+num(h.rsi)+' ｜ 足 '+Object.keys(x.frames).length+'/5<br>Fund '+esc(x.fundamental?x.fundamental.signal+' '+Math.round(x.fundamental.confidence*100)+'%':'未分析')+' ｜ Tech '+esc(x.technical?x.technical.signal+' '+Math.round(x.technical.confidence*100)+'%':'未分析')+' ｜ 再評価 '+esc((x.review_reasons||[]).join(' / '))+' ｜ 待機 '+(x.pending_triggers||[]).length+'<br>保有 '+(Array.isArray(x.positions)?x.positions.length:'未取得')+'件 ｜ 実現純損益 '+num(x.performance?.net)+'円<br>'+esc(x.error||'')+(x.swap_diagnostic?.audit_blocked?' ｜ Swap監査中：新規評価制限':'')+' ｜ Tick経過 '+num(x.quote_age_seconds,0)+'秒</div>';
   }).join('');
- }catch(e){el('automode').textContent='デモ稼働状態不明';el('automode').style.color='#f9c876';el('connection').textContent='観測取得失敗';el('connection').className='pill';el('quote').textContent='--';el('spread').textContent='取得失敗';el('portfolioView').textContent='観測取得エラー: '+e.message}
+ }catch(e){renderPositionOverview(null,'取得失敗');el('automode').textContent='デモ稼働状態不明';el('automode').style.color='#f9c876';el('connection').textContent='観測取得失敗';el('connection').className='pill';el('quote').textContent='--';el('spread').textContent='取得失敗';el('portfolioView').textContent='観測取得エラー: '+e.message}
 }
 
 

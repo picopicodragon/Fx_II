@@ -1,5 +1,32 @@
 'use strict';
 let researchData=null;
+const POSITION_OVERVIEW_SYMBOLS=['USDJPY','MXNJPY','AUDJPY','AUDUSD'];
+let positionOverviewAt=null;
+function positionOverviewModel(data,now=Date.now()/1000){
+ const timely=Number.isFinite(data?.as_of)&&data.as_of<=now+5&&now-data.as_of<=45;
+ const rows=POSITION_OVERVIEW_SYMBOLS.map(symbol=>{
+  const matches=timely&&Array.isArray(data.pairs)?data.pairs.filter(x=>x?.symbol===symbol):[];
+  const r=matches.length===1?matches[0]:null;
+  const ok=r?.status==='observed'&&['buy','sell','floating'].every(k=>Number.isFinite(r[k]))&&r.buy>=0&&r.sell>=0;
+  return {symbol,buy:ok?r.buy:null,sell:ok?r.sell:null,floating:ok?r.floating:null,observed:!!ok};
+ });
+ const complete=rows.filter(r=>r.observed).length;
+ const total={symbol:'4通貨合計',observed:complete===4};
+ for(const k of ['buy','sell','floating'])total[k]=complete===4?rows.reduce((v,r)=>v+r[k],0):null;
+ return {rows,total,complete,asOf:timely?data.as_of:null};
+}
+function renderPositionOverview(data,reason=''){
+ const m=positionOverviewModel(data);
+ positionOverviewAt=m.asOf;
+ const amount=(v,d,signed=false)=>Number.isFinite(v)?(signed&&v>0?'+':'')+v.toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d}):'--';
+ el('positionOverviewRows').innerHTML=[...m.rows,m.total].map((r,i)=>{
+  const cls=r.floating>0?'overview-gain':r.floating<0?'overview-loss':'';
+  return '<tr'+(i===4?' class="position-overview-total"':'')+'><th scope="row">'+r.symbol+'</th><td>'+amount(r.buy,2)+'</td><td>'+amount(r.sell,2)+'</td><td class="'+cls+'">'+amount(r.floating,2,true)+'</td><td class="'+(r.observed?'overview-ok':'overview-unknown')+'">'+(r.observed?(i===4?'完全':r.buy+r.sell>0?'保有中':'保有なし'):'未取得')+'</td></tr>';
+ }).join('');
+ el('positionOverviewStatus').textContent=reason||(m.asOf!==null?fullJst(m.asOf)+' JST / 観測 '+m.complete+'/4':'観測データ待ち・古い');
+}
+function checkPositionOverviewAge(){if(positionOverviewAt!==null&&Date.now()/1000-positionOverviewAt>45)renderPositionOverview(null,'観測更新なし・取得待ち')}
+
 let hover=null,priceGeometry=null,pricePlotArgs=null,timelinePoints=[];
 const GRAPH_IDS=['macdchart','rsichart','atrchart','adxchart','equitychart','totalpnlchart','totalrealizedchart','totallotchart','budgetchart','pnlchart','realizedchart','lotchart','resourceChart'];
 const graphGeometry=new Map(),graphHover=new Map();

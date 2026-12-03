@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const elements=new Map();
 function el(id){if(!elements.has(id))elements.set(id,{addEventListener(){},style:{},hidden:true,value:'',textContent:'',replaceChildren(){},children:[]});return elements.get(id)}
 const sandbox=vm.createContext({el,console,Math,Date,Number,Set,JSON,Array,Infinity});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/research.js'),'utf8')+'\nthis.helpers={cursorAt,tooltipPosition,decisionWindow,decisionPoints,nearestDecision,pointerPoint,priceCursorText,seriesCursorAt,graphFormat,graphCursorText,decisionCursorAt};',sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/research.js'),'utf8')+'\nthis.helpers={cursorAt,tooltipPosition,decisionWindow,decisionPoints,nearestDecision,pointerPoint,priceCursorText,seriesCursorAt,graphFormat,graphCursorText,decisionCursorAt,positionOverviewModel};',sandbox);
 const h=sandbox.helpers;
 test('cursor snaps to candle but interpolates price, rejects axes and missing bars',()=>{
  const g={bars:[{t:1},{t:2},{t:3}],n:3,w:1100,h:320,lo:.66,hi:.67};
@@ -86,4 +86,16 @@ test('asset groups contain exactly five account and three pair charts, all with 
  for(const id of [...ids(account),...ids(pair)])assert.ok(html.includes('id="'+id+'CursorLabel"'));
  assert.equal(h.graphFormat('totallotchart',.04),'0.04 Lot');
  assert.equal(h.graphFormat('totalrealizedchart',-57),' -57.00円'.trim());
+});
+
+test('persistent position overview is above tabs and distinguishes zero from missing and stale',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
+ assert.ok(html.indexOf('id="positionOverview"')>=0&&html.indexOf('id="positionOverview"')<html.indexOf('id="tabs"'));
+ const block=html.split('id="positionOverview"')[1].split('id="tabs"')[0];
+ assert.doesNotMatch(block,/data-page=/);
+ const data={as_of:100,pairs:['USDJPY','MXNJPY','AUDJPY','AUDUSD'].map(symbol=>({symbol,status:'observed',buy:0,sell:0,floating:0}))};
+ data.pairs[3].sell=.02;data.pairs[3].floating=-32;
+ let m=h.positionOverviewModel(data,101);assert.equal(m.complete,4);assert.equal(m.total.floating,-32);assert.equal(m.total.sell,.02);
+ data.pairs[1].status='unavailable';m=h.positionOverviewModel(data,101);assert.equal(m.complete,3);assert.equal(m.rows[1].floating,null);assert.equal(m.rows[0].floating,0);assert.equal(m.total.floating,null);
+ m=h.positionOverviewModel(data,146);assert.equal(m.complete,0);assert.equal(m.asOf,null);
 });
