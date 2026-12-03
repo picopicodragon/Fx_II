@@ -38,11 +38,16 @@ def enqueue_mail(db,category,key,body,now=None,force=False):
     return bool(cfg)
 
 def event_hook(db,level,kind,message):
+    from . import mail_details as detail
     if kind=='demo_order_alert':
-        enqueue_mail(db,'発注異常','order-alert:'+line.safe_text(message),line.safe_text(message),force=True)
+        enqueue_mail(db,'発注異常','order-alert:'+line.safe_text(message),detail.order_alert(db,message),force=True)
         return
     notice=line.event_notice(level,kind,message)
-    if notice:enqueue_mail(db,*notice)
+    if notice:
+        category,key,body=notice
+        if category=='警告・異常':body=detail.warning(level,kind,message)
+        elif category=='復旧':body=detail.recovery(message)
+        enqueue_mail(db,category,key,body)
     elif kind in ('system','shutdown','multi_fundamental','multi_technical','settings','execution','demo_execution','feed_recovered'):
         enqueue_mail(db,'稼働・分析',kind+':'+line.safe_text(message),line.safe_text(message))
 
@@ -89,7 +94,8 @@ def position_hook(db,s,positions,trades):
             if current[ticket]!=previous[ticket]:changes.append('保有変更 #'+ticket+' '+str(previous[ticket])+' → '+str(current[ticket]))
         if changes:
             body=symbol+'\n'+'\n'.join(changes)
-            enqueue_mail(db,POSITION,key,body,force=True)
+            from .mail_details import position_details
+            enqueue_mail(db,POSITION,key,position_details(symbol,previous,current,positions,trades),force=True)
             if line.config()[0]:line.enqueue(db,POSITION,key,body,force=True)
             db.execute('INSERT INTO events(at,level,kind,message) VALUES(?,?,?,?)',(time.time(),'INFO','position_change',line.safe_text(body)))
     db.execute('INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,json.dumps(current,sort_keys=True)))
