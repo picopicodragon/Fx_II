@@ -22,7 +22,7 @@ function seriesCursorAt(point,g){
 function graphCursorText(id,hit,broker,symbol){return chartTime(hit.t,broker)+'\n'+hit.values.map(v=>(hit.values.length>1?v.name+' ':'')+graphFormat(id,v.value,symbol)).join('\n')}
 function crosshair(ctx,x,y,left,right,top,bottom){ctx.save();ctx.strokeStyle='#aab8ca';ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.restore()}
 function clearGraphHover(id){graphHover.delete(id);hideChartTooltip(graphLabel(id));const g=graphGeometry.get(id);if(g?.image)el(id).getContext('2d').putImageData(g.image,0,0)}
-function drawGraphCursor(id,point){const g=graphGeometry.get(id),c=el(id);if(!g)return;const ctx=c.getContext('2d');ctx.putImageData(g.image,0,0);hideChartTooltip(graphLabel(id));const hit=seriesCursorAt(point,g);if(!hit)return;crosshair(ctx,hit.x,point.y,g.left,g.right,g.top,g.bottom);showChartTooltip(graphLabel(id),c,point,graphCursorText(id,hit,g.broker,g.symbol))}
+function drawGraphCursor(id,point){const g=graphGeometry.get(id),c=el(id);if(!g)return;const ctx=c.getContext('2d');ctx.putImageData(g.image,0,0);hideChartTooltip(graphLabel(id));const hit=seriesCursorAt(point,g);if(!hit){const t=g.elapsed?decisionCursorAt(point,g):null;if(t===null)return;crosshair(ctx,point.x,point.y,g.left,g.right,g.top,g.bottom);showChartTooltip(graphLabel(id),c,point,chartTime(t,g.broker)+'\n観測なし');return}crosshair(ctx,hit.x,point.y,g.left,g.right,g.top,g.bottom);showChartTooltip(graphLabel(id),c,point,graphCursorText(id,hit,g.broker,g.symbol))}
 function clearAllGraphHover(){for(const id of GRAPH_IDS)clearGraphHover(id);clearPriceHover();redrawPrice();clearTimelineHover()}
 
 const fullJst=t=>new Date(t*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
@@ -59,8 +59,8 @@ function plot(id,series,bars=[],markers=[],times=[],broker=false,options={}){
  const c=el(id),ctx=c.getContext('2d'),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);
  if(id==='pricechart'){priceGeometry=null;hideChartTooltip('priceCursorLabel')}else{graphGeometry.delete(id);hideChartTooltip(graphLabel(id))}
  const vals=series.flatMap(s=>s.values).concat(bars.flatMap(b=>[b.h,b.l])).filter(Number.isFinite);
- if(!vals.length){ctx.fillStyle='#8d9bb0';ctx.fillText('データ蓄積待ち',20,30);return}
- let lo=vals.reduce((a,b)=>Math.min(a,b),Infinity),hi=vals.reduce((a,b)=>Math.max(a,b),-Infinity);
+ if(!vals.length&&!(id==='totalpnlchart'&&times.length)){ctx.fillStyle='#8d9bb0';ctx.fillText('データ蓄積待ち',20,30);return}
+ let lo=vals.length?vals.reduce((a,b)=>Math.min(a,b),Infinity):0,hi=vals.length?vals.reduce((a,b)=>Math.max(a,b),-Infinity):0;
  if(series.some(s=>s.hist)||id==='totalpnlchart'){lo=Math.min(lo,0);hi=Math.max(hi,0)}
  if(id==='resourceChart'){lo=0;hi=100}
  if(hi===lo){const pad=id==='equitychart'?Math.max(1000,Math.abs(lo)*.001):Math.max(.01,Math.abs(lo)*.01);lo-=pad;hi+=pad}
@@ -72,12 +72,13 @@ function plot(id,series,bars=[],markers=[],times=[],broker=false,options={}){
  ctx.font='12px sans-serif';ctx.fillStyle='#9babc0';
  for(let i=0;i<=4;i++){let v=lo+range*i/4;ctx.fillText(v.toLocaleString('ja-JP',{maximumFractionDigits:id==='equitychart'?0:4}),3,y(v));ctx.strokeStyle='#35435b';ctx.beginPath();ctx.moveTo(105,y(v));ctx.lineTo(w,y(v));ctx.stroke()}
  bars.forEach((b,i)=>{ctx.strokeStyle=ctx.fillStyle=b.c>=b.o?'#47d6b3':'#ff838a';ctx.beginPath();ctx.moveTo(x(i),y(b.h));ctx.lineTo(x(i),y(b.l));ctx.stroke();ctx.fillRect(x(i)-2,Math.min(y(b.o),y(b.c)),4,Math.max(1,Math.abs(y(b.o)-y(b.c))))});
- series.forEach((s,j)=>{ctx.strokeStyle=ctx.fillStyle=s.color;ctx.fillText(s.name,105+j*150,15);if(s.hist){s.values.forEach((v,i)=>{if(!Number.isFinite(v))return;ctx.fillStyle=v>=0?'#47d6b3':'#ff838a';ctx.fillRect(x(i)-2,Math.min(y(v),y(0)),4,Math.max(1,Math.abs(y(v)-y(0))))});return}ctx.beginPath();let started=false;s.values.forEach((v,i)=>{if(!Number.isFinite(v)){started=false;return}if(started&&maxGap&&i>0&&ts[i]-ts[i-1]>maxGap)started=false;if(!started){ctx.moveTo(x(i),y(v));started=true}else ctx.lineTo(x(i),y(v))});ctx.stroke()});
+ series.forEach((s,j)=>{ctx.strokeStyle=ctx.fillStyle=s.color;ctx.fillText(s.name,105+j*150,15);if(s.hist){s.values.forEach((v,i)=>{if(!Number.isFinite(v))return;ctx.fillStyle=v>=0?'#47d6b3':'#ff838a';ctx.fillRect(x(i)-2,Math.min(y(v),y(0)),4,Math.max(1,Math.abs(y(v)-y(0))))});return}ctx.beginPath();let started=false;s.values.forEach((v,i)=>{if(!Number.isFinite(v)){started=false;return}if(started&&maxGap&&i>0&&ts[i]-ts[i-1]>maxGap)started=false;if(!started){ctx.moveTo(x(i),y(v));started=true}else ctx.lineTo(x(i),y(v))});ctx.stroke();if(id!=='pricechart'){ctx.fillStyle=s.color;s.values.forEach((v,i)=>{if(!Number.isFinite(v))return;const prev=i>0&&Number.isFinite(s.values[i-1])&&(!maxGap||ts[i]-ts[i-1]<=maxGap),next=i+1<s.values.length&&Number.isFinite(s.values[i+1])&&(!maxGap||ts[i+1]-ts[i]<=maxGap);if(!prev&&!next){ctx.beginPath();ctx.arc(x(i),y(v),2.5,0,Math.PI*2);ctx.fill()}})}});
  for(const m of markers){
    const i=bars.findIndex((b,i)=>b.t<=m.t&&m.t<Math.min(bars[i+1]?.t??Infinity,candleEnd(b.t,el('frame').value)));
    if(i<0||m.price<lo||m.price>hi)continue;
    ctx.fillStyle=m.kind==='close'?'#f9c876':m.side==='BUY'?'#47d6b3':'#ff838a';ctx.font='bold 16px sans-serif';ctx.fillText(m.kind==='close'?'×':m.side==='BUY'?'▲':'▼',x(i)-6,y(m.price));
  }
+ if(id==='totalpnlchart'){ctx.save();ctx.strokeStyle='#7586a0';ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(left,y(0));ctx.lineTo(right,y(0));ctx.stroke();ctx.restore();if(!vals.length){ctx.fillStyle='#8d9bb0';ctx.fillText('4通貨がそろった観測なし',left+10,top+16)}}
  if(ts.length){ctx.font='11px sans-serif';ctx.fillStyle='#9babc0';for(const i of [...new Set([0,Math.floor((ts.length-1)/2),ts.length-1])]){ctx.textAlign=i===ts.length-1?'right':'left';ctx.fillText(chartTime(ts[i],bars.length>0||broker),x(i),h-5)}ctx.textAlign='left'}
  if(id==='pricechart'){
    priceGeometry={x,y,n,w,h,lo,hi,bars};

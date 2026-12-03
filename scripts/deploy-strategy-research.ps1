@@ -164,6 +164,9 @@ from fxii.ai_quality import report as quality_report
 quality=quality_report(store,primary,load_settings(),now)
 assert quality['policy']=='ai_quality_v1' and quality['execution_enabled'] is False
 assert quality['candidate_count']==48 and quality['status']=='ok'
+total=store.portfolio_floating_range(primary['account'],primary['server'],1,now)
+assert all((r['floating'] is None) or r['pair_count']==4 for r in total['samples'])
+print(json.dumps(dict(portfolio_floating_complete=total['complete_count'],portfolio_floating_incomplete=total['incomplete_count'],expected_pairs=total['expected_pairs'],read_only=True)))
 print(json.dumps(dict(ai_quality_policy=quality['policy'],source_count=len(quality['source_health']),quote_counts=quality['quote_counts'],quality_review_enabled=quality['quality_review_enabled'],no_orders=True)))
 assert x['latest']['paper_margin_model']==dict(rate=.05,broker_verified=False,account_free_margin_used=False)
 assert not any(v['reason']=='Market / fresh closed-bar data unavailable' for v in x['latest']['candidates'] if 'reason' in v)
@@ -300,6 +303,8 @@ $research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -Time
 if ($research.execution_enabled -ne $false -or $research.exit_research.policy -ne 'target_trailing_v1' -or $research.exit_research.primary -ne 'TR-20' -or $research.strategies -notcontains 'F_PULLBACK' -or $research.pullback_research.policy -ne 'trend_pullback_early_v1') { throw 'Paper trailing research not verified' }
 $quality=Invoke-RestMethod "$url/api/ai-quality" -Headers $headers -TimeoutSec 30
 if ($quality.policy -ne 'ai_quality_v1' -or $quality.execution_enabled -ne $false) { throw 'AI quality verification failed' }
+$assets=Invoke-RestMethod "$url/api/research?days=1&symbol=USDJPY" -Headers $headers -TimeoutSec 30
+if ($assets.portfolio_floating.expected_pairs -ne 4 -or $null -eq $assets.portfolio_floating.samples) { throw 'Portfolio floating data missing' }
 Write-Host 'STARTUP VERIFICATION PASS'
 
 Write-Host "`n=== 9. GITHUB SYNCHRONIZATION ==="

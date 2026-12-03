@@ -68,3 +68,10 @@ test('all canvases have cursor labels and total floating is separate',()=>{
  }
  assert.ok(html.includes('id="totalPnlStatus"'));
 });
+
+test('cursor shows per-series values and preserves actual timestamp',()=>{
+ const g={times:[100,160],series:[{name:'BUY Lot',values:[.02,.03]},{name:'SELL Lot',values:[0,.01]}],left:105,right:1080,top:30,bottom:135,elapsed:false,x:i=>105+975*i};
+ const hit=h.seriesCursorAt({x:1080,y:60},g);
+ assert.equal(hit.t,160);assert.equal(hit.values[0].value,.03);assert.equal(hit.values[1].value,.01);
+ assert.match(h.graphCursorText('lotchart',hit,false,'USDJPY'),/BUY Lot 0\.03 Lot\nSELL Lot 0\.01 Lot/);
+});

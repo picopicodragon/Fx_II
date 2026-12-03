@@ -27,3 +27,14 @@ def test_latest_bucket_does_not_sum_different_minutes(system):
     out=store.portfolio_floating_range(*key,7,now)
     assert len(out['samples'])==1 and out['samples'][0]['at']==now-60
     assert out['samples'][0]['floating'] is None
+
+
+def test_zero_is_valid_and_partial_history_does_not_look_flat(system):
+    store,b,_=system;s=b.snapshot();key=(s['account'],s['server']);now=int(time.time()//60)*60
+    with store.connect() as db:
+        for symbol,pnl in [('USDJPY',20),('MXNJPY',-10),('AUDJPY',0),('AUDUSD',-10)]:
+            db.execute('INSERT INTO pair_samples VALUES(?,?,?,?,?,?,?,?)',(*key,symbol,now-60,0,0,pnl,50))
+        db.execute('INSERT INTO pair_samples VALUES(?,?,?,?,?,?,?,?)',(*key,'USDJPY',now,0,0,0,0))
+    out=store.portfolio_floating_range(*key,1,now)
+    assert [r['floating'] for r in out['samples']]==[0,None]
+    assert out['complete_count']==1 and out['incomplete_count']==1
