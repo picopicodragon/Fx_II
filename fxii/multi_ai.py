@@ -14,11 +14,15 @@ def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
     payload=dict(evidence)
     # Keep complete JSON; drop lowest-priority headlines before reserving.
     payload['headlines']=list(payload.get('headlines',[]))
+    from .ai_quality import coverage
     while True:
+        if 'quality_asof' in payload:payload['headline_coverage']=coverage(payload['headlines'],payload.get('pairs',{}),payload['quality_asof'])
         data=json.dumps(payload,ensure_ascii=False,default=str)
         if len(data)<=settings.max_input_chars:break
-        if not payload['headlines']:raise ValueError('Fundamental evidence exceeds input limit')
-        payload['headlines'].pop()
+        if payload['headlines']:payload['headlines'].pop()
+        elif payload.get('quality_market_inputs',{}).get('indices'):payload['quality_market_inputs']=dict(payload['quality_market_inputs'],indices=payload['quality_market_inputs']['indices'][:-1])
+        elif payload.get('quality_market_inputs',{}).get('macro'):payload['quality_market_inputs']=dict(payload['quality_market_inputs'],macro=payload['quality_market_inputs']['macro'][:-1])
+        else:raise ValueError('Fundamental evidence exceeds input limit')
     if not os.environ.get('OPENAI_API_KEY') and client is None:raise RuntimeError('OPENAI_API_KEY not configured')
     reserve=settings.api_request_reservation_jpy
     ident=store.reserve('fundamental',reserve,settings.monthly_api_budget_jpy,datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y-%m'),partitioned=True)
@@ -27,7 +31,7 @@ def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
         if client is None:
             from openai import OpenAI
             client=OpenAI(timeout=25,max_retries=0)
-        response=client.responses.create(model=settings.model,instructions=SYSTEM+CONTEXT_PROMPT+' Produce an independent fundamental decision for every requested symbol. Consider Banxico for MXN, RBA and China for AUD, Fed for USD and BOJ for JPY pairs; AUDUSD is AUD against USD, not JPY. Give positive estimated carry meaningful weight over the supplied swing_days, including the possibility of a small adverse price move, but never choose a direction unsupported by macro evidence. HOLD where symbol-specific evidence is insufficient. Null prices mean unavailable; never invent live quotes. Closed-market decisions are reference only. Return only the requested objects.',input=data,temperature=.1,max_output_tokens=2000 if len(symbols)==4 else 1500,store=False,text={'format':{'type':'json_schema','name':'fxii_three_fundamentals','strict':True,'schema':batch}})
+        response=client.responses.create(model=settings.model,instructions=SYSTEM+CONTEXT_PROMPT+(' Distinguish currency-specific evidence, explicit coverage gaps and observed releases versus market expectations. Missing inputs are unknown, not neutral. ' if 'quality_asof' in payload else '')+' Produce an independent fundamental decision for every requested symbol. Consider Banxico for MXN, RBA and China for AUD, Fed for USD and BOJ for JPY pairs; AUDUSD is AUD against USD, not JPY. Give positive estimated carry meaningful weight over the supplied swing_days, including the possibility of a small adverse price move, but never choose a direction unsupported by macro evidence. HOLD where symbol-specific evidence is insufficient. Null prices mean unavailable; never invent live quotes. Closed-market decisions are reference only. Return only the requested objects.',input=data,temperature=.1,max_output_tokens=2000 if len(symbols)==4 else 1500,store=False,text={'format':{'type':'json_schema','name':'fxii_three_fundamentals','strict':True,'schema':batch}})
         if response.status!='completed':raise ValueError('Incomplete batch response')
         result=json.loads(response.output_text)
         if set(result)!=set(symbols):raise ValueError('Unexpected batch symbols')

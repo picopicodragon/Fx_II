@@ -92,7 +92,7 @@ def fetch_controlled(store,urls,now=None,fetcher=None,market_open=True):
         row=sources.setdefault(url,{})
         interval=(600 if market_open else 3600) if host=='news.google.com' else (900 if market_open else 3600) if host=='www.bls.gov' else (300 if market_open else 1800)
         if now<x.get('until',0) or now-row.get('attempt',-1e12)<interval:continue
-        row['attempt']=now
+        row['attempt']=now;row['attempt_count']=row.get('attempt_count',0)+1
         a,e=fetcher([url])
         entries.extend(a);errors.extend(e)
         if e:
@@ -101,7 +101,7 @@ def fetch_controlled(store,urls,now=None,fetcher=None,market_open=True):
             retry=max([int(m.group(1)) for v in e for m in re.finditer(r'retry_after=(\d+)',v)] or [0])
             x.update(failures=count,until=now+max(delay,retry))
         else:
-            x.update(failures=0,until=0);row.update(success=now,articles=a);fresh=fresh or bool(a)
+            x.update(failures=0,until=0);row.update(success=now,articles=a,success_count=row.get('success_count',0)+1);fresh=fresh or bool(a)
         row.update(errors=e,blocked_until=x.get('until',0))
         store.set('rss_backoff_v1',json.dumps(state))
     store.set('rss_sources_v2',json.dumps(sources,ensure_ascii=False))

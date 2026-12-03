@@ -23,6 +23,7 @@ class Settings(BaseModel):
     demo_only: bool = True
     auto_trade: bool = True
     monthly_api_budget_jpy: int = Field(default=3000, ge=100, le=100000)
+    ai_quality_review_enabled: bool = False
     risk_per_trade_pct: float = Field(default=1.0, gt=0, le=5.0)
     max_risk_per_trade_pct: float = Field(default=5.0, gt=0, le=5.0)
     daily_loss_limit_pct: float = Field(default=3.0, gt=0, le=5.0)

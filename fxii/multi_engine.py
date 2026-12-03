@@ -164,6 +164,10 @@ class MultiEngine(Engine):
         evidence=dict(analysis_type='fundamental',analysis_reason=reason,market_mode=state.get('market_mode','unknown'),swing_days=settings.swing_days,pairs={s:(dict(quote={k:p['quote'][k] for k in ('bid','ask','spread_pips')},carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),feed_ready=True) if p['ready'] else dict(feed_ready=False,quote=None,carry=None)) for s,p in pairs.items()},headlines=[{k:a[k] for k in ('source','title','summary','at','official','currencies') if k in a} for a in unique.values()])
         from .strategy_research import ai_carry,context_for_ai
         evidence['cross_market_context']=context_for_ai(self.store,primary,now)
+        from . import ai_quality as quality
+        evidence['headlines']=quality.balance_headlines(evidence['headlines'],evidence['pairs'],now)
+        evidence['quality_market_inputs']=quality.market_inputs(self.store,now)
+        evidence['quality_asof']=now
         for s,p in evidence['pairs'].items():
             if p['feed_ready']:p['carry']=ai_carry(self.store,primary,s,pairs[s],now)
         if reason!='manual':
@@ -180,7 +184,7 @@ class MultiEngine(Engine):
                 x['pending']=(x.get('pending',[])+[dict(frame='NEWS',indicator='fundamental',before=(x.get('anchor') or {}).get('signal','NONE'),after=result['signal']+' '+','.join(reasons),at=time.time())])[-30:]
                 x['anchor']=current
             else:x['anchor']=dict(x['anchor'],at=time.time())
-            self.store.put_decision(decision_key('fundamental',s),result['signal'],result['confidence'],result['reason'],dict(symbol=s,evidence=submitted,risk_flags=result['risk_flags'],market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),usage=usage,account=primary['account'],mode='observation'))
+            self.store.put_decision(decision_key('fundamental',s),result['signal'],result['confidence'],result['reason'],dict(symbol=s,evidence=submitted,risk_flags=result['risk_flags'],market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),usage=usage,account=primary['account'],server=primary['server'],quality_policy=quality.POLICY,model=settings.model,mode='observation'))
         state['last_success']=time.time();state['last_reason']=reason
         # Retain unsubmitted event headlines rather than claiming all were reviewed.
         sent={a['title'].casefold() for a in submitted['headlines']}
@@ -197,8 +201,16 @@ class MultiEngine(Engine):
         from .strategy_research import ai_carry,context_for_ai
         evidence['carry']=ai_carry(self.store,primary,symbol,p,time.time())
         evidence['cross_market_context']=context_for_ai(self.store,primary,time.time(),symbol)
+        from . import ai_quality as quality
+        evidence['timeframe_context']=quality.frame_context(frames)
+        evidence['quality_market_inputs']=quality.market_inputs(self.store,time.time(),symbol)
+        evidence['quality_asof']=time.time()
+        # Save exactly the enrichment actually submitted; optional block removed before analyze if too large.
+        from .ai import allowed_actions
+        wire=lambda:json.dumps({'analysis_type':'technical','allowed_actions':list(allowed_actions('technical',evidence.get('positions'))),'position_context':evidence.get('positions'),'data':evidence},ensure_ascii=False,default=str)
+        if len(wire())>settings.max_input_chars:evidence.pop('quality_market_inputs',None)
         result=analyze(self.store,settings,'technical',evidence,primary['bid'],client=client)
-        self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],suggested_leverage=result.get('suggested_leverage'),market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),usage=result['usage'],account=primary['account'],mode='observation'))
+        self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],suggested_leverage=result.get('suggested_leverage'),market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),usage=result['usage'],account=primary['account'],server=primary['server'],quality_policy=quality.POLICY,model=settings.model,quality_barriers=dict(sl=p['frames']['H1']['atr']*settings.stop_atr_multiplier,tp=p['frames']['H1']['atr']*settings.take_atr_multiplier),mode='observation'))
         self.store.event('INFO','multi_technical',symbol+' '+result['signal']+' observation only')
         return result
     def run_analysis(self,kind,place_order=False,client=None,news_context=None,symbol='USDJPY'):

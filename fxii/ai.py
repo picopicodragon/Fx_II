@@ -87,7 +87,12 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
     month=datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y-%m')
     reservation=settings.api_request_reservation_jpy
     budget=settings.monthly_api_budget_jpy
-    input_text=json.dumps({'analysis_type':kind,'allowed_actions':list(actions),'position_context':evidence.get('positions') if kind=='technical' else None,'data':evidence},ensure_ascii=False,default=str)
+    evidence=dict(evidence)
+    def encode():return json.dumps({'analysis_type':kind,'allowed_actions':list(actions),'position_context':evidence.get('positions') if kind=='technical' else None,'data':evidence},ensure_ascii=False,default=str)
+    input_text=encode()
+    # Optional research enrichment may be removed; never truncate core evidence or JSON.
+    if len(input_text)>settings.max_input_chars and 'quality_market_inputs' in evidence:
+        evidence.pop('quality_market_inputs');input_text=encode()
     if len(input_text)>settings.max_input_chars:raise ValueError('Analysis input exceeds size limit; refusing truncated JSON')
     id=store.reserve(kind,reservation,budget,month,partitioned=True)
     if id is None:raise BudgetExceeded('Monthly API budget would be exceeded')
@@ -97,7 +102,7 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
             client=OpenAI(timeout=25,max_retries=0)
         response=client.responses.create(
             model=settings.model,
-            instructions=SYSTEM+(CONTEXT_PROMPT if shadow else '')+(' Suggest gross leverage 0 to 5, considering volatility, carry, news uncertainty and stop distance; 0 for HOLD. This is advisory only.' if shadow else ''),
+            instructions=SYSTEM+(CONTEXT_PROMPT if shadow else '')+(' Distinguish D1/H4 trend, H1 pullback and M15/M5 timing; opposite timeframes need not be contradictory. Treat ordinary observed trend only with OBS_TREND_UP or OBS_TREND_DOWN; retain all actual material or unknown risks. Do not infer missing facts or lower uncertainty. ' if 'timeframe_context' in evidence else '')+(' Suggest gross leverage 0 to 5, considering volatility, carry, news uncertainty and stop distance; 0 for HOLD. This is advisory only.' if shadow else ''),
             input=input_text,
             temperature=0.1,
             max_output_tokens=550 if shadow else 450,

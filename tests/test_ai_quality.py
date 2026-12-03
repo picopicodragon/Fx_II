@@ -1,0 +1,61 @@
+import json,time
+from types import SimpleNamespace
+import pytest
+from fxii import ai_quality as q,ai_quality_review as review
+from fxii.config import Settings
+
+def test_risk_and_timeframes():
+    assert q.classify_context('BUY','sufficient',['OBS_TREND_UP'])['level']==1
+    assert q.classify_context('BUY','sufficient',['unknown'])['blocking']
+    assert q.classify_context('UNKNOWN','insufficient',[])['blocking']
+    assert q.classify_context('BUY','sufficient',['INTERVENTION'])['level']==3
+    x=q.frame_context({'H1':dict(ema20=149,ema50=150,atr=.2,adx=20,rsi=40,macd=-.2,macd_signal=-.1)})
+    assert x['H1']['trend']=='DOWN'
+
+def test_quote_outcomes_no_hindsight_or_gaps():
+    quotes=[dict(at=100+i*60,bid=150+i*.01,ask=150.005+i*.01) for i in range(17)]
+    x=q.outcome(quotes,100,'BUY',15,2000,.05,.1)
+    assert x['status']=='observed' and x['hit'] and x['first_touch']=='TARGET' and x['mfe_bp']>0 and x['mae_bp']<0
+    assert q.outcome(quotes,100,'SELL',15,2000)['hit'] is False
+    assert q.outcome(quotes[:2]+quotes[6:],100,'BUY',15,2000)['status']=='gap'
+    assert q.outcome(quotes,101,'BUY',15,2000)['status']=='observed'
+    assert q.outcome(quotes,100,'BUY',15,200)['status']=='pending'
+
+def test_macro_and_quotes(system):
+    from datetime import datetime,timezone
+    store,b,_=system;now=time.time();s=b.snapshot()
+    body=dict(currency='USD',indicator='CPI',release_utc=datetime.fromtimestamp(now-60,timezone.utc).isoformat(),consensus=2.9,actual=3.2,previous=2.8,unit='pct',source='operator data',permission_confirmed=True)
+    assert q.register_macro(store,body,now)['registered']
+    with pytest.raises(ValueError):q.register_macro(store,dict(body,actual=4),now)
+    assert q.market_inputs(store,now)['macro'][0]['surprise']==pytest.approx(.3)
+    with store.connect() as db:
+        q.record_quote(db,s,now);q.record_quote(db,s,now)
+        assert db.execute('SELECT COUNT(*) FROM ai_quality_quotes').fetchone()[0]==1
+    x=q.report(store,s,Settings(),now)
+    assert not x['execution_enabled'] and x['quote_counts']['USDJPY']==1
+
+def test_review_opt_in_and_budget(system):
+    store,b,_=system;s=b.snapshot();now=time.time()
+    store.put_decision('technical','HOLD',.5,'test',dict(account=s['account'],server=s['server'],symbol='USDJPY',mode='observation',quality_policy=q.POLICY,market_direction='UNKNOWN',evidence={'indicators':{}},risk_flags=[]))
+    class Client:
+        def __init__(self):self.responses=self;self.calls=0
+        def create(self,**kw):
+            self.calls+=1;assert kw['model']==review.MODEL
+            return SimpleNamespace(status='completed',output_text='{"direction":"BUY","reason":"comparison"}',usage=SimpleNamespace(input_tokens=1000,output_tokens=100))
+    cl=Client()
+    with pytest.raises(ValueError):review.review(store,s,Settings(),'USDJPY',cl)
+    assert cl.calls==0
+    x=review.review(store,s,Settings(ai_quality_review_enabled=True),'USDJPY',cl)
+    assert not x['execution_enabled'] and cl.calls==1
+    assert store.latest_decision('technical')['signal']=='HOLD'
+    with pytest.raises(ValueError):review.review(store,s,Settings(ai_quality_review_enabled=True),'USDJPY',cl)
+    assert cl.calls==1
+
+def test_local_model_no_execution():
+    import math
+    from fxii.local_model_quality import research
+    a={i*3600:150*math.exp(.001*math.sin(i)) for i in range(160)}
+    b={i*3600:100*math.exp(.001*math.sin(i+1)) for i in range(160)}
+    now=159*3600+3600
+    out=research({'USDJPY':a,'AUDJPY':b},{s:(now,159*3600,0) for s in ('USDJPY','AUDJPY')},now)
+    assert len(out)==2 and all(not x['usable'] and not x['execution_enabled'] for x in out)

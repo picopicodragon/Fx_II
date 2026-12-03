@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS strategy_external (
  series TEXT NOT NULL, close_utc INTEGER NOT NULL, observed REAL NOT NULL,
  source TEXT NOT NULL, value REAL NOT NULL, PRIMARY KEY(series,close_utc)
 );
+CREATE TABLE IF NOT EXISTS ai_quality_quotes (account INTEGER NOT NULL,server TEXT NOT NULL,symbol TEXT NOT NULL,minute INTEGER NOT NULL,at REAL NOT NULL,bid REAL NOT NULL,ask REAL NOT NULL,PRIMARY KEY(account,server,symbol,minute));
+CREATE TABLE IF NOT EXISTS ai_macro_releases (currency TEXT NOT NULL,indicator TEXT NOT NULL,released REAL NOT NULL,observed REAL NOT NULL,data TEXT NOT NULL,PRIMARY KEY(currency,indicator,released));
+CREATE TABLE IF NOT EXISTS ai_quality_reviews (decision_id INTEGER PRIMARY KEY,account INTEGER NOT NULL,server TEXT NOT NULL,symbol TEXT NOT NULL,at REAL NOT NULL,status TEXT NOT NULL,cost_jpy REAL NOT NULL,base_direction TEXT NOT NULL,review_direction TEXT,reason TEXT,ledger_id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS comparison_books (
  account INTEGER NOT NULL, server TEXT NOT NULL, book TEXT NOT NULL,
  capital REAL NOT NULL, started REAL NOT NULL, day TEXT NOT NULL,
@@ -170,6 +173,8 @@ class Store:
         at=int(time.time()//60)*60
         with self.connect() as db:
             db.execute('INSERT OR REPLACE INTO pair_samples VALUES(?,?,?,?,?,?,?,?)',(*key,at,sum(p['lots'] for p in positions if p['side']=='BUY'),sum(p['lots'] for p in positions if p['side']=='SELL'),sum(p['pnl'] for p in positions),sum(p['swap'] for p in positions)))
+            from .ai_quality import record_quote
+            record_quote(db,s,time.time())
             for t in trades or []:
                 db.execute('INSERT OR IGNORE INTO pair_trades VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(*key,*(t[k] for k in ('ticket','side','lots','open_price','close_price','pnl','swap','commission','net','open_time','close_time'))))
             from .notification_policy import position_hook

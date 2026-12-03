@@ -351,6 +351,14 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
     local_input=ingest_local(store,now) if mode=='open' else dict(status='market_not_open',accepted=0,rejected=0)
     # No entries or model observations on closed/stale markets.
     hist,closes=evidence(engine,primary,pairs,now) if mode=='open' else ({},{})
+    from .local_model_quality import research as local_research
+    with store.connect() as db:
+        previous=db.execute('SELECT data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
+    prior_models=json.loads(previous[0]).get('local_model_research',[]) if previous else []
+    origins={s:closes[s][0] for s in hist}
+    if prior_models and {m['symbol']:m.get('origin_utc') for m in prior_models}==origins:
+        local_models=[dict(m,research_gate_passed=bool(m.get('research_gate_passed') and 0<=now-m.get('origin_utc',0)<=300)) for m in prior_models]
+    else:local_models=local_research(hist,closes,now)
     models=[]
     for s in hist:
         for h in HORIZONS:
@@ -427,7 +435,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
             db.execute('INSERT OR IGNORE INTO strategy_evaluations VALUES(?,?,?,?,?)',(*key,hour,now,json.dumps(dict(candidates=candidates,directions=contexts),allow_nan=False)))
         # Persist latest complete candidate set; books/trades/forecasts keep longitudinal history.
         db.execute('INSERT INTO strategy_cycles VALUES(?,?,?,?) ON CONFLICT(account,server) DO UPDATE SET at=excluded.at,data=excluded.data',
-                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,market=mode,directions=contexts,local_external_input=local_input,paper_margin_model=dict(rate=PAPER_MARGIN_RATE,broker_verified=False,account_free_margin_used=False),cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
+                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,local_model_research=local_models,market=mode,directions=contexts,local_external_input=local_input,paper_margin_model=dict(rate=PAPER_MARGIN_RATE,broker_verified=False,account_free_margin_used=False),cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
 
 def advisory(books,now):
     """A deliberately conservative research comparison, never an order permission."""

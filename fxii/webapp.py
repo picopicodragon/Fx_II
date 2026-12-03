@@ -298,6 +298,30 @@ def strategy_research():
     except (ValueError,OSError):primary=None
     return report(engine.store,primary)
 
+@app.get('/api/ai-quality',dependencies=[Depends(auth)])
+def ai_quality_report():
+    from .ai_quality import report
+    from .config import load_settings
+    try:primary=engine.bridge.snapshot()
+    except (ValueError,OSError):primary=None
+    return report(engine.store,primary,load_settings())
+
+@app.post('/api/ai-quality/macro',dependencies=[Depends(auth)])
+def ai_quality_macro(body:dict):
+    from .ai_quality import register_macro
+    with engine.lock:
+        try:return register_macro(engine.store,body)
+        except (ValueError,TypeError,KeyError,ArithmeticError,AttributeError) as ex:raise HTTPException(422,str(ex)) from ex
+
+@app.post('/api/ai-quality/review',dependencies=[Depends(auth)])
+def ai_quality_review(body:dict):
+    from .ai_quality_review import review
+    from .config import load_settings
+    if body.get('confirmation')!='AI QUALITY RESEARCH ONLY':raise HTTPException(422,'Explicit research confirmation required')
+    with engine.lock:
+        try:return review(engine.store,engine.bridge.snapshot(),load_settings(),body.get('symbol'))
+        except (ValueError,TypeError,KeyError,ArithmeticError,RuntimeError,OSError) as ex:raise HTTPException(422,str(ex)) from ex
+
 @app.post('/api/strategy-research/external',dependencies=[Depends(auth)])
 def strategy_external(body:dict):
     from .strategy_external import register
