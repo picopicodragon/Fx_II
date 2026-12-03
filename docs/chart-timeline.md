@@ -18,3 +18,5 @@ Independent book; D1/H4 EMA20 above/below EMA50 and improving EMA20, H4 ADX >=20
 
 ## AI quality research v1
 Exact risk diagnostic levels (unknown remains blocking); timeframe context and coverage-balanced headline payload; optional permitted structured macro releases and fresh external series; prospective quote sampling (one actual observation/minute), direction/hold/MFE/MAE and ATR barrier metrics; nonoverlap confidence calibration candidates; local chronological logistic research, no promotion. Separate optional paid model comparison, no trade authority. Existing entry and exit rules remain. Source health metrics start at upgrade. No new data-provider subscription, no automatic consensus retrieval, no model promotion.
+
+Automatic precision review is opt-in, at most one attempt per JST day and the smaller of 300 JPY or 10% of monthly cap, plus shared budget availability. True insufficient data does not trigger automatic paid reanalysis. Endpoint direction may be evaluated across gaps; path extrema/barrier results are excluded. Budget projections include unknown reservations. No automatic budget increase.

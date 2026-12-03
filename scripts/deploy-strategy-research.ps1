@@ -158,6 +158,11 @@ print(json.dumps(dict(historical_replay=True,nominal_loss=p['loss'],wire_loss=lo
 assert not x['execution_enabled'] and len(x['books'])==6
 assert len(x['latest']['candidates'])==48
 assert 'F_PULLBACK' in x['strategies'] and x['pullback_research']['execution_enabled'] is False
+from fxii.ai_quality import report as quality_report
+quality=quality_report(store,primary,load_settings(),now)
+assert quality['policy']=='ai_quality_v1' and quality['execution_enabled'] is False
+assert quality['candidate_count']==48 and quality['status']=='ok'
+print(json.dumps(dict(ai_quality_policy=quality['policy'],source_count=len(quality['source_health']),quote_counts=quality['quote_counts'],quality_review_enabled=quality['quality_review_enabled'],no_orders=True)))
 assert x['latest']['paper_margin_model']==dict(rate=.05,broker_verified=False,account_free_margin_used=False)
 assert not any(v['reason']=='Market / fresh closed-bar data unavailable' for v in x['latest']['candidates'] if 'reason' in v)
 print(json.dumps(dict(paper_margin_model=x['latest']['paper_margin_model'],paper_quote_symbols=sorted(marks),paper_contract_symbols=sorted(contracts),broker_positions=x['latest']['positions'],excluded_reasons=dict(Counter(v.get('reason','eligible') for v in x['latest']['candidates']))),indent=2))

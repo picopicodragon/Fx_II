@@ -152,6 +152,9 @@ class MultiEngine(Engine):
             except Exception as ex:self.store.event('WARN','multi_technical',symbol+': '+str(ex));continue
             x['last_triggers']=pending;x['pending']=[];x['technical']=dict(signal=result['signal'],confidence=result['confidence'],suggested_leverage=result.get('suggested_leverage'),market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),at=time.time())
             save_state(self.store,state)
+            if settings.ai_quality_review_enabled:
+                from .ai_quality_review import auto_review
+                auto_review(self.store,primary,settings,symbol,result)
     def fundamental_batch(self,primary,pairs,state,reason,client=None):
         now=time.time();settings=load_settings()
         articles=json.loads(self.store.get('news_cache','[]'))

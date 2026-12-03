@@ -47,22 +47,25 @@ def balance_headlines(headlines,pairs,now):
             if not 0<=now-a['at']<=72*3600 or not a.get('title'):continue
             k=title_key(a)
             if k in seen:continue
-            seen.add(k);rows.append(a)
+            seen.add(k)
+            # Direct issuer coverage is not the same as cross-market relevance.
+            direct={'www.federalreserve.gov':['USD'],'www.bls.gov':['USD'],'www.boj.or.jp':['JPY'],'www.banxico.org.mx':['MXN'],'www.rba.gov.au':['AUD'],'www.abs.gov.au':['AUD'],'www.inegi.org.mx':['MXN'],'en.www.inegi.org.mx':['MXN']}
+            rows.append(dict(a,direct_currencies=direct.get(a.get('source'),a.get('currencies',[]))))
         except (KeyError,TypeError,ValueError):continue
     chosen=[];used=set()
     def add(a):
         k=title_key(a)
         if k not in used:used.add(k);chosen.append(a)
     for cur in ('USD','JPY','MXN','AUD'):
-        matches=[a for a in rows if cur in a.get('currencies',[])]
+        matches=[a for a in rows if cur in a.get('direct_currencies',[])]
         if matches:add(max(matches,key=lambda a:(bool(a.get('official')),a['at'])))
     for a in rows:add(a)
     return chosen
 
 def coverage(headlines,pairs,now):
     return {s:dict(count=sum(bool(set(a.get('currencies',[]))&{s[:3],s[3:]}) for a in headlines),
-        base_count=sum(s[:3] in a.get('currencies',[]) for a in headlines),
-        quote_count=sum(s[3:] in a.get('currencies',[]) for a in headlines),
+        base_count=sum(s[:3] in a.get('direct_currencies',a.get('currencies',[])) for a in headlines),
+        quote_count=sum(s[3:] in a.get('direct_currencies',a.get('currencies',[])) for a in headlines),
         latest_age_seconds=min([round(now-a['at']) for a in headlines if set(a.get('currencies',[]))&{s[:3],s[3:]} and 0<=now-a['at']<=72*3600],default=None)) for s in pairs}
 
 def source_health(store,now):
@@ -126,24 +129,26 @@ def record_quote(db,s,now):
 def outcome(quotes,at,side,horizon,now,sl_distance=None,tp_distance=None):
     # Never use an observation before the completed decision or interpolate across gaps.
     if side not in ('BUY','SELL','NEUTRAL','UNKNOWN'):return dict(status='invalid')
-    times=[q['at'] for q in quotes];start=bisect.bisect_left(times,at)
+    start=bisect.bisect_left(quotes,at,key=lambda q:q['at'])
     end_at=at+horizon*60
     if now<end_at:return dict(status='pending')
-    end=bisect.bisect_left(times,end_at)
-    if start>=len(times) or end>=len(times) or times[start]-at>120 or times[end]-end_at>120 or start>=end:return dict(status='missing_quote')
+    end=bisect.bisect_left(quotes,end_at,key=lambda q:q['at'])
+    if start>=len(quotes) or end>=len(quotes) or quotes[start]['at']-at>120 or quotes[end]['at']-end_at>120 or quotes[end]['at']>now or start>=end:return dict(status='missing_quote')
     window=quotes[start:end+1]
-    # Do not call a weekend/gap-spanning path complete.
-    if any(b['at']-a['at']>180 for a,b in zip(window,window[1:])):return dict(status='gap')
+    # Endpoint direction remains measurable across a weekend. Path extrema and
+    # barrier ordering are unknown when observations have a gap.
+    path_complete=not any(b['at']-a['at']>180 for a,b in zip(window,window[1:]))
     entry=(window[0]['bid']+window[0]['ask'])/2
     last=(window[-1]['bid']+window[-1]['ask'])/2
     ret=10000*(last/entry-1);sign=1 if side=='BUY' else -1 if side=='SELL' else 0
-    if not sign:return dict(status='observed',move_bp=ret,hit=None,neutral_abs_move_bp=abs(ret))
+    if not sign:return dict(status='observed',path_complete=path_complete,move_bp=ret,hit=None,neutral_abs_move_bp=abs(ret))
     executable=window[0]['ask'] if sign>0 else window[0]['bid']
     moves=[sign*((q['bid'] if sign>0 else q['ask'])-executable) for q in window]
+    if not path_complete:return dict(status='observed',path_complete=False,move_bp=ret,hit=sign*ret>0,net_spread_bp=10000*moves[-1]/executable,barrier_available=False)
     first=None
     if sl_distance is not None and tp_distance is not None:
         first=next(('SL' if m<=-sl_distance else 'TARGET' for m in moves if m<=-sl_distance or m>=tp_distance),None)
-    return dict(status='observed',move_bp=ret,hit=sign*ret>0,net_spread_bp=10000*moves[-1]/executable,
+    return dict(status='observed',path_complete=True,move_bp=ret,hit=sign*ret>0,net_spread_bp=10000*moves[-1]/executable,
         mfe_bp=10000*max(0,max(moves))/executable,mae_bp=10000*min(0,min(moves))/executable,
         first_touch=first,barrier_available=sl_distance is not None and tp_distance is not None)
 
@@ -165,18 +170,19 @@ def evaluate_rows(rows,quotes,now):
                 cal[(s,kind,h,bucket)].append((confidence,result['hit']))
     out=[]
     for (s,k,h),rs in sorted(grouped.items()):
-        ds=[r for r in rs if r['hit'] is not None];bs=[r for r in ds if r['barrier_available']]
+        ds=[r for r in rs if r['hit'] is not None];ps=[r for r in ds if r.get('path_complete')];bs=[r for r in ps if r['barrier_available']]
         out.append(dict(symbol=s,kind=k,horizon_minutes=h,observed=len(rs),directional=len(ds),
             hit_pct=100*sum(r['hit'] for r in ds)/len(ds) if ds else None,
-            mean_mfe_bp=statistics.mean(r['mfe_bp'] for r in ds) if ds else None,
-            mean_mae_bp=statistics.mean(r['mae_bp'] for r in ds) if ds else None,
+            complete_directional_paths=len(ps),gapped_paths=sum(not r.get('path_complete') for r in rs),
+            mean_mfe_bp=statistics.mean(r['mfe_bp'] for r in ps) if ps else None,
+            mean_mae_bp=statistics.mean(r['mae_bp'] for r in ps) if ps else None,
             mean_net_spread_bp=statistics.mean(r['net_spread_bp'] for r in ds) if ds else None,
             barrier_count=len(bs),target_first=sum(r['first_touch']=='TARGET' for r in bs),sl_first=sum(r['first_touch']=='SL' for r in bs),
             hold_count=len(holds[(s,k,h)]),hold_mean_abs_move_bp=statistics.mean(holds[(s,k,h)]) if holds[(s,k,h)] else None))
     return dict(status_counts=dict(statuses),groups=out,calibration=[dict(symbol=s,kind=k,horizon_minutes=h,bucket=b*10,count=len(rs),
         mean_confidence_pct=100*statistics.mean(x[0] for x in rs),hit_pct=100*statistics.mean(x[1] for x in rs),
         calibrated_confidence_pct=100*statistics.mean(x[1] for x in rs) if len(rs)>=30 else None)
-        for (s,k,h,b),rs in sorted(cal.items())],basis='prospective sampled executable quotes, spread only; gaps excluded; direction hit is not trade win; HOLD movement is descriptive; calibration nonoverlap per pair/kind/horizon, not execution permission')
+        for (s,k,h,b),rs in sorted(cal.items())],basis='prospective sampled executable quotes, spread only; gapped paths excluded from extrema and barriers; direction hit is not trade win; HOLD movement is descriptive; calibration nonoverlap per pair/kind/horizon, not execution permission')
 
 def report(store,primary,settings,now=None):
     now=time.time() if now is None else now
@@ -207,6 +213,16 @@ def report(store,primary,settings,now=None):
             if meta.get('symbol') not in SYMBOLS:continue
             r['metadata']=meta;verified.append(r)
         out['legacy_excluded']=legacy
+        # Audit the latest actual submitted inputs per symbol/analysis, not just cache size.
+        out['decision_inputs']={}
+        for r in verified:
+            meta=r['metadata'];s=meta['symbol'];kind=r['kind'].split(':')[0]
+            k=s+':'+kind
+            if k in out['decision_inputs']:continue
+            e=meta.get('evidence',{})
+            out['decision_inputs'][k]=dict(at=r['at'],age_seconds=round(now-r['at']),direction=meta.get('market_direction'),assessment=meta.get('market_assessment'),
+                coverage=e.get('headline_coverage',{}).get(s),timeframes=e.get('timeframe_context'),market_input_present='quality_market_inputs' in e,
+                risk=classify_context(meta.get('market_direction'),meta.get('market_assessment'),meta.get('risk_flags',[])))
         quotes={s:[dict(r) for r in db.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at>=? AND at<=? ORDER BY at',(*key,s,now-30*86400,now))] for s in SYMBOLS}
         reviews=[dict(r) for r in db.execute('SELECT * FROM ai_quality_reviews WHERE account=? AND server=? ORDER BY at DESC LIMIT 50',key)]
         out['reviews']=[{k:r[k] for k in ('decision_id','at','symbol','status','cost_jpy','base_direction','review_direction','reason')} for r in reviews]
@@ -219,4 +235,8 @@ def report(store,primary,settings,now=None):
         out['review_comparison']={str(h):dict(count=len(rs),base_directional=sum(x['base_hit'] is not None for x in rs),review_directional=sum(x['review_hit'] is not None for x in rs),
             base_hits=sum(x['base_hit'] is True for x in rs),review_hits=sum(x['review_hit'] is True for x in rs)) for h in HORIZONS if (rs:=[x for x in compare if x['horizon_minutes']==h])}
     out['evaluation']=evaluate_rows(verified,quotes,now);out['quote_counts']={s:len(q) for s,q in quotes.items()}
+    total=sum(r['jpy'] or 0 for r in out['api_72h']);normal=sum(r['jpy'] or 0 for r in out['api_72h'] if r['kind']!='quality_review')
+    # Projection only; startup/quiet market periods are not representative.
+    out['budget_projection']=dict(total_30d_jpy=round(total*10,2),normal_30d_jpy=round(normal*10,2),review_cap_jpy=min(300,settings.monthly_api_budget_jpy*.1),
+        increase_consideration=total*10>settings.monthly_api_budget_jpy,basis='72h linear projection; reservations included, not invoice or automatic increase')
     return dict(out,status='ok')

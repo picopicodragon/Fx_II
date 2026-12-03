@@ -19,9 +19,10 @@ def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
         if 'quality_asof' in payload:payload['headline_coverage']=coverage(payload['headlines'],payload.get('pairs',{}),payload['quality_asof'])
         data=json.dumps(payload,ensure_ascii=False,default=str)
         if len(data)<=settings.max_input_chars:break
-        if payload['headlines']:payload['headlines'].pop()
+        if len(payload['headlines'])>4 or (payload['headlines'] and 'quality_asof' not in payload):payload['headlines'].pop()
         elif payload.get('quality_market_inputs',{}).get('indices'):payload['quality_market_inputs']=dict(payload['quality_market_inputs'],indices=payload['quality_market_inputs']['indices'][:-1])
         elif payload.get('quality_market_inputs',{}).get('macro'):payload['quality_market_inputs']=dict(payload['quality_market_inputs'],macro=payload['quality_market_inputs']['macro'][:-1])
+        elif payload['headlines']:payload['headlines'].pop()
         else:raise ValueError('Fundamental evidence exceeds input limit')
     if not os.environ.get('OPENAI_API_KEY') and client is None:raise RuntimeError('OPENAI_API_KEY not configured')
     reserve=settings.api_request_reservation_jpy
