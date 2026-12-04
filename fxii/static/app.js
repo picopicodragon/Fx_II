@@ -52,18 +52,17 @@ async function refreshPortfolio(){
   const res=p.resources||{};el('resourceStatus').textContent=res.at?'機器: CPU '+num(res.cpu_pct,1)+'% / RAM '+num(res.ram_pct,1)+'% / Disk '+num(res.disk_pct,1)+'% / CPU温度 '+(res.cpu_temp_c==null?'未取得':num(res.cpu_temp_c,1)+'℃')+' / SSD温度 '+(res.ssd_temp_c==null?'未取得':num(res.ssd_temp_c,1)+'℃')+' / Python '+num(res.process_ram_bytes/1048576,0)+'MB / MT4 '+(res.processes?.MT4==null?'未取得':num(res.processes.MT4/1048576,0)+'MB')+' / Browser '+(res.processes?.Browser==null?'未取得':num(res.processes.Browser/1048576,0)+'MB')+' / '+stamp(res.at):'機器監視: 取得待ち';
   el('sourceStatus').textContent=(p.news_sources||[]).map(x=>x.host+' '+(x.errors.length?'取得異常':x.success?'取得 '+stamp(x.success):'待機')+' '+x.count+'件').join(' ｜ ');
   el('connection').textContent=p.pairs.length+'通貨観測 '+p.pairs.filter(x=>x.ready).length+'/'+p.pairs.length;el('connection').className='pill'+(p.pairs.every(x=>x.ready)?' connected':'');
-  const selected=p.pairs.find(x=>x.symbol===el('pairSelect').value);if(selected){const q=selected.quote||{};el('quote').textContent=selected.ready?num(q.bid,selected.symbol==='AUDUSD'?5:3)+' / '+num(q.ask,selected.symbol==='AUDUSD'?5:3):'--';el('spread').textContent=selected.ready?'Spread '+num(q.spread_pips,2)+' pips':'未接続・相場情報古い';}
   el('portfolioView').innerHTML=p.pairs.map(x=>{
    const q=x.quote||{},c=x.official_swap||{},h=x.frames.H1||{};
    return '<div class="entry"><b>'+esc(x.symbol)+'</b> '+(x.ready?'観測正常':'確認待ち')+' ｜ Bid/Ask '+num(q.bid,3)+' / '+num(q.ask,3)+' ｜ Spread '+num(q.spread_pips)+' pips<br>契約 '+num(q.contract_size,0)+' ｜ Tick Value '+num(q.tick_value)+' ｜ 予定リスク '+num(x.risk_pct_plan,1)+'%（未適用）<br>公式Swap参考 1Lot BUY '+num(c.official_buy_jpy_per_lot)+' / SELL '+num(c.official_sell_jpy_per_lot)+' 円（付与未検証） '+esc(c.status||'UNAVAILABLE')+' ｜ H1 RSI '+num(h.rsi)+' ｜ 足 '+Object.keys(x.frames).length+'/5<br>Fund '+esc(x.fundamental?x.fundamental.signal+' '+Math.round(x.fundamental.confidence*100)+'%':'未分析')+' ｜ Tech '+esc(x.technical?x.technical.signal+' '+Math.round(x.technical.confidence*100)+'%':'未分析')+' ｜ 再評価 '+esc((x.review_reasons||[]).join(' / '))+' ｜ 待機 '+(x.pending_triggers||[]).length+'<br>保有 '+(Array.isArray(x.positions)?x.positions.length:'未取得')+'件 ｜ 実現純損益 '+num(x.performance?.net)+'円<br>'+esc(x.error||'')+(x.swap_diagnostic?.audit_blocked?' ｜ Swap監査中：新規評価制限':'')+' ｜ Tick経過 '+num(x.quote_age_seconds,0)+'秒</div>';
   }).join('');
- }catch(e){renderPositionOverview(null,'取得失敗');el('automode').textContent='デモ稼働状態不明';el('automode').style.color='#f9c876';el('connection').textContent='観測取得失敗';el('connection').className='pill';el('quote').textContent='--';el('spread').textContent='取得失敗';el('portfolioView').textContent='観測取得エラー: '+e.message}
+ }catch(e){renderPositionOverview(null,'取得失敗');el('automode').textContent='デモ稼働状態不明';el('automode').style.color='#f9c876';el('connection').textContent='観測取得失敗';el('connection').className='pill';el('portfolioView').textContent='観測取得エラー: '+e.message}
 }
 
 
 function renderPairDetails(d){
  const symbol=el('pairSelect').value;if(d.symbol!==symbol)return;
- el('quoteSymbol').textContent=symbol;el('chartTitle').textContent=symbol+' チャート / 指標マップ';
+ el('chartTitle').textContent=symbol+' チャート / 指標マップ';
  el('signalTitle').textContent=symbol+' 売買判断';el('monitorTitle').textContent=symbol+' 監視・スワップ見込み';
  el('positionTitle').textContent=symbol+' Fx_II ポジション';el('performanceTitle').textContent=symbol+' フォワードテスト実績';
  el('assetPairTitle').textContent=symbol+' 通貨別損益';
@@ -92,7 +91,7 @@ el('lineTest').onclick=async()=>{if(lineTesting||!confirm('登録済みのLINE�
 let refreshing=false,refreshAgain=false,streamHealthy=false;
 async function refreshAll(){
  if(refreshing){refreshAgain=true;return;}refreshing=true;
- try{do{refreshAgain=false;await refresh();await refreshPortfolio();await refreshResearch();await refreshLine();await refreshGmail();if(!document.querySelector('[data-page="journal"]').hidden&&!journalBefore)await refreshJournal();}while(refreshAgain);}
+ try{do{refreshAgain=false;await refresh();await refreshPortfolio();await refreshResearch();await refreshLine();await refreshGmail();if(!document.querySelector('[data-page="trades"]').hidden)void refreshTradeHistory(false);if(!document.querySelector('[data-page="journal"]').hidden&&!journalBefore)await refreshJournal();}while(refreshAgain);}
  finally{refreshing=false;}
 }
 let lastPush=0;

@@ -76,7 +76,7 @@ def overview(primary):
     return {'phase':'observation_only','portfolio_cap_pct_plan':PORTFOLIO_CAP,'pairs':[inspect(primary,account,server)]+[inspect(Observer(symbol,primary.path/'observe'/symbol),account,server) for symbol in ('MXNJPY','AUDJPY')]}
 
 
-def position_overview(bridges):
+def position_overview(bridges,state=None):
     """Current managed positions, independent of indicator/carry readiness.
 
     Do not infer zero from missing feeds, stale quotes or account identity
@@ -84,7 +84,7 @@ def position_overview(bridges):
     """
     symbols=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
     def missing(symbol):
-        return dict(symbol=symbol,status='unavailable',buy=None,sell=None,floating=None)
+        return dict(symbol=symbol,status='unavailable',buy=None,sell=None,floating=None,quote=None,technical=None,fundamental=None)
     def ident(q,symbol):
         if not q or q.get('demo')!=1 or q.get('server')!='RakutenSecurities-Demo' or q.get('currency')!='JPY' or q.get('symbol')!=symbol or type(q.get('account')) is not int or q['account']<=0:
             raise ValueError('Invalid demo identity')
@@ -103,6 +103,10 @@ def position_overview(bridges):
                 b=bridges[s];q=b.snapshot()
                 if ident(q,s)!=key:raise ValueError('Account mismatch')
                 fresh_quote(q)
+                last=b.snapshot()
+                if ident(last,s)!=key:raise ValueError('Account changed')
+                fresh_quote(last)
+                result[s]['quote']=dict(bid=last['bid'],ask=last['ask'],spread_pips=(last['ask']-last['bid'])/(.0001 if s=='AUDUSD' else .01),age_seconds=last['quote_age_seconds'])
                 positions=b.positions()
                 last=b.snapshot()
                 if ident(last,s)!=key:raise ValueError('Account changed')
@@ -123,10 +127,16 @@ def position_overview(bridges):
                     # Inconsistent cross-symbol ticket evidence: suppress all totals.
                     raise ArithmeticError('Duplicate account ticket')
                 tickets.update(local)
-                result[s]=dict(symbol=s,status='observed',buy=buy,sell=sell,floating=floating)
+                result[s].update(status='observed',buy=buy,sell=sell,floating=floating,quote=dict(bid=last['bid'],ask=last['ask'],spread_pips=(last['ask']-last['bid'])/(.0001 if s=='AUDUSD' else .01),age_seconds=last['quote_age_seconds']))
             except (ValueError,OSError,KeyError,TypeError,AttributeError):
                 continue
         if ident(primary.snapshot(),'USDJPY')!=key:raise ValueError('Account changed')
+        if isinstance(state,dict) and (state.get('account'),state.get('server'))==key[:2]:
+            for s in symbols:
+                for kind in ('technical','fundamental'):
+                    d=state.get('pairs',{}).get(s,{}).get(kind)
+                    if isinstance(d,dict) and d.get('signal') in ('BUY','SELL','HOLD','KEEP','CLOSE') and type(d.get('confidence')) in (int,float) and 0<=d['confidence']<=1 and type(d.get('at')) in (int,float) and math.isfinite(d['at']) and 0<d['at']<=time.time()+5:
+                        result[s][kind]={k:d[k] for k in ('signal','confidence','at')}
     except (ValueError,OSError,KeyError,TypeError,AttributeError,ArithmeticError):
         result={s:missing(s) for s in symbols}
     rows=[result[s] for s in symbols]

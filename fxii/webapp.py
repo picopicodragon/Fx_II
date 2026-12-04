@@ -194,8 +194,16 @@ def portfolio():
     out['classified_news']=[dict(n,currencies=currencies(n)) for n in json.loads(engine.store.get('news_cache','[]'))]
     out['shadow']=report(engine.store,{s:b for s,b in engine.bridges().items() if s!='AUDUSD'},primary,{p['symbol']:p for p in out['pairs'] if p['symbol']!='AUDUSD'},load_settings(),out['market_mode'])
     from .portfolio import position_overview
-    out['position_overview']=position_overview(engine.bridges())
+    out['position_overview']=position_overview(engine.bridges(),state)
     return out
+
+
+@app.get('/api/trade-history',dependencies=[Depends(auth)])
+def trade_history(symbol:str='ALL',closed_offset:int=0,order_offset:int=0,limit:int=100):
+    from .trade_history import report,SYMBOLS
+    if symbol not in ('ALL',*SYMBOLS) or not 1<=limit<=500 or not 0<=closed_offset<=1000000 or not 0<=order_offset<=1000000:
+        raise HTTPException(422,'Invalid history filter')
+    return report(engine.store,engine.bridges(),symbol,closed_offset,order_offset,limit)
 
 
 @app.post('/api/shadow/baseline',dependencies=[Depends(auth)])

@@ -40,6 +40,7 @@ def test_digest_summary_and_no_early_send(system,monkeypatch):
     assert p.tick_mail(store,NOW+7199,send) is None
     assert p.tick_mail(store,NOW+7200,send)=='accepted'
     assert '21件' in calls[0] and 'その他 11件' in calls[0]
+    assert '発報日時：2026/12/02 11:00:00 JST' in calls[0]
     with store.connect() as db:
         assert db.execute("SELECT COUNT(*) FROM primary_mail_outbox WHERE status='accepted'").fetchone()[0]==21
 

@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),vm=require(
 const elements=new Map();
 function el(id){if(!elements.has(id))elements.set(id,{addEventListener(){},style:{},hidden:true,value:'',textContent:'',replaceChildren(){},children:[]});return elements.get(id)}
 const sandbox=vm.createContext({el,console,Math,Date,Number,Set,JSON,Array,Infinity});
-vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/research.js'),'utf8')+'\nthis.helpers={cursorAt,tooltipPosition,decisionWindow,decisionPoints,nearestDecision,pointerPoint,priceCursorText,seriesCursorAt,graphFormat,graphCursorText,decisionCursorAt,positionOverviewModel};',sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/research.js'),'utf8')+'\nthis.helpers={cursorAt,tooltipPosition,decisionWindow,decisionPoints,nearestDecision,pointerPoint,priceCursorText,seriesCursorAt,graphFormat,graphCursorText,decisionCursorAt,positionOverviewModel,candleDetailText,decisionCard,tradeBrokerTime,tradeDuration};',sandbox);
 const h=sandbox.helpers;
 test('cursor snaps to candle but interpolates price, rejects axes and missing bars',()=>{
  const g={bars:[{t:1},{t:2},{t:3}],n:3,w:1100,h:320,lo:.66,hi:.67};
@@ -98,4 +98,29 @@ test('persistent position overview is above tabs and distinguishes zero from mis
  let m=h.positionOverviewModel(data,101);assert.equal(m.complete,4);assert.equal(m.total.floating,-32);assert.equal(m.total.sell,.02);
  data.pairs[1].status='unavailable';m=h.positionOverviewModel(data,101);assert.equal(m.complete,3);assert.equal(m.rows[1].floating,null);assert.equal(m.rows[0].floating,0);assert.equal(m.total.floating,null);
  m=h.positionOverviewModel(data,146);assert.equal(m.complete,0);assert.equal(m.asOf,null);
+});
+
+test('candle details match selected bar and enabled indicators only',()=>{
+ vm.runInContext('researchData={clock_offset:0}',sandbox);
+ const t=Date.UTC(2026,11,3,3)/1000,bar={t,o:.6634,c:.6625,h:.664,l:.661};
+ const v={ema20:.66321,ema50:.66411,bb_upper:.665,bb_middle:.663,bb_lower:.661,macd:.001,macd_signal:.0005,rsi:48,atr:.002,adx:22};
+ const txt=h.candleDetailText(bar,.6622,'AUDUSD',v,{ema:true,macd:true,rsi:true});
+ for(const s of ['0.66220','始 0.66340','終 0.66250','高 0.66400','安 0.66100','EMA20 0.66321','Hist 0.00050','RSI 48.00'])assert.ok(txt.includes(s));
+ assert.doesNotMatch(txt,/BB上|ATR |ADX /);
+ assert.match(h.candleDetailText(bar,.6622,'AUDUSD',null,{macd:true}),/Hist --/);
+});
+test('pair cards validate spread quote age and distinguish old AI confidence',()=>{
+ const p={as_of:100,pairs:[{symbol:'AUDUSD',status:'observed',buy:0,sell:.02,floating:444,quote:{bid:.662,ask:.6621,spread_pips:1,age_seconds:119},technical:{signal:'HOLD',confidence:.7,at:99}}]};
+ assert.equal(h.positionOverviewModel(p,101).rows[3].quote.bid,.662);
+ assert.equal(h.positionOverviewModel(p,102).rows[3].quote,null);
+ assert.equal(h.positionOverviewModel(p,101).rows[3].technical.confidence,.7);
+ assert.equal(h.decisionCard({signal:'BUY',confidence:.65,at:1},7202).stale,true);
+ assert.equal(h.decisionCard({signal:'BUY',confidence:2,at:1},2),null);
+});
+test('trade history tab and two independent tables, pair cards persist',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
+ for(const s of ['data-tab="trades"','data-page="trades"','id="tradeClosedRows"','id="tradeOrderRows"','id="positionOverviewTotal"','id="tradeSymbol"'])assert.ok(html.includes(s));
+ assert.equal(h.tradeDuration(0,90061),'1日 1時間 1分');
+ assert.match(h.tradeBrokerTime(100,null),/srv$/);
+ assert.match(h.tradeBrokerTime(100,0),/JST推定$/);
 });

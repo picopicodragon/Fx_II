@@ -18,3 +18,5 @@ MT4 1.020 returns UNCERTAIN_138 for OrderSend failure. MQL4 defines 138 as ERR_R
 
 ## Japanese urgent email detail
 Gmail-primary warning templates now show scope, severity, known reason, potential effect and suggested check. Only allowlisted news hosts/HTTP status, known error classes/reasons and recognized AI enum transitions are exported. Unclassified errors retain generic safe explanation; never forward raw exceptions, URLs, AI free text or credentials. Order-alert details are drawn from the exact matching local ID/symbol and bounded numeric fields; rejected vs unknown remains distinct. Verified position changes include entry/SL/TP/lots and matched closed-trade P/L, swap and commission; no claim about closure cause or settlement attribution. Existing LINE body/routing, queue keys, cadence, backoff, expiration, recipient binding and no ambiguous resend remain unchanged. No old-message replay or paid AI translation. Fake transport tests only.
+
+Normal Gmail digest header includes batch composition/dispatch attempt time in JST to seconds, not guaranteed recipient delivery time. Individual event timestamps and 120-minute cadence remain unchanged.

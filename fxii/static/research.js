@@ -1,31 +1,51 @@
 'use strict';
 let researchData=null;
 const POSITION_OVERVIEW_SYMBOLS=['USDJPY','MXNJPY','AUDJPY','AUDUSD'];
-let positionOverviewAt=null;
+let positionOverviewAt=null,positionOverviewData=null;
 function positionOverviewModel(data,now=Date.now()/1000){
  const timely=Number.isFinite(data?.as_of)&&data.as_of<=now+5&&now-data.as_of<=45;
  const rows=POSITION_OVERVIEW_SYMBOLS.map(symbol=>{
   const matches=timely&&Array.isArray(data.pairs)?data.pairs.filter(x=>x?.symbol===symbol):[];
   const r=matches.length===1?matches[0]:null;
   const ok=r?.status==='observed'&&['buy','sell','floating'].every(k=>Number.isFinite(r[k]))&&r.buy>=0&&r.sell>=0;
-  return {symbol,buy:ok?r.buy:null,sell:ok?r.sell:null,floating:ok?r.floating:null,observed:!!ok};
+  const q=r?.quote;
+  const quote=q&&[q.bid,q.ask,q.spread_pips,q.age_seconds].every(Number.isFinite)&&q.bid>0&&q.ask>q.bid&&q.spread_pips>=0&&q.age_seconds>=0&&q.age_seconds+Math.max(0,now-data.as_of)<=120?q:null;
+  return {symbol,buy:ok?r.buy:null,sell:ok?r.sell:null,floating:ok?r.floating:null,observed:!!ok,quote,technical:decisionCard(r?.technical,now),fundamental:decisionCard(r?.fundamental,now)};
  });
  const complete=rows.filter(r=>r.observed).length;
  const total={symbol:'4通貨合計',observed:complete===4};
  for(const k of ['buy','sell','floating'])total[k]=complete===4?rows.reduce((v,r)=>v+r[k],0):null;
  return {rows,total,complete,asOf:timely?data.as_of:null};
 }
+function decisionCard(d,now){
+ if(!d||!['BUY','SELL','HOLD','KEEP','CLOSE'].includes(d.signal)||!Number.isFinite(d.confidence)||d.confidence<0||d.confidence>1||!Number.isFinite(d.at)||d.at<=0||d.at>now+5)return null;
+ return {signal:d.signal,confidence:d.confidence,at:d.at,stale:now-d.at>7200};
+}
 function renderPositionOverview(data,reason=''){
  const m=positionOverviewModel(data);
- positionOverviewAt=m.asOf;
+ positionOverviewData=data;positionOverviewAt=m.asOf;
  const amount=(v,d,signed=false)=>Number.isFinite(v)?(signed&&v>0?'+':'')+v.toLocaleString('ja-JP',{minimumFractionDigits:d,maximumFractionDigits:d}):'--';
- el('positionOverviewRows').innerHTML=[...m.rows,m.total].map((r,i)=>{
-  const cls=r.floating>0?'overview-gain':r.floating<0?'overview-loss':'';
-  return '<tr'+(i===4?' class="position-overview-total"':'')+'><th scope="row">'+r.symbol+'</th><td>'+amount(r.buy,2)+'</td><td>'+amount(r.sell,2)+'</td><td class="'+cls+'">'+amount(r.floating,2,true)+'</td><td class="'+(r.observed?'overview-ok':'overview-unknown')+'">'+(r.observed?(i===4?'完全':r.buy+r.sell>0?'保有中':'保有なし'):'未取得')+'</td></tr>';
+ const pnlClass=v=>v>0?'overview-gain':v<0?'overview-loss':'';
+ const names={BUY:'買い',SELL:'売り',HOLD:'見送り',KEEP:'保有継続',CLOSE:'決済'};
+ function decision(label,d){
+  return '<div class="pair-decision"><span>'+label+'</span>'+(d?'<b class="pair-signal '+(d.stale?'overview-unknown':d.signal==='BUY'?'overview-gain':d.signal==='SELL'?'overview-loss':'')+'">'+names[d.signal]+' '+Math.round(d.confidence*100)+'%'+(d.stale?'（古い）':'')+'</b><small>'+fullJst(d.at)+' JST</small>':'<b class="overview-unknown">未取得</b>')+'</div>';
+ }
+ el('positionOverviewRows').innerHTML=m.rows.map(r=>{
+  const q=r.quote,d=r.symbol==='AUDUSD'?5:3;
+  return '<article class="stat pair-card"><h3>'+r.symbol+'</h3><strong class="pair-price">'+amount(q?.bid,d)+' / '+amount(q?.ask,d)+'</strong><small>Spread: '+amount(q?.spread_pips,2)+' pips</small><div class="pair-position">BUY '+amount(r.buy,2)+' / SELL '+amount(r.sell,2)+' Lot</div><div class="pair-floating">含み損益 <b class="'+pnlClass(r.floating)+'">'+amount(r.floating,2,true)+' 円</b></div><small class="'+(r.observed?'overview-ok':'overview-unknown')+'">'+(r.observed?(r.buy+r.sell>0?'保有中':'保有なし'):'建玉未取得')+'</small>'+decision('テクニカル',r.technical)+decision('ファンダメンタル',r.fundamental)+'</article>';
  }).join('');
- el('positionOverviewStatus').textContent=reason||(m.asOf!==null?fullJst(m.asOf)+' JST / 観測 '+m.complete+'/4':'観測データ待ち・古い');
+ el('positionOverviewTotal').textContent=amount(m.total.floating,2,true)+' 円';
+ el('positionOverviewTotal').className=pnlClass(m.total.floating);
+ el('positionOverviewLots').textContent='BUY '+amount(m.total.buy,2)+' / SELL '+amount(m.total.sell,2)+' Lot';
+ el('positionOverviewStatus').textContent=reason||(m.asOf!==null?fullJst(m.asOf)+' JST / 建玉観測 '+m.complete+'/4':'観測データ待ち・古い');
 }
-function checkPositionOverviewAge(){if(positionOverviewAt!==null&&Date.now()/1000-positionOverviewAt>45)renderPositionOverview(null,'観測更新なし・取得待ち')}
+function checkPositionOverviewAge(){
+ if(positionOverviewAt!==null){
+  if(Date.now()/1000-positionOverviewAt>45)renderPositionOverview(null,'観測更新なし・取得待ち');
+  else renderPositionOverview(positionOverviewData);
+ }
+}
+
 
 let hover=null,priceGeometry=null,pricePlotArgs=null,timelinePoints=[];
 const GRAPH_IDS=['macdchart','rsichart','atrchart','adxchart','equitychart','totalpnlchart','totalrealizedchart','totallotchart','budgetchart','pnlchart','realizedchart','lotchart','resourceChart'];
@@ -80,6 +100,22 @@ function showChartTooltip(id,c,point,message){
 }
 function pointerPoint(c,e){const r=c.getBoundingClientRect();return r.width&&r.height?{x:(e.clientX-r.left)*c.width/r.width,y:(e.clientY-r.top)*c.height/r.height}:null}
 function priceCursorText(t,price,symbol){return chartTime(t,true).replace(/ JST推定$/,'')+'\n'+price.toFixed(symbol==='AUDUSD'?5:3)}
+function candleDetailText(bar,price,symbol,values,visible){
+ const d=symbol==='AUDUSD'?5:3;
+ const f=(v,n=d)=>Number.isFinite(v)?v.toFixed(n):'--';
+ const lines=[priceCursorText(bar.t,price,symbol),'始 '+f(bar.o)+'  終 '+f(bar.c),'高 '+f(bar.h)+'  安 '+f(bar.l)];
+ const v=values||{};
+ if(visible.ema)lines.push('EMA20 '+f(v.ema20)+'  EMA50 '+f(v.ema50));
+ if(visible.bb)lines.push('BB上 '+f(v.bb_upper)+'  中 '+f(v.bb_middle)+'  下 '+f(v.bb_lower));
+ if(visible.levels)lines.push('支持 '+f(v.support)+'  抵抗 '+f(v.resistance));
+ if(visible.macd)lines.push('MACD '+f(v.macd)+'  Signal '+f(v.macd_signal)+'  Hist '+f(Number.isFinite(v.macd)&&Number.isFinite(v.macd_signal)?v.macd-v.macd_signal:null));
+ const extra=[];
+ if(visible.rsi)extra.push('RSI '+f(v.rsi,2));
+ if(visible.atr)extra.push('ATR '+f(v.atr));
+ if(visible.adx)extra.push('ADX '+f(v.adx,2));
+ if(extra.length)lines.push(extra.join('  '));
+ return lines.join('\n');
+}
 function clearPriceHover(){hover=null;hideChartTooltip('priceCursorLabel')}
 function redrawPrice(){if(pricePlotArgs)plot(...pricePlotArgs)}
 function plot(id,series,bars=[],markers=[],times=[],broker=false,options={}){
@@ -113,7 +149,7 @@ function plot(id,series,bars=[],markers=[],times=[],broker=false,options={}){
    if(hit){
      const {i,bar:b,price}=hit,py=hover.y;
      ctx.strokeStyle='#aab8ca';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x(i),30);ctx.lineTo(x(i),h-25);ctx.moveTo(105,py);ctx.lineTo(w-20,py);ctx.stroke();ctx.setLineDash([]);
-     showChartTooltip('priceCursorLabel',c,hover,priceCursorText(b.t,price,researchData?.symbol));
+     showChartTooltip('priceCursorLabel',c,hover,candleDetailText(b,price,researchData?.symbol,options.cursorValues?.[i],options.visible||{}));
    }
  }else if(ts.length){
    const g={times:ts,series,x,left,right,top,bottom,elapsed,from,to,maxGap,broker,symbol:researchData?.symbol,image:ctx.getImageData(0,0,w,h)};
@@ -192,10 +228,11 @@ function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect')
  if(el('showBB').checked)series.push(line('bb_upper','BB +2σ','#bd9af5'),line('bb_lower','BB -2σ','#bd9af5'),line('bb_middle','BB middle','#8d9bb0'));
  if(el('showLevels').checked)series.push(line('resistance','Resistance','#ff838a'),line('support','Support','#47d6b3'));
  const markers=(d.markers||[]).flatMap(m=>[{t:m.open_time,price:m.open_price,side:m.side,kind:'open'},{t:m.close_time,price:m.close_price,side:m.side,kind:'close'}]).concat((d.positions||[]).map(p=>({t:p.opened,price:p.price,side:p.side,kind:'open'})));
- pricePlotArgs=['pricechart',series,b,markers];redrawPrice();
+ const visible={ema:el('showEma').checked,bb:el('showBB').checked,levels:el('showLevels').checked,macd:el('showMACD').checked,rsi:el('showRSI').checked,atr:el('showATR').checked,adx:el('showADX').checked};
+ pricePlotArgs=['pricechart',series,b,markers,[],false,{cursorValues:values,visible}];redrawPrice();
  drawDecisionTimeline();
  function sub(id,check,ss){const visible=el(check).checked;el(id).hidden=!visible;el(id+'Wrap').hidden=!visible;if(visible)plot(id,ss,[],[],b.map(x=>x.t),true);else clearGraphHover(id)}
- sub('macdchart','showMACD',[line('macd','MACD','#68b4ff'),line('macd_signal','Signal','#f9c876'),{name:'Histogram',color:'#47d6b3',hist:true,values:values.map(v=>v?v.macd-v.macd_signal:null)}]);
+ sub('macdchart','showMACD',[line('macd','MACD','#68b4ff'),line('macd_signal','Signal','#f9c876'),{name:'Histogram',color:'#47d6b3',hist:true,values:values.map(v=>Number.isFinite(v?.macd)&&Number.isFinite(v?.macd_signal)?v.macd-v.macd_signal:null)}]);
  sub('rsichart','showRSI',[line('rsi','RSI14','#bd9af5'),{name:'70',color:'#ff838a',values:b.map(()=>70)},{name:'30',color:'#47d6b3',values:b.map(()=>30)}]);
  sub('atrchart','showATR',[line('atr','ATR14','#68b4ff')]);
  sub('adxchart','showADX',[line('adx','ADX14','#f9c876'),{name:'25',color:'#8d9bb0',values:b.map(()=>25)}]);
@@ -236,7 +273,7 @@ for(const id of ['showEma','showBB','showLevels','showMACD','showRSI','showATR',
 el('exportDecisions').onclick=()=>{if(!researchData)return;const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const rows=[['at','kind','signal','confidence','explanation','metadata'],...researchData.decisions.map(x=>[stamp(x.at),x.kind,x.signal,x.confidence,x.explanation,x.metadata])];const blob=new Blob(['\ufeff'+rows.map(r=>r.map(v=>q(/^[=+@-]/.test(String(v))?"'"+v:v)).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='fxii-decisions.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 
 el('assetRange').onchange=()=>{clearAllGraphHover();for(const id of ['equitychart','totalpnlchart','totallotchart','pnlchart','lotchart'])plot(id,[]);el('totalPnlStatus').textContent='取得中';void refreshResearch()};
-el('tabs').addEventListener('click',e=>{const tab=e.target.dataset.tab;if(!tab)return;clearAllGraphHover();el('pairToolbar').hidden=tab==='history'||tab==='journal';document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==tab);document.querySelectorAll('[data-tab]').forEach(p=>p.setAttribute('aria-pressed',String(p.dataset.tab===tab)));if(tab==='quality'){void refreshQuality()}else if(tab==='journal'){journalBefore=0;void refreshJournal()}else {clearPriceHover();hideChartTooltip('decisionCursorLabel');drawResearch()}});
+el('tabs').addEventListener('click',e=>{const tab=e.target.dataset.tab;if(!tab)return;clearAllGraphHover();el('pairToolbar').hidden=tab==='history'||tab==='journal'||tab==='trades';document.querySelectorAll('[data-page]').forEach(p=>p.hidden=p.dataset.page!==tab);document.querySelectorAll('[data-tab]').forEach(p=>p.setAttribute('aria-pressed',String(p.dataset.tab===tab)));if(tab==='quality'){void refreshQuality()}else if(tab==='trades'){void refreshTradeHistory(true)}else if(tab==='journal'){journalBefore=0;void refreshJournal()}else {clearPriceHover();hideChartTooltip('decisionCursorLabel');drawResearch()}});
 
 el('pricechart').addEventListener('pointermove',e=>{hover=pointerPoint(el('pricechart'),e);redrawPrice()});
 el('pricechart').addEventListener('pointerleave',()=>{clearPriceHover();redrawPrice()});
@@ -254,7 +291,7 @@ el('decisionchart').addEventListener('pointermove',e=>{
 });
 for(const event of ['pointerleave','pointercancel'])el('decisionchart').addEventListener(event,clearTimelineHover);
 
-el('pairSelect').onchange=()=>{clearAllGraphHover();pricePlotArgs=null;clearDecisionTimeline('取得中');const symbol=el('pairSelect').value;el('quoteSymbol').textContent=symbol;el('quote').textContent='--';el('spread').textContent='取得中';el('swaps').textContent='Swap 取得中';el('chartTitle').textContent=symbol+' チャート / 指標マップ';el('assetPairTitle').textContent=symbol+' 通貨別損益';for(const id of ['pricechart','macdchart','rsichart','atrchart','adxchart','pnlchart','realizedchart','lotchart'])plot(id,[]);for(const id of ['indicatorMap','carryView','triggerView','pairAssetSummary','pairAssetStatus','performance','technical','fundamental','technicalReason','fundamentalReason'])el(id).textContent='取得中';el('positions').innerHTML='<tr><td colspan="7">取得中</td></tr>';el('closedtrades').innerHTML='<tr><td colspan="7">取得中</td></tr>';void refreshAll();};
+el('pairSelect').onchange=()=>{clearAllGraphHover();pricePlotArgs=null;clearDecisionTimeline('取得中');const symbol=el('pairSelect').value;el('swaps').textContent='Swap 取得中';el('chartTitle').textContent=symbol+' チャート / 指標マップ';el('assetPairTitle').textContent=symbol+' 通貨別損益';for(const id of ['pricechart','macdchart','rsichart','atrchart','adxchart','pnlchart','realizedchart','lotchart'])plot(id,[]);for(const id of ['indicatorMap','carryView','triggerView','pairAssetSummary','pairAssetStatus','performance','technical','fundamental','technicalReason','fundamentalReason'])el(id).textContent='取得中';el('positions').innerHTML='<tr><td colspan="7">取得中</td></tr>';el('closedtrades').innerHTML='<tr><td colspan="7">取得中</td></tr>';void refreshAll();};
 
 let journalBefore=0,journalNext=null,journalData=[],journalSeq=0;
 const journalKinds={system:'起動',shutdown:'停止',demo_execution:'デモ発注',position_change:'建玉変化',observation_gap:'観測中断・復旧',feed_health:'観測異常',feed_recovered:'観測復旧',multi_fundamental:'ファンダメンタル分析',multi_technical:'テクニカル分析',ai_context:'AI出力補正',strategy_research:'仮想戦略研究'};
@@ -274,3 +311,48 @@ el('journalReload').onclick=()=>{journalBefore=0;void refreshJournal()};
 el('journalLevel').onchange=()=>{journalBefore=0;void refreshJournal()};
 el('journalOlder').onclick=()=>{if(journalNext){journalBefore=journalNext;void refreshJournal()}};
 el('journalSearch').oninput=drawJournal;
+
+let tradeClosedOffset=0,tradeOrderOffset=0,tradeHistorySeq=0,tradeHistoryAt=0,tradeHistoryData=null;
+const TRADE_LIMIT=100;
+function tradeBrokerTime(t,offset){
+ if(!Number.isFinite(t))return '--';
+ return Number.isFinite(offset)?fullJst(t-offset)+' JST推定':new Date(t*1000).toISOString().slice(0,16).replace('T',' ')+' srv';
+}
+function tradeDuration(a,b){
+ if(!Number.isFinite(a)||!Number.isFinite(b)||b<a)return '--';
+ const m=Math.floor((b-a)/60);return Math.floor(m/1440)+'日 '+Math.floor(m%1440/60)+'時間 '+m%60+'分';
+}
+function renderTradeHistory(d){
+ tradeHistoryData=d;
+ const cell=x=>'<td>'+esc(x)+'</td>';
+ const profit=v=>'<td class="'+(v>0?'overview-gain':v<0?'overview-loss':'')+'">'+esc(num(v))+'</td>';
+ const digits=s=>s==='AUDUSD'?5:3;
+ const side=s=>({BUY:'買い',SELL:'売り'}[s]||'--');
+ const statuses={acknowledged:'約定応答あり',rejected:'拒否',unknown:'結果不明',reconciled:'照合済み',sent:'応答待ち',publishing:'送信処理中'};
+ const offsets=d?.clock_offsets||{},closed=d?.closed||[],orders=d?.orders||[];
+ el('tradeHistoryStatus').textContent=d?.account_ready?'決済 '+d.closed_count+'件 / 発注要求 '+d.order_count+'件 / 履歴取得記録 '+Object.values(d.history_at||{}).filter(Number.isFinite).length+'/'+(d.symbol==='ALL'?4:1)+'通貨 / '+fullJst(d.as_of)+' JST':'口座・履歴未確認';
+ el('tradeClosedRows').innerHTML=closed.map(r=>'<tr>'+cell(r.symbol)+cell(r.ticket)+cell(side(r.side))+cell(num(r.lots))+cell(tradeBrokerTime(r.open_time,offsets[r.symbol]))+cell(num(r.open_price,digits(r.symbol)))+cell(tradeBrokerTime(r.close_time,offsets[r.symbol]))+cell(num(r.close_price,digits(r.symbol)))+cell(tradeDuration(r.open_time,r.close_time))+profit(r.pnl)+profit(r.swap)+profit(r.commission)+profit(r.net)+'</tr>').join('')||'<tr><td colspan="13">'+(d?.account_ready?'取得済み決済なし（このページ）':'取得待ち・未確認')+'</td></tr>';
+ el('tradeOrderRows').innerHTML=orders.map(r=>{
+  const decision=r.decision?('ID '+r.decision_id+' / '+r.decision.signal+' '+Math.round(r.decision.confidence*100)+'% / '+r.decision.reason):(r.decision_id?'ID '+r.decision_id+'（判断詳細未照合）':'--');
+  return '<tr>'+cell(fullJst(r.created)+' JST')+cell(r.id)+cell(r.symbol)+cell(r.action==='OPEN'?'新規':r.action==='CLOSE'?'決済':r.action)+cell(side(r.side))+cell(num(r.lots))+cell(num(r.sl,digits(r.symbol)))+cell(num(r.tp,digits(r.symbol)))+cell(statuses[r.status]||r.status)+cell(r.ticket??'--')+cell([r.detail_ja,r.detail].filter(Boolean).join(' / ')||'未特定')+'<td class="trade-reason">'+esc(decision)+'</td></tr>';
+ }).join('')||'<tr><td colspan="12">'+(d?.account_ready?'発注要求なし（このページ）':'取得待ち・未確認')+'</td></tr>';
+ for(const [name,offset,total] of [['Closed',tradeClosedOffset,d?.closed_count||0],['Order',tradeOrderOffset,d?.order_count||0]]){
+  el('trade'+name+'Page').textContent=total?Math.min(offset+1,total)+'–'+Math.min(offset+TRADE_LIMIT,total)+' / '+total:'0件';
+  el('trade'+name+'Newer').disabled=offset===0;
+  el('trade'+name+'Older').disabled=offset+TRADE_LIMIT>=total;
+ }
+}
+async function refreshTradeHistory(force=true){
+ if(!token||(!force&&Date.now()-tradeHistoryAt<15000))return;
+ tradeHistoryAt=Date.now();const seq=++tradeHistorySeq;
+ try{
+  const d=await api('trade-history?symbol='+encodeURIComponent(el('tradeSymbol').value)+'&closed_offset='+tradeClosedOffset+'&order_offset='+tradeOrderOffset+'&limit='+TRADE_LIMIT);
+  if(seq===tradeHistorySeq&&d.symbol===el('tradeSymbol').value)renderTradeHistory(d);
+ }catch(e){if(seq===tradeHistorySeq){renderTradeHistory(null);el('tradeHistoryStatus').textContent='取引履歴取得失敗'}}
+}
+el('tradeSymbol').onchange=()=>{tradeClosedOffset=tradeOrderOffset=0;renderTradeHistory(null);void refreshTradeHistory(true)};
+el('tradeHistoryReload').onclick=()=>void refreshTradeHistory(true);
+el('tradeClosedNewer').onclick=()=>{tradeClosedOffset=Math.max(0,tradeClosedOffset-TRADE_LIMIT);void refreshTradeHistory(true)};
+el('tradeClosedOlder').onclick=()=>{tradeClosedOffset+=TRADE_LIMIT;void refreshTradeHistory(true)};
+el('tradeOrderNewer').onclick=()=>{tradeOrderOffset=Math.max(0,tradeOrderOffset-TRADE_LIMIT);void refreshTradeHistory(true)};
+el('tradeOrderOlder').onclick=()=>{tradeOrderOffset+=TRADE_LIMIT;void refreshTradeHistory(true)};

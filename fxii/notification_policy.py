@@ -134,7 +134,7 @@ def tick_mail(store,now=None,transport=None):
                 counts={}
                 for r in pending:counts[r['category']]=counts.get(r['category'],0)+1
                 examples=pending[-10:]
-                body='Fx_II 通常通知集約 / '+str(len(pending))+'件\n'+'\n'.join(k+': '+str(v)+'件' for k,v in sorted(counts.items()))+'\n\n直近詳細 '+str(len(examples))+'件\n'+'\n\n'.join(r['body'] for r in examples)
+                body='Fx_II 通常通知集約 / '+str(len(pending))+'件\n発報日時：'+datetime.fromtimestamp(now,line.JST).strftime('%Y/%m/%d %H:%M:%S JST')+'\n'+'\n'.join(k+': '+str(v)+'件' for k,v in sorted(counts.items()))+'\n\n直近詳細 '+str(len(examples))+'件\n'+'\n\n'.join(r['body'] for r in examples)
                 if len(pending)>len(examples):body+='\n\nその他 '+str(len(pending)-len(examples))+'件。全履歴はローカルジャーナルを参照。'
                 kind='digest';subject='【Fx_II】通常通知集約'
             batch=db.execute("INSERT INTO gmail_log(at,day,kind,status,detail) VALUES(?,?,?,'sending','結果未確定')",(now,day,kind)).lastrowid

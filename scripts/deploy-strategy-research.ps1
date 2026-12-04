@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $env:GIT_PAGER = 'cat'
 $production = 'develop/v0.4.0'
-$branch = 'develop/v0.4.0-position-overview'
+$branch = 'develop/v0.4.0-dashboard-details'
 $url = 'http://127.0.0.1:8765'
 Set-Location $Root
 $python = Join-Path $Root '.venv\Scripts\python.exe'
@@ -50,7 +50,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -notin @('dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e','e91688c54e46f04f0ce608771fb187ef06f24738','a1c5ffce71a4ddf320f9863e525e47ead1888b7a','a726b656b7097192e3c2cf7ab8af8718e11450c4','a1e4b46e8c8fcdaa033449339a477c465e70626c')) { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -notin @('dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e','e91688c54e46f04f0ce608771fb187ef06f24738','a1c5ffce71a4ddf320f9863e525e47ead1888b7a','a726b656b7097192e3c2cf7ab8af8718e11450c4','a1e4b46e8c8fcdaa033449339a477c465e70626c','ad33a620becd922bfcf234943662072db31ee49a')) { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -87,7 +87,7 @@ try {
     }
     & $python -m compileall -q fxii tests
     Check-Exit 'Build failed'
-    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py tests/test_requote_review.py tests/test_decision_timeline.py tests/test_profit_trailing.py tests/test_pullback_strategy.py tests/test_ai_quality.py tests/test_portfolio_floating.py tests/test_position_safe_deploy.py tests/test_mail_details.py tests/test_position_overview.py
+    & $python -m pytest -q tests/test_dispatch_envelope.py tests/test_strategy_research.py tests/test_ai_context_recovery.py tests/test_research_quotes.py tests/test_research_policy_v2.py tests/test_rollover_report.py tests/test_research_followups.py tests/test_twelve_data_collector.py tests/test_rollover_strategy.py tests/test_demo_review.py tests/test_notification_policy.py tests/test_notification_priority.py tests/test_executor_read_retry.py tests/test_notification_environment.py tests/test_requote_review.py tests/test_decision_timeline.py tests/test_profit_trailing.py tests/test_pullback_strategy.py tests/test_ai_quality.py tests/test_portfolio_floating.py tests/test_position_safe_deploy.py tests/test_mail_details.py tests/test_position_overview.py tests/test_trade_history.py
     Check-Exit 'Research tests failed'
     & $python -m pytest -q
     Check-Exit 'Full regression failed'
@@ -333,7 +333,7 @@ if ($PositionSafe) { Invoke-PositionEvidence 'verify' (Join-Path $stage 'positio
 $swap=Invoke-RestMethod "$url/api/swap-reference" -Headers $headers -TimeoutSec 30
 if ($swap.validity_hours -ne 48) { throw '48-hour swap policy missing' }
 $html=(Invoke-WebRequest "$url/" -UseBasicParsing -TimeoutSec 15).Content
-foreach ($id in @('strategyStart','strategyStop','strategyResearch','strategyExternalSave','demoManualOn','min_minutes_between_trades','priceCursorLabel','decisionchart','profitTrailingPolicy','qualityReport','totalpnlchart','totalPnlStatus','resourceChartCursorLabel','accountAssetGroup','pairAssetGroup','totalrealizedchartCursorLabel','totallotchartCursorLabel','positionOverview','positionOverviewRows','positionOverviewStatus')) {
+foreach ($id in @('strategyStart','strategyStop','strategyResearch','strategyExternalSave','demoManualOn','min_minutes_between_trades','priceCursorLabel','decisionchart','profitTrailingPolicy','qualityReport','totalpnlchart','totalPnlStatus','resourceChartCursorLabel','accountAssetGroup','pairAssetGroup','totalrealizedchartCursorLabel','totallotchartCursorLabel','positionOverview','positionOverviewRows','positionOverviewStatus','positionOverviewTotal','tradeClosedRows','tradeOrderRows','tradeSymbol','priceDetailHint')) {
     if ($html -notmatch ('id="'+$id+'"')) { throw "Missing dashboard element $id" }
 }
 $research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
@@ -345,6 +345,8 @@ if ($assets.portfolio_floating.expected_pairs -ne 4 -or $null -eq $assets.portfo
 if ($null -eq $assets.portfolio_realized -or $assets.portfolio_realized.status -eq 'invalid_history') { throw 'Portfolio realized history not verified' }
 $portfolio=Invoke-RestMethod "$url/api/portfolio" -Headers $headers -TimeoutSec 30
 if ($portfolio.position_overview.expected_pairs -ne 4 -or @($portfolio.position_overview.pairs).Count -ne 4) { throw 'Position overview verification failed' }
+$history=Invoke-RestMethod "$url/api/trade-history?symbol=ALL&limit=100" -Headers $headers -TimeoutSec 30
+if ($history.account_ready -ne $true -or $null -eq $history.closed -or $null -eq $history.orders) { throw 'Trade history verification failed' }
 Write-Host 'STARTUP VERIFICATION PASS'
 
 Write-Host "`n=== 9. GITHUB SYNCHRONIZATION ==="
