@@ -105,7 +105,7 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
             client=OpenAI(timeout=25,max_retries=0)
         response=client.responses.create(
             model=settings.model,
-            instructions=SYSTEM+(CONTEXT_PROMPT if shadow else '')+(phase2.PROMPT if phase else '')+(' Distinguish D1/H4 trend, H1 pullback and M15/M5 timing; opposite timeframes need not be contradictory. Treat ordinary observed trend only with OBS_TREND_UP or OBS_TREND_DOWN; retain all actual material or unknown risks. Do not infer missing facts or lower uncertainty. ' if 'timeframe_context' in evidence else '')+(' Suggest gross leverage 0 to 5, considering volatility, carry, news uncertainty and stop distance; 0 for HOLD. This is advisory only.' if shadow else ''),
+            instructions=SYSTEM+(CONTEXT_PROMPT if shadow else '')+(phase2.PROMPT if phase else '')+(' Distinguish MN1/W1 long context when available, D1/H4 trend, H1 pullback and M15/M5 timing; use slopes, momentum changes, band width and support/resistance distances; absent long frames are unknown; opposite timeframes need not be contradictory. Treat ordinary observed trend only with OBS_TREND_UP or OBS_TREND_DOWN; retain all actual material or unknown risks. Do not infer missing facts or lower uncertainty. ' if 'timeframe_context' in evidence else '')+(' Suggest gross leverage 0 to 5, considering volatility, carry, news uncertainty and stop distance; 0 for HOLD. This is advisory only.' if shadow else ''),
             input=input_text,
             temperature=0.1,
             max_output_tokens=1000 if phase else 550 if shadow else 450,

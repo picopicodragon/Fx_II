@@ -204,12 +204,16 @@ class MultiEngine(Engine):
         from .next_policy import utc_evidence
         offset=self.bridges()[symbol].clock_offset(primary['account'])
         frames=utc_evidence(p['frames'],offset,time.time())
+        from .quality_features import enrich
+        extra,long_status=enrich(self.bridges()[symbol],primary,frames,offset,time.time())
+        frames.update(extra)
         evidence=dict(symbol=symbol,indicators=frames,clock_offset_seconds=offset,bid=p['quote']['bid'],ask=p['quote']['ask'],carry=dict(p['carry'],zero_unverified=p.get('swap_diagnostic',{}).get('zero_unverified',False)),swing_days=settings.swing_days,positions=p['positions'],fundamental=fund,triggers=pending,risk_pct_plan=RISK_PCT[symbol],mode='observation_only')
         from .strategy_research import ai_carry,context_for_ai
         evidence['carry']=ai_carry(self.store,primary,symbol,p,time.time())
         evidence['cross_market_context']=context_for_ai(self.store,primary,time.time(),symbol)
         from . import ai_quality as quality
         evidence['timeframe_context']=quality.frame_context(frames)
+        evidence['long_frame_status']=long_status
         evidence['quality_market_inputs']=quality.market_inputs(self.store,time.time(),symbol)
         from . import quality_phase2 as phase2
         evidence['quality_phase']=phase2.POLICY

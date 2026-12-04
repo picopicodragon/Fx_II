@@ -76,6 +76,10 @@ def research(hist,closes,now):
             for name,model in (('BOOSTED_STUMPS',boost),('FIXED_ENSEMBLE',lambda v:(fn(v)+boost(v))/2)):
                 guesses=[model(v) for v,_ in test];err=statistics.mean((a-b)**2 for a,b in zip(guesses,y));acc=statistics.mean((a>=.5)==bool(b) for a,b in zip(guesses,y))
                 alternatives.append(dict(family=name,holdout_hit=acc,brier=err,probability_up=model(x),research_gate_passed=baseline>0 and err<baseline*.95 and acc>=.55 and acc>majority and 0<=now-origin<=300,execution_enabled=False))
+            # Fixed prospective benchmark hypotheses, not selected on holdout.
+            for name,model in (('MOMENTUM_BASELINE',lambda v:float(v[0]>0)),('MEAN_REVERSION_BASELINE',lambda v:float(v[0]<0))):
+                guesses=[model(v) for v,_ in test];err=statistics.mean((a-b)**2 for a,b in zip(guesses,y));acc=statistics.mean((a>=.5)==bool(b) for a,b in zip(guesses,y))
+                alternatives.append(dict(family=name,holdout_hit=acc,brier=err,probability_up=None,research_gate_passed=False,execution_enabled=False))
             # Same direction of 1h and 4h movement is a simple momentum regime;
             # opposite direction is a pullback proxy, not a full F_PULLBACK setup.
             regime='PULLBACK_PROXY' if x[0]*x[1]<0 else 'MOMENTUM_OR_FLAT'

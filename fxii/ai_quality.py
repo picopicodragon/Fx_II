@@ -22,13 +22,14 @@ def classify_context(direction,assessment,flags):
 def frame_context(frames):
     out={}
     for tf,v in frames.items():
-        if tf not in FRAME_SECONDS:continue
+        if tf not in (*FRAME_SECONDS,'W1','MN1'):continue
         try:
             a,b,atr,adx,rsi,macd,signal=(v[k] for k in ('ema20','ema50','atr','adx','rsi','macd','macd_signal'))
             if not all(math.isfinite(x) for x in (a,b,atr,adx,rsi,macd,signal)) or atr<=0:continue
             out[tf]=dict(trend='UP' if a>b else 'DOWN' if a<b else 'FLAT',regime='TREND' if adx>=25 else 'WEAK_TREND_OR_RANGE',
                 ema_gap_atr=round((a-b)/atr,3),momentum='UP' if macd>signal else 'DOWN' if macd<signal else 'FLAT',
                 rsi=round(rsi,2),volatility='HIGH' if v.get('atr_ratio',1)>1.5 else 'NORMAL')
+            out[tf].update({k:v[k] for k in ('ema20_slope_atr','ema50_slope_atr','macd_hist_change_atr','rsi_change','band_width_ratio','support_distance_atr','resistance_distance_atr') if k in v})
         except (KeyError,TypeError,ArithmeticError):continue
     return out
 
