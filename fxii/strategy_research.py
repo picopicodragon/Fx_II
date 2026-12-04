@@ -19,7 +19,8 @@ HORIZONS=(1,4,24,168)
 INTERVAL=60
 RESEARCH_POLICY='independent_context_v2'
 # Exact descriptive observations only, not a broad substring/AI severity override.
-OBSERVATION_FLAGS=frozenset(('日足強い下落トレンド','日足強い上昇トレンド','日足弱気','日足強気','日足弱含み','短期反発不持続','短期反落不持続','OBS_TREND_UP','OBS_TREND_DOWN'))
+from .quality_phase2 import OBS as OBSERVATION_FLAGS,RISK_POLICY
+
 
 def context_blockers(ctx):
     blockers=[];observations=[]
@@ -216,7 +217,7 @@ def hypothesis(strategy,side,p,ctx,model):
 
 def evaluate(strategy,symbol,side,p,c,ctx,model,reference,primary,settings,limits,now):
     blockers,observations=context_blockers(ctx)
-    base=dict(strategy=strategy,symbol=symbol,side=side,eligible=False,policy=pullback.POLICY if strategy=='F_PULLBACK' else RESEARCH_POLICY,context_blockers=blockers,context_observations=observations)
+    base=dict(strategy=strategy,symbol=symbol,side=side,eligible=False,risk_policy=RISK_POLICY,policy=pullback.POLICY if strategy=='F_PULLBACK' else RESEARCH_POLICY,context_blockers=blockers,context_observations=observations)
     try:
         if not reference or reference['basis'] not in DAILY_BASES:raise ValueError('Daily swap reference unavailable')
         if strategy=='F_PULLBACK' and (not model or not model.get('usable') or not 0<=now-model.get('close_utc',0)<=300):model=None
@@ -425,7 +426,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                 eligible=[x for x in local if x['eligible']]
                 if eligible:
                     x=max(eligible,key=lambda v:(v['score_jpy'],v['symbol'],v['side']));c=contracts[x['symbol']];r=x['plan']
-                    detail=dict(x,exit_policy=exits.POLICY)
+                    detail=dict(x,exit_policy=exits.POLICY,risk_policy=RISK_POLICY)
                     trade=db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                (*bkey,x['symbol'],x['side'],x['bar'],now,(x['prediction']['close_utc']+3600 if x['prediction'] else x.get('exit_target',now+x['hours']*3600)),c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(detail,allow_nan=False)))
                     exits.register(db,trade.lastrowid,pairs[x['symbol']]['frames']['H1']['atr'])

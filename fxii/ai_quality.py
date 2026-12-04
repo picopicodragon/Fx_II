@@ -10,14 +10,8 @@ from .manual_swap import identity
 POLICY='ai_quality_v1'
 HORIZONS=(15,60,240,1440,10080)
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
-OBS=frozenset(('日足強い下落トレンド','日足強い上昇トレンド','日足弱気','日足強気','日足弱含み','短期反発不持続','短期反落不持続','OBS_TREND_UP','OBS_TREND_DOWN'))
-CRITICAL=frozenset(('INTERVENTION','ABNORMAL_VOLATILITY','STALE_PRICE','重大イベント','為替介入','異常ボラティリティ'))
-UNRESOLVED=frozenset(('MARKET_CONTEXT_CONFLICT','INSUFFICIENT_EVIDENCE','NEWS_CONFLICT','UNCERTAIN_CARRY','重大情報不足'))
+from .quality_phase2 import OBS,CRITICAL,UNRESOLVED,risk
 FRAME_SECONDS={'M5':300,'M15':900,'H1':3600,'H4':14400,'D1':86400}
-
-def risk(flag):
-    # Exact codes only. Unknown or free text remains blocking, never infer safety.
-    return 1 if flag in OBS else 3 if flag in CRITICAL else 2
 
 def classify_context(direction,assessment,flags):
     items=[dict(code=f,level=risk(f),known=f in OBS or f in CRITICAL or f in UNRESOLVED) for f in flags if isinstance(f,str)]

@@ -83,6 +83,9 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
         schema['properties']['suggested_leverage']={'type':'number','minimum':0,'maximum':5}
         schema['required'].append('suggested_leverage')
         add_market_context(schema)
+    from . import quality_phase2 as phase2
+    phase=shadow and evidence.get('quality_phase')==phase2.POLICY
+    if phase:phase2.add_schema(schema)
     if not os.environ.get('OPENAI_API_KEY') and client is None:raise RuntimeError('OPENAI_API_KEY not configured')
     month=datetime.now(ZoneInfo('Asia/Tokyo')).strftime('%Y-%m')
     reservation=settings.api_request_reservation_jpy
@@ -102,10 +105,10 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
             client=OpenAI(timeout=25,max_retries=0)
         response=client.responses.create(
             model=settings.model,
-            instructions=SYSTEM+(CONTEXT_PROMPT if shadow else '')+(' Distinguish D1/H4 trend, H1 pullback and M15/M5 timing; opposite timeframes need not be contradictory. Treat ordinary observed trend only with OBS_TREND_UP or OBS_TREND_DOWN; retain all actual material or unknown risks. Do not infer missing facts or lower uncertainty. ' if 'timeframe_context' in evidence else '')+(' Suggest gross leverage 0 to 5, considering volatility, carry, news uncertainty and stop distance; 0 for HOLD. This is advisory only.' if shadow else ''),
+            instructions=SYSTEM+(CONTEXT_PROMPT if shadow else '')+(phase2.PROMPT if phase else '')+(' Distinguish D1/H4 trend, H1 pullback and M15/M5 timing; opposite timeframes need not be contradictory. Treat ordinary observed trend only with OBS_TREND_UP or OBS_TREND_DOWN; retain all actual material or unknown risks. Do not infer missing facts or lower uncertainty. ' if 'timeframe_context' in evidence else '')+(' Suggest gross leverage 0 to 5, considering volatility, carry, news uncertainty and stop distance; 0 for HOLD. This is advisory only.' if shadow else ''),
             input=input_text,
             temperature=0.1,
-            max_output_tokens=550 if shadow else 450,
+            max_output_tokens=1000 if phase else 550 if shadow else 450,
             store=False,
             text={'format':{'type':'json_schema','name':'fxii_decision','strict':True,'schema':schema}}
         )
@@ -127,7 +130,8 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
         # Never replace a reserved amount by a smaller estimate. Reserve remains an upper bound.
         store.settle(id,yen if usage else reservation,tokens_in,tokens_out,'completed')
         if normalized:store.event('WARN','ai_context',str(evidence.get('symbol','technical'))+' context normalized: '+normalized)
-        return dict(**context,suggested_leverage=leverage,signal=result['signal'],confidence=float(result['confidence']),reason=str(result['reason'])[:400],risk_flags=result['risk_flags'][:10],usage={'input_tokens':tokens_in,'output_tokens':tokens_out,'estimated_jpy':yen if usage else reservation})
+        extra=phase2.metadata(result) if phase else {}
+        return dict(**context,**extra,suggested_leverage=leverage,signal=result['signal'],confidence=float(result['confidence']),reason=str(result['reason'])[:400],risk_flags=result['risk_flags'][:10],usage={'input_tokens':tokens_in,'output_tokens':tokens_out,'estimated_jpy':yen if usage else reservation})
     except Exception:
         # Even if response handling fails, usage might have been billed; keep full reserve.
         store.settle(id,reservation,0,0,'unknown')
