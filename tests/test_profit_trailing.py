@@ -121,8 +121,11 @@ def test_no_backfill_and_matched_cohort_separation_with_gap(system):
         def create(bar):
             return db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(*key,'A_TREND','USDJPY','BUY',bar,now,now+9999,150,.01,100000,149,150.3,0,'{}')).lastrowid
         old=create(1)
+        # A historical completed cohort must also have a closed parent book trade.
+        # Preserve the production unique index enforcing one open trade per strategy.
+        db.execute('UPDATE strategy_trades SET opened=?,deadline=?,closed=?,exit=?,pnl=?,hypothetical_swap=?,reason=? WHERE id=?',(now-10000,now-1,now-1,150.2,200,0,'TIME',old))
         for v in p.LEGACY_VARIANTS:
-            db.execute('INSERT INTO strategy_exit_trials(trade_id,variant,atr,closed,exit,pnl,hypothetical_swap,reason) VALUES(?,?,?,?,?,?,?,?)',(old,v,.1,now,150.2,200,0,'TIME'))
+            db.execute('INSERT INTO strategy_exit_trials(trade_id,variant,atr,closed,exit,pnl,hypothetical_swap,reason) VALUES(?,?,?,?,?,?,?,?)',(old,v,.1,now-1,150.2,200,0,'TIME'))
         new=create(2);p.register(db,new,.1)
         x=p.report(db,key)
         assert x['complete_cohorts']==1 and x['expanded_cohort_count']==1 and x['expanded_complete_cohorts']==0 and x['legacy_only_cohort_count']==1
