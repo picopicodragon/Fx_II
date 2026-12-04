@@ -122,7 +122,7 @@ def test_f_tick_registers_six_variants_without_broker_dispatch(system,monkeypatc
     with store.connect() as db:
         trade=db.execute("SELECT * FROM strategy_trades WHERE strategy='F_PULLBACK'").fetchone()
         assert trade and trade['bar']==pair['frames']['M15']['t']
-        assert db.execute('SELECT COUNT(*) FROM strategy_exit_trials WHERE trade_id=?',(trade['id'],)).fetchone()[0]==6
+        assert db.execute('SELECT COUNT(*) FROM strategy_exit_trials WHERE trade_id=?',(trade['id'],)).fetchone()[0]==11
     assert not next(x for x in out['books'] if x['strategy']=='F_PULLBACK')['mixed_policy']
     store.set('strategy_research_enabled_v1','false')
     c=replace(c,bid=trade['tp']+.01,ask=trade['tp']+.015)

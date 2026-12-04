@@ -205,7 +205,15 @@ async function refreshStrategies(){
    for(const p of x.latest.models||[])lines.push(p.symbol+' '+p.horizon+'h '+p.family+' '+(p.usable?'検証通過 '+p.predictor+' '+num(p.predicted_bp)+'bp':'保留 '+p.reason+(p.model_gate_reason?' / モデル: '+p.model_gate_reason:''))+(p.nonoverlap_count!==undefined?' / 独立区間 '+p.nonoverlap_count+'件':''));
   }
   lines.push('外部指数：許諾済み時刻付き観測のみ。登録数 '+(x.external?.samples??0)+' / FX整列数 '+(x.external?.aligned??0)+' / 検証済予測数 '+(x.external?.evaluated??0)+' / ローカル取込 '+(x.latest?.local_external_input?.status||'未確認'));
-  const ex=x.exit_research;if(ex){lines.push('利益確定比較（同一建値・仮想のみ）：主方式 TR-20 / 完了比較 '+ex.complete_cohorts+'/'+ex.cohort_count+'件');for(const g of ex.groups||[])lines.push(g.strategy+' '+g.variant+' / 比較可能 '+g.matched_closed+'件 / 為替 '+num(g.matched_price_pnl)+'円 / 仮定Swap '+num(g.matched_hypothetical_swap)+'円 / 最大利益保持率 '+(g.mean_peak_retention_pct===null?'未評価':num(g.mean_peak_retention_pct)+'%'));for(const t of (ex.active||[]).filter(t=>t.variant===ex.primary))lines.push(t.strategy+' '+t.symbol+' '+t.side+' 追跡目標 '+t.target+' / '+(t.armed?'追跡中 利確ライン '+num(t.trail_price,5):'目標待ち'));}
+  const ex=x.exit_research;if(ex){
+   lines.push('利益確定比較（同一建値・仮想のみ）：主方式 '+ex.primary+' / 従来6方式完了 '+ex.complete_cohorts+'/'+ex.cohort_count+'件');
+   lines.push('固定TP下限付き5方式 / 新11方式完了 '+(ex.expanded_complete_cohorts??0)+'/'+(ex.expanded_cohort_count??0)+'件 / 旧比較のみ '+(ex.legacy_only_cohort_count??0)+'件（過去の追加試算なし）');
+   for(const g of ex.groups||[]){
+    lines.push(g.strategy+' '+g.variant+' / 登録 '+g.entries+'件 / 決済 '+g.closed+'件 / '+(g.matched_basis==='expanded_11'?'11方式':'6方式')+'比較 '+g.matched_closed+'件 / 為替 '+num(g.matched_price_pnl)+'円 / 仮定Swap '+num(g.matched_hypothetical_swap)+'円 / 最大利益保持率 '+(g.mean_peak_retention_pct===null?'未評価':num(g.mean_peak_retention_pct)+'%'));
+    lines.push('  新11方式同一組 '+(g.expanded_matched_closed??0)+'件 / 為替 '+num(g.expanded_price_pnl)+'円 / 固定TP実測決済との差 '+(g.expanded_delta_vs_fixed==null?'未評価':num(g.expanded_delta_vs_fixed)+'円')+(g.floor_shortfall_count==null?'':' / 追跡開始後のTP下限割れ '+g.floor_shortfall_count+'/'+g.floor_armed_closed+'件'));
+   }
+   for(const t of (ex.active||[]).filter(t=>t.variant===ex.primary||(ex.floor_variants||[]).includes(t.variant)))lines.push(t.strategy+' '+t.symbol+' '+t.side+' '+t.variant+' 追跡目標 '+t.target+' / '+(t.armed?'追跡中 利確ライン '+num(t.trail_price,t.symbol==='AUDUSD'?5:3):'目標待ち'));
+  }
   if((x.books||[]).some(b=>b.mixed_exit_policy))lines.push('固定TPと追従方式の混在履歴：自動比較選択は保留');
   for(const h of x.exit_policy_history||[])lines.push('方式別実績 '+h.strategy+' / '+h.exit_policy+' / '+h.entry_policy+' / 決済 '+h.closed+' / 為替 '+num(h.price_pnl)+'円');
   const pb=x.pullback_research;if(pb)lines.push('F_PULLBACK 建値比較（同通貨・方向、24h以内のA実際仮想建玉） '+pb.matched+'/'+pb.entries+'件 / 照合待ち '+pb.pending+' / 未成立 '+pb.unmatched_24h+' / 建値改善 '+(pb.mean_entry_improvement_pips===null?'未評価':num(pb.mean_entry_improvement_pips)+'pips')+' / 先行 '+(pb.mean_lead_minutes===null?'未評価':num(pb.mean_lead_minutes)+'分')+' / SL決済 '+pb.stop_exits+'/'+pb.closed+' / Aより前にF決済 '+pb.closed_before_a+'件');

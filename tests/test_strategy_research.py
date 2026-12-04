@@ -119,7 +119,7 @@ def test_paper_trade_and_protection_when_stopped(system,monkeypatch):
     with store.connect() as db:
         trade=db.execute("SELECT * FROM strategy_trades WHERE strategy='D_CARRY'").fetchone()
         assert trade['lots']==.01 and trade['daily_swap']==13
-        assert db.execute('SELECT COUNT(*) FROM strategy_exit_trials WHERE trade_id=?',(trade['id'],)).fetchone()[0]==6
+        assert db.execute('SELECT COUNT(*) FROM strategy_exit_trials WHERE trade_id=?',(trade['id'],)).fetchone()[0]==11
     store.set('strategy_research_enabled_v1','false')
     from dataclasses import replace
     c=replace(c,bid=trade['sl']-.001,ask=trade['sl']+.014)

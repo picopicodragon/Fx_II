@@ -1,7 +1,10 @@
 """Prospective paired paper exits; no broker I/O or order permissions."""
 import math
 
-VARIANTS=('TP-00','TR-10','TR-20','TR-30','TR-40','TR-ATR')
+LEGACY_VARIANTS=('TP-00','TR-10','TR-20','TR-30','TR-40','TR-ATR')
+FLOOR_VARIANTS=('TR-10F','TR-20F','TR-30F','TR-40F','TR-ATRF')
+VARIANTS=LEGACY_VARIANTS+FLOOR_VARIANTS
+FLOOR_POLICY='target_floor_trailing_v1'
 PRIMARY='TR-20'
 POLICY='target_trailing_v1'
 MODES=('open','closing','reopen')
@@ -18,12 +21,19 @@ def advance(side,entry,sl,target,price,variant,atr,armed=False,peak=0.):
     eps=1e-12*max(1.,abs(entry))
     if variant=='TP-00':
         return False,peak,None,'SL' if sign*(price-sl)<=eps else 'TP' if sign*(price-target)>=-eps else None
+    was_armed=bool(armed)
     armed=bool(armed or sign*(price-target)>=-eps)
+    floor=variant in FLOOR_VARIANTS
+    base=variant[:-1] if floor else variant
     line=None
     if armed:
-        kept=max(0.,peak-atr) if variant=='TR-ATR' else peak*(1-int(variant[3:])/100)
+        kept=max(0.,peak-atr) if base=='TR-ATR' else peak*(1-int(base[3:])/100)
+        if floor:kept=max(sign*(target-entry),kept)
         line=entry+sign*kept
-    reason='SL' if sign*(price-sl)<=eps else 'TRAIL' if armed and sign*(price-line)<=eps else None
+    # On first target observation allow continuation, even at the exact target.
+    # Subsequent executable quote at/beyond the line triggers an observed-price
+    # exit; never fabricate a fill at the floor after a price gap.
+    reason='SL' if sign*(price-sl)<=eps else 'TRAIL' if armed and (not floor or was_armed) and sign*(price-line)<=eps else None
     return armed,peak,line,reason
 
 def register(db,trade_id,atr):
@@ -70,18 +80,40 @@ def report(db,key):
         WHERE t.account=? AND t.server=? ORDER BY t.id,v.variant""",key)]
     cohorts={}
     for r in rows:cohorts.setdefault(r['cohort'],[]).append(r)
-    complete={k for k,rs in cohorts.items() if len(rs)==len(VARIANTS) and {r['variant'] for r in rs}==set(VARIANTS) and all(r['closed'] is not None for r in rs)}
+    # Keep historical six-way comparisons on their original cohort basis.
+    # Expanded comparison only includes cohorts actually registered with all
+    # eleven variants at entry. Never backfill missing historical variants.
+    def completed(rs,variants):
+        by={r['variant']:r for r in rs}
+        return all(v in by and by[v]['closed'] is not None for v in variants)
+    legacy={k for k,rs in cohorts.items() if completed(rs,LEGACY_VARIANTS)}
+    expanded={k for k,rs in cohorts.items() if {r['variant'] for r in rs}==set(VARIANTS)}
+    complete_expanded={k for k in expanded if completed(cohorts[k],VARIANTS)}
+    fixed={r['cohort']:r for r in rows if r['variant']=='TP-00'}
+    def floor_shortfall(r):
+        if r['variant'] not in FLOOR_VARIANTS or not r['armed'] or r['closed'] is None:return False
+        return (1 if r['side']=='BUY' else -1)*(r['exit']-r['target']) < -1e-12*max(1.,abs(r['entry']))
     groups=[]
     for strategy in sorted({r['strategy'] for r in rows}):
         for variant in VARIANTS:
             rs=[r for r in rows if r['strategy']==strategy and r['variant']==variant]
-            matched=[r for r in rs if r['cohort'] in complete]
+            matched=[r for r in rs if r['cohort'] in (complete_expanded if variant in FLOOR_VARIANTS else legacy)]
+            paired=[r for r in rs if r['cohort'] in complete_expanded]
+            shortfalls=[r for r in rs if floor_shortfall(r)]
             retention=[100*(1 if r['side']=='BUY' else -1)*(r['exit']-r['entry'])/r['peak'] for r in matched if r['peak']>0]
             groups.append(dict(strategy=strategy,variant=variant,entries=len(rs),closed=sum(r['closed'] is not None for r in rs),
                 mean_peak_retention_pct=sum(retention)/len(retention) if retention else None,
                 matched_closed=len(matched),matched_price_pnl=sum(r['pnl'] for r in matched),
                 matched_hypothetical_swap=sum(r['hypothetical_swap'] for r in matched),
-                matched_win_rate=100*sum(r['pnl']>0 for r in matched)/len(matched) if matched else None))
+                matched_win_rate=100*sum(r['pnl']>0 for r in matched)/len(matched) if matched else None,
+                matched_basis='expanded_11' if variant in FLOOR_VARIANTS else 'legacy_6',
+                expanded_matched_closed=len(paired),expanded_price_pnl=sum(r['pnl'] for r in paired),
+                expanded_hypothetical_swap=sum(r['hypothetical_swap'] for r in paired),
+                expanded_delta_vs_fixed=sum(r['pnl']-fixed[r['cohort']]['pnl'] for r in paired) if paired else None,
+                floor_armed_closed=sum(bool(r['armed']) and r['closed'] is not None for r in rs) if variant in FLOOR_VARIANTS else None,
+                floor_shortfall_count=len(shortfalls) if variant in FLOOR_VARIANTS else None))
     return dict(policy=POLICY,primary=PRIMARY,variants=list(VARIANTS),execution_enabled=False,
-        cohort_count=len(cohorts),complete_cohorts=len(complete),groups=groups,
-        active=[r for r in rows if r['closed'] is None],basis='same entry and size; observed quote exits; paired counterfactuals, not independent portfolios; no verified settlement or full costs')
+        floor_policy=FLOOR_POLICY,floor_variants=list(FLOOR_VARIANTS),
+        cohort_count=len(cohorts),complete_cohorts=len(legacy),expanded_cohort_count=len(expanded),
+        expanded_complete_cohorts=len(complete_expanded),legacy_only_cohort_count=len(set(cohorts)-expanded),groups=groups,
+        active=[r for r in rows if r['closed'] is None],basis='same entry and size; legacy six and expanded eleven matched separately; observed quote exits; floor is a trigger, not a guaranteed fill; no verified settlement or full costs')
