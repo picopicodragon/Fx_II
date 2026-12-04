@@ -147,18 +147,23 @@ def outcome(quotes,at,side,horizon,now,sl_distance=None,tp_distance=None):
         mfe_bp=10000*max(0,max(moves))/executable,mae_bp=10000*min(0,min(moves))/executable,
         first_touch=first,barrier_available=sl_distance is not None and tp_distance is not None)
 
-def evaluate_rows(rows,quotes,now):
+def evaluate_rows(rows,quotes,now,horizon_specific=False):
     grouped=defaultdict(list);cal=defaultdict(list);holds=defaultdict(list)
     statuses=Counter();last_independent={}
     for r in sorted(rows,key=lambda x:x['at']):
         meta=r['metadata'];s=meta['symbol'];kind=r['kind'].split(':')[0];side=meta.get('market_direction','UNKNOWN')
         confidence=r['confidence'];barriers=meta.get('quality_barriers',{})
         for h in HORIZONS:
-            result=outcome(quotes.get(s,[]),r['at'],side,h,now,barriers.get('sl'),barriers.get('tp'))
+            if horizon_specific:
+                from .quality_phase2 import forecasts
+                f=forecasts(meta.get('horizon_forecasts'))[str(h)]
+                side,confidence=f['direction'],f['confidence']
+                result=outcome(quotes.get(s,[]),r['at'],side,h,now)
+            else:result=outcome(quotes.get(s,[]),r['at'],side,h,now,barriers.get('sl'),barriers.get('tp'))
             statuses[result['status']]+=1
             if result['status']!='observed':continue
             key=(s,kind,h);grouped[key].append(result)
-            if r['signal']=='HOLD':holds[key].append(abs(result['move_bp']))
+            if (side in ('NEUTRAL','UNKNOWN') if horizon_specific else r['signal']=='HOLD'):holds[key].append(abs(result['move_bp']))
             if result['hit'] is not None and r['at']>=last_independent.get(key,-math.inf):
                 last_independent[key]=r['at']+h*60
                 bucket=min(9,max(0,int(confidence*10)))
@@ -194,6 +199,7 @@ def report(store,primary,settings,now=None):
         out['candidate_count']=len(candidates);out['eligible']=sum(bool(x.get('eligible')) for x in candidates)
         out['excluded_reasons']=dict(Counter(x.get('reason','unknown') for x in candidates if not x.get('eligible')))
         out['candidate_blockers']=dict(Counter(b for x in candidates for b in x.get('context_blockers',[])))
+        out['candidate_observations']=dict(Counter(b for x in candidates for b in x.get('context_observations',[])))
         out['contexts']={s:{k:dict(direction=v.get('direction'),assessment=v.get('assessment'),confidence=v.get('confidence'),risk=classify_context(v.get('direction'),v.get('assessment'),v.get('risk_flags',[]))) for k,v in kinds.items()} for s,kinds in cycle.get('directions',{}).items()}
         out['models']=cycle.get('local_model_research',[])
         out['lead_models']=[{k:m.get(k) for k in ('symbol','horizon','family','usable','reason','nonoverlap_count')} for m in cycle.get('models',[])]
@@ -216,7 +222,7 @@ def report(store,primary,settings,now=None):
             if k in out['decision_inputs']:continue
             e=meta.get('evidence',{})
             out['decision_inputs'][k]=dict(at=r['at'],age_seconds=round(now-r['at']),direction=meta.get('market_direction'),assessment=meta.get('market_assessment'),
-                coverage=e.get('headline_coverage',{}).get(s),timeframes=e.get('timeframe_context'),market_input_present='quality_market_inputs' in e,
+                coverage=e.get('headline_coverage',{}).get(s),timeframes=e.get('timeframe_context'),long_frame_status=e.get('long_frame_status'),quality_phase=meta.get('quality_phase'),horizon_forecasts=meta.get('horizon_forecasts'),market_input_present='quality_market_inputs' in e,
                 risk=classify_context(meta.get('market_direction'),meta.get('market_assessment'),meta.get('risk_flags',[])))
         quotes={s:[dict(r) for r in db.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at>=? AND at<=? ORDER BY at',(*key,s,now-30*86400,now))] for s in SYMBOLS}
         reviews=[dict(r) for r in db.execute('SELECT r.*,COALESCE(m.model,\'gpt-5.4-mini\') AS model FROM ai_quality_reviews r LEFT JOIN ai_quality_review_models m ON m.decision_id=r.decision_id WHERE r.account=? AND r.server=? ORDER BY r.at DESC LIMIT 50',key)]
@@ -229,7 +235,9 @@ def report(store,primary,settings,now=None):
                 if a['status']=='observed' and b['status']=='observed':compare.append(dict(model=r['model'],horizon_minutes=h,base_hit=a['hit'],review_hit=b['hit'],base_move_bp=a.get('net_spread_bp'),review_move_bp=b.get('net_spread_bp')))
         out['review_comparison']={model+':'+str(h):dict(count=len(rs),base_directional=sum(x['base_hit'] is not None for x in rs),review_directional=sum(x['review_hit'] is not None for x in rs),
             base_hits=sum(x['base_hit'] is True for x in rs),review_hits=sum(x['review_hit'] is True for x in rs)) for model in sorted({x['model'] for x in compare}) for h in HORIZONS if (rs:=[x for x in compare if x['model']==model and x['horizon_minutes']==h])}
-    out['evaluation']=evaluate_rows(verified,quotes,now);out['quote_counts']={s:len(q) for s,q in quotes.items()}
+    from .quality_comparison import report as phase2_report
+    out['phase2']=phase2_report(verified,quotes,now,cycle.get('models',[]))
+    out['evaluation']=out['phase2']['phase1'];out['quote_counts']={s:len(q) for s,q in quotes.items()}
     total=sum(r['jpy'] or 0 for r in out['api_72h']);normal=sum(r['jpy'] or 0 for r in out['api_72h'] if r['kind']!='quality_review')
     # Projection only; startup/quiet market periods are not representative.
     out['budget_projection']=dict(total_30d_jpy=round(total*10,2),normal_30d_jpy=round(normal*10,2),review_cap_jpy=min(300,settings.monthly_api_budget_jpy*.1),

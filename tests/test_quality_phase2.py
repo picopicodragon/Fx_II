@@ -48,3 +48,31 @@ def test_currency_evidence_no_fabrication():
     x=currency_evidence(['USDJPY','AUDUSD'],{'macro':[dict(currency='USD',surprise=None)]},{'USDJPY':dict(base_count=3,quote_count=2),'AUDUSD':dict(base_count=1,quote_count=3)})
     assert x['USD']['observed_macro_count']==1 and x['USD']['observed_surprise_count']==0
     assert x['MXN']['direct_headline_count']==0
+
+
+def test_independent_horizon_evaluation():
+    quotes={'USDJPY':[dict(at=100+i*60,bid=150+i*.01,ask=150.005+i*.01) for i in range(70)]}
+    m=dict(symbol='USDJPY',market_direction='SELL',market_assessment='sufficient',quality_phase=p.POLICY,horizon_forecasts={'15':dict(direction='BUY',confidence=.8),'60':dict(direction='SELL',confidence=.7)})
+    rows=[dict(at=100,kind='technical',signal='SELL',confidence=.8,metadata=m)]
+    from fxii.quality_comparison import report
+    x=report(rows,quotes,4200,[])
+    assert x['phase1_count']==0 and x['phase2_count']==1
+    a=next(g for g in x['paired'] if g['horizon_minutes']==15)
+    assert a['baseline_hit_pct']==0 and a['phase2_hit_pct']==100
+    assert not x['execution_enabled']
+
+def test_calibration_holdout_and_integration():
+    from fxii.quality_comparison import calibrated_test,integration
+    assert calibrated_test([(.9,0)]*30)['candidate_pct'] is None
+    x=calibrated_test([(.9,0)]*100)
+    assert x['holdout_passed'] and not x['execution_enabled']
+    v=dict(at=100,assessment='sufficient',risk_flags=[],horizon_forecasts={'15':dict(direction='BUY',confidence=.8)})
+    latest={'USDJPY':{'technical':v,'fundamental':dict(v)}}
+    rows=integration(latest,[],101)
+    g=next(x for x in rows if x['strategy']=='B_LEAD' and x['horizon_minutes']==15)
+    assert g['direction']=='BUY' and not g['execution_enabled']
+    latest['USDJPY']['fundamental']['risk_flags']=['unknown']
+    assert all(x['direction']=='UNKNOWN' for x in integration(latest,[],101))
+
+def test_mixed_risk_policy_comparison():
+    assert r.advisory([{'risk_policies':['risk_codes_v1','risk_codes_v2']}],0)['status']=='mixed_risk_policy_history_review_required'
