@@ -37,3 +37,14 @@ def forecasts(value):
 
 def metadata(result):
     return dict(quality_phase=POLICY,horizon_forecasts=forecasts(result.get('horizon_forecasts')),risk_policy=RISK_POLICY)
+
+
+def checked_flags(value):
+    # Preserve all distinct known codes. Unexpected types/codes cannot turn
+    # into a harmless observation; the unresolved sentinel blocks research.
+    if not isinstance(value,list):return ['OTHER_UNRESOLVED']
+    out=[]
+    for flag in value:
+        v=flag if isinstance(flag,str) and flag in CODES else 'OTHER_UNRESOLVED'
+        if v not in out:out.append(v)
+    return out

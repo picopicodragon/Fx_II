@@ -53,7 +53,7 @@ def normalize_market_context(v):
     v.update(market_direction='UNKNOWN',market_assessment=a if a!='sufficient' else 'conflicting',
              signal='HOLD',confidence=0.0)
     if 'suggested_leverage' in v:v['suggested_leverage']=0
-    v['risk_flags']=(['MARKET_CONTEXT_CONFLICT']+v['risk_flags'])[:10]
+    v['risk_flags']=list(dict.fromkeys(['MARKET_CONTEXT_CONFLICT']+v['risk_flags']))
     v['reason']='相場方向と根拠の不整合により新規判断を保留。 '+v['reason']
     return f'{signal}/{d}/{a} -> HOLD/UNKNOWN/{v["market_assessment"]}'
 
@@ -118,6 +118,7 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
         if isinstance(result['confidence'],bool) or not isinstance(result['confidence'],(int,float)) or not math.isfinite(result['confidence']) or not 0<=result['confidence']<=1:raise ValueError('Invalid model confidence')
         leverage=result.get('suggested_leverage')
         if shadow and (type(leverage) not in (int,float) or not math.isfinite(leverage) or not 0<=leverage<=5):raise ValueError('Invalid advisory leverage')
+        if phase:result['risk_flags']=phase2.checked_flags(result.get('risk_flags'))
         normalized=normalize_market_context(result) if shadow else None
         context=checked_market_context(result) if shadow else {}
         leverage=result.get('suggested_leverage')
@@ -131,7 +132,7 @@ def analyze(store:Store, settings:Settings, kind:str, evidence:dict, spot_usdjpy
         store.settle(id,yen if usage else reservation,tokens_in,tokens_out,'completed')
         if normalized:store.event('WARN','ai_context',str(evidence.get('symbol','technical'))+' context normalized: '+normalized)
         extra=phase2.metadata(result) if phase else {}
-        return dict(**context,**extra,suggested_leverage=leverage,signal=result['signal'],confidence=float(result['confidence']),reason=str(result['reason'])[:400],risk_flags=result['risk_flags'][:10],usage={'input_tokens':tokens_in,'output_tokens':tokens_out,'estimated_jpy':yen if usage else reservation})
+        return dict(**context,**extra,suggested_leverage=leverage,signal=result['signal'],confidence=float(result['confidence']),reason=str(result['reason'])[:400],risk_flags=result['risk_flags'] if phase else result['risk_flags'][:10],usage={'input_tokens':tokens_in,'output_tokens':tokens_out,'estimated_jpy':yen if usage else reservation})
     except Exception:
         # Even if response handling fails, usage might have been billed; keep full reserve.
         store.settle(id,reservation,0,0,'unknown')

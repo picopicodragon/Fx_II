@@ -76,3 +76,20 @@ def test_calibration_holdout_and_integration():
 
 def test_mixed_risk_policy_comparison():
     assert r.advisory([{'risk_policies':['risk_codes_v1','risk_codes_v2']}],0)['status']=='mixed_risk_policy_history_review_required'
+
+
+def test_phase2_flags_preserve_material_and_unknown():
+    flags=['OBS_TREND_UP_'+tf for tf in p.FRAMES]+['OBS_TREND_DOWN_'+tf for tf in p.FRAMES]+['INTERVENTION','unexpected risk']
+    x=p.checked_flags(flags)
+    assert 'INTERVENTION' in x and 'OTHER_UNRESOLVED' in x
+    assert q.classify_context('BUY','sufficient',x)['blocking']
+
+def test_expired_horizons_and_currency_votes():
+    from fxii.quality_comparison import integration,currency_bias
+    v=dict(at=100,assessment='sufficient',risk_flags=[],horizon_forecasts={'15':dict(direction='BUY',confidence=.8)})
+    latest={'USDJPY':{'technical':dict(v,at=101),'fundamental':dict(v)}}
+    assert all(x['direction']=='UNKNOWN' for x in integration(latest,[],1001) if x['horizon_minutes']==15)
+    x=currency_bias(latest,102)
+    assert next(a for a in x if a['currency']=='USD' and a['horizon_minutes']==15)['score']==80
+    assert next(a for a in x if a['currency']=='JPY' and a['horizon_minutes']==15)['score']==-80
+    assert next(a for a in x if a['currency']=='AUD' and a['horizon_minutes']==15)['score'] is None

@@ -222,6 +222,12 @@ class MultiEngine(Engine):
         from .ai import allowed_actions
         wire=lambda:json.dumps({'analysis_type':'technical','allowed_actions':list(allowed_actions('technical',evidence.get('positions'))),'position_context':evidence.get('positions'),'data':evidence},ensure_ascii=False,default=str)
         if len(wire())>settings.max_input_chars:evidence.pop('quality_market_inputs',None)
+        if len(wire())>settings.max_input_chars:evidence.pop('cross_market_context',None)
+        if len(wire())>settings.max_input_chars:
+            for tf in ('MN1','W1'):
+                if tf in evidence['indicators']:
+                    evidence['indicators'].pop(tf)
+                    evidence['long_frame_status'][tf]='confirmed_closed_summary_only'
         result=analyze(self.store,settings,'technical',evidence,primary['bid'],client=client)
         self.store.put_decision(decision_key('technical',symbol),result['signal'],result['confidence'],result['reason'],dict(symbol=symbol,evidence=evidence,risk_flags=result['risk_flags'],suggested_leverage=result.get('suggested_leverage'),market_direction=result.get('market_direction'),market_assessment=result.get('market_assessment'),usage=result['usage'],account=primary['account'],server=primary['server'],quality_policy=quality.POLICY,**phase2.metadata(result),model=settings.model,quality_barriers=dict(sl=p['frames']['H1']['atr']*settings.stop_atr_multiplier,tp=p['frames']['H1']['atr']*settings.take_atr_multiplier),mode='observation'))
         self.store.event('INFO','multi_technical',symbol+' '+result['signal']+' observation only')

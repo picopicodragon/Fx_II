@@ -26,7 +26,11 @@ def integration(latest,models,now):
             for h in hs:
                 row=dict(symbol=s,strategy=strategy,horizon_minutes=h,direction='UNKNOWN',technical=None,fundamental=None,lead=None,score=None,execution_enabled=False,reason='fresh independent horizon evidence required')
                 out.append(row)
-                if not f or not t or any(not 0<=now-v['at']<=7200 for v in (f,t)):continue
+                if not f or not t or any(not 0<=now-v['at']<min(7200,h*60) for v in (f,t)):continue
+                # Forecasts must still be live and originate close together;
+                # do not compare two different future target windows as one.
+                if abs(f['at']-t['at'])>min(300,h*60/4):
+                    row['reason']='forecast origins not sufficiently aligned';continue
                 a,b=(forecasts(v.get('horizon_forecasts'))[str(h)] for v in (t,f))
                 row.update(technical=a,fundamental=b)
                 if any(v.get('assessment')!='sufficient' or any(risk(flag)>=2 for flag in v.get('risk_flags',[])) for v in (f,t)):
@@ -46,6 +50,24 @@ def integration(latest,models,now):
                     if ld!=d:row['reason']='validated lead disagrees';continue
                 # Score is agreement strength, not a probability or execution gate.
                 row.update(direction=d,score=sign*100*(a['confidence']+b['confidence'])/2,reason='research agreement only' if lead else 'two-source research agreement; lead unavailable')
+    return out
+
+def currency_bias(latest,now):
+    # Pair-implied votes, not independent macro scores or calibrated probabilities.
+    # Use only the same fresh fundamental batch (origin tolerance 60 seconds).
+    out=[]
+    for h in HORIZONS:
+        votes=defaultdict(list)
+        entries=[(s,k['fundamental']) for s,k in latest.items() if k.get('fundamental')]
+        newest=max((v['at'] for s,v in entries),default=-math.inf)
+        for s,v in entries:
+            if not 0<=now-v['at']<min(7200,h*60) or newest-v['at']>60 or v.get('assessment')!='sufficient' or any(risk(flag)>=2 for flag in v.get('risk_flags',[])):continue
+            f=forecasts(v.get('horizon_forecasts'))[str(h)]
+            if f['direction']=='UNKNOWN':continue
+            signed={'BUY':1,'SELL':-1,'NEUTRAL':0}[f['direction']]*f['confidence']*100
+            votes[s[:3]].append(signed);votes[s[3:]].append(-signed)
+        for cur in ('USD','JPY','AUD','MXN'):
+            v=votes[cur];out.append(dict(currency=cur,horizon_minutes=h,score=statistics.mean(v) if v else None,pair_count=len(v),execution_enabled=False))
     return out
 
 def report(rows,quotes,now,models):
@@ -77,5 +99,5 @@ def report(rows,quotes,now,models):
     return dict(policy=POLICY,execution_enabled=False,phase1_count=len(old),phase2_count=len(new),
         phase1=evaluate_rows(old,quotes,now),phase2=evaluate_rows(new,quotes,now,horizon_specific=True),
         paired=groups,calibration_holdout=[dict(symbol=s,kind=k,horizon_minutes=h,bucket=b,**calibrated_test(rs)) for (s,k,h,b),rs in sorted(cal.items())],
-        latest=latest,integration=integration(latest,models,now),
+        latest=latest,integration=integration(latest,models,now),currency_bias=currency_bias(latest,now),
         basis='phase1 historical cohort, phase2 prospective horizon cohort; paired comparison uses baseline direction from same phase2 request and identical quote endpoints; no trade promotion')

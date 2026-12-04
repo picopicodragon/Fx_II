@@ -80,6 +80,12 @@ def research(hist,closes,now):
             for name,model in (('MOMENTUM_BASELINE',lambda v:float(v[0]>0)),('MEAN_REVERSION_BASELINE',lambda v:float(v[0]<0))):
                 guesses=[model(v) for v,_ in test];err=statistics.mean((a-b)**2 for a,b in zip(guesses,y));acc=statistics.mean((a>=.5)==bool(b) for a,b in zip(guesses,y))
                 alternatives.append(dict(family=name,holdout_hit=acc,brier=err,probability_up=None,research_gate_passed=False,execution_enabled=False))
+            benchmarks=[v for v in alternatives if v['family'].endswith('_BASELINE')]
+            benchmark_hit=max(v['holdout_hit'] for v in benchmarks);benchmark_brier=min(v['brier'] for v in benchmarks)
+            passed=passed and hit>benchmark_hit and brier<benchmark_brier
+            for v in alternatives:
+                if not v['family'].endswith('_BASELINE'):
+                    v['research_gate_passed']=bool(v['research_gate_passed'] and v['holdout_hit']>benchmark_hit and v['brier']<benchmark_brier)
             # Same direction of 1h and 4h movement is a simple momentum regime;
             # opposite direction is a pullback proxy, not a full F_PULLBACK setup.
             regime='PULLBACK_PROXY' if x[0]*x[1]<0 else 'MOMENTUM_OR_FLAT'
@@ -88,6 +94,6 @@ def research(hist,closes,now):
             if len(pb)>=60 and len(pt)>=30 and len({label for v,label in pb})==2:
                 pf=fit(pb);conditional.update(holdout_hit=statistics.mean((pf(v)>=.5)==bool(label) for v,label in pt),probability_up=pf(x) if regime=='PULLBACK_PROXY' else None)
             out.append(dict(base,origin_utc=origin,train_count=len(train),test_count=len(test),brier=brier,baseline_brier=baseline,
-                holdout_hit=hit,baseline_hit=majority,probability_up=fn(x),research_gate_passed=passed,alternatives=alternatives,regime=regime,pullback_proxy=conditional,reason='Research only; no dispatch promotion'))
+                holdout_hit=hit,baseline_hit=majority,benchmark_hit_max=benchmark_hit,benchmark_brier_min=benchmark_brier,probability_up=fn(x),research_gate_passed=passed,alternatives=alternatives,regime=regime,pullback_proxy=conditional,reason='Research only; no dispatch promotion'))
         except (ValueError,TypeError,KeyError,ArithmeticError) as ex:out.append(dict(base,reason=str(ex)))
     return out

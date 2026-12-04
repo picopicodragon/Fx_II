@@ -46,6 +46,7 @@ def analyze_fundamentals(store,settings,evidence,usd_bid,client=None):
         normalized=[]
         for s,v in result.items():
             if (set(v)-{'horizon_forecasts'} if phase else set(v))!=(set(schema['required'])-{'horizon_forecasts'} if phase else set(schema['required'])) or v['signal'] not in ('BUY','SELL','HOLD') or type(v['confidence']) not in (int,float) or not math.isfinite(v['confidence']) or not 0<=v['confidence']<=1 or not isinstance(v['reason'],str) or not isinstance(v['risk_flags'],list) or not all(isinstance(x,str) for x in v['risk_flags']):raise ValueError('Invalid batch decision '+s)
+            if phase:v['risk_flags']=phase2.checked_flags(v['risk_flags'])
             change=normalize_market_context(v)
             checked_market_context(v)
             if change:normalized.append(s+' '+change)
