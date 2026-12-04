@@ -103,7 +103,7 @@ function priceCursorText(t,price,symbol){return chartTime(t,true).replace(/ JST�
 function candleDetailText(bar,price,symbol,values,visible){
  const d=symbol==='AUDUSD'?5:3;
  const f=(v,n=d)=>Number.isFinite(v)?v.toFixed(n):'--';
- const lines=[priceCursorText(bar.t,price,symbol),'始 '+f(bar.o)+'  終 '+f(bar.c),'高 '+f(bar.h)+'  安 '+f(bar.l)];
+ const lines=[priceCursorText(bar.t,price,symbol),'始値 '+f(bar.o)+'  終値 '+f(bar.c),'高値 '+f(bar.h)+'  安値 '+f(bar.l)];
  const v=values||{};
  if(visible.ema)lines.push('EMA20 '+f(v.ema20)+'  EMA50 '+f(v.ema50));
  if(visible.bb)lines.push('BB上 '+f(v.bb_upper)+'  中 '+f(v.bb_middle)+'  下 '+f(v.bb_lower));

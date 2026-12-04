@@ -52,3 +52,27 @@ def test_pair_cards_quote_and_scoped_decisions():
     assert position_overview(bs,state)['pairs'][3]['technical'] is None
     bs['AUDUSD'].q['quote_age_seconds']=121
     assert position_overview(bs,state)['pairs'][3]['quote'] is None
+
+
+def test_quote_independent_of_missing_positions_but_not_changed_identity():
+    bs=bridges();b=bs['AUDUSD']
+    def fail():raise OSError('unavailable')
+    b.positions=fail
+    r=position_overview(bs)['pairs'][3]
+    assert r['quote'] is not None and r['floating'] is None and r['status']=='unavailable'
+    b.positions=lambda:[]
+    q=dict(b.q);changed=dict(q,account=456)
+    samples=iter((q,changed))
+    b.snapshot=lambda:next(samples)
+    r=position_overview(bs)['pairs'][3]
+    assert r['quote'] is None and r['status']=='unavailable'
+
+def test_order_decision_provenance_and_request_status(system):
+    store,b,s=system;bs=bridges();now=time.time()
+    with store.connect() as db:
+        for i,sym in ((1,'AUDUSD'),(2,'USDJPY')):
+            d=db.execute('INSERT INTO decisions(at,kind,signal,confidence,explanation,metadata) VALUES(?,?,?,?,?,?)',(now,'technical','SELL',.8,'reason '+str(i),json.dumps(dict(account=123,server='RakutenSecurities-Demo',symbol=sym,mode='observation')))).lastrowid
+            db.execute('INSERT INTO demo_transport(id,account,server,symbol,action,decision_id,created,expires,status,payload,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(i,123,'RakutenSecurities-Demo','AUDUSD','OPEN',d,now+i,now+15,'rejected' if i==1 else 'unknown',json.dumps(dict(side='SELL',lots=.02)),'UNCERTAIN_138' if i==1 else 'raw private detail'))
+    rows=report(store,bs)['orders']
+    assert rows[0]['status']=='unknown' and rows[0]['decision'] is None and rows[0]['detail'] is None
+    assert rows[1]['status']=='rejected' and rows[1]['decision']['reason']=='reason 1' and 'リクオート' in rows[1]['detail_ja']

@@ -103,14 +103,13 @@ def position_overview(bridges,state=None):
                 b=bridges[s];q=b.snapshot()
                 if ident(q,s)!=key:raise ValueError('Account mismatch')
                 fresh_quote(q)
+                try:positions=b.positions()
+                except (ValueError,OSError,KeyError,TypeError,AttributeError):positions=None
                 last=b.snapshot()
                 if ident(last,s)!=key:raise ValueError('Account changed')
                 fresh_quote(last)
                 result[s]['quote']=dict(bid=last['bid'],ask=last['ask'],spread_pips=(last['ask']-last['bid'])/(.0001 if s=='AUDUSD' else .01),age_seconds=last['quote_age_seconds'])
-                positions=b.positions()
-                last=b.snapshot()
-                if ident(last,s)!=key:raise ValueError('Account changed')
-                fresh_quote(last)
+                if not isinstance(positions,list):continue
                 local=set();buy=sell=floating=0.
                 for p in positions:
                     if (p['symbol']!=s or p['magic']!=260112 or p['side'] not in ('BUY','SELL') or
@@ -127,7 +126,7 @@ def position_overview(bridges,state=None):
                     # Inconsistent cross-symbol ticket evidence: suppress all totals.
                     raise ArithmeticError('Duplicate account ticket')
                 tickets.update(local)
-                result[s].update(status='observed',buy=buy,sell=sell,floating=floating,quote=dict(bid=last['bid'],ask=last['ask'],spread_pips=(last['ask']-last['bid'])/(.0001 if s=='AUDUSD' else .01),age_seconds=last['quote_age_seconds']))
+                result[s].update(status='observed',buy=buy,sell=sell,floating=floating)
             except (ValueError,OSError,KeyError,TypeError,AttributeError):
                 continue
         if ident(primary.snapshot(),'USDJPY')!=key:raise ValueError('Account changed')

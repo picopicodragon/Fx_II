@@ -105,7 +105,7 @@ test('candle details match selected bar and enabled indicators only',()=>{
  const t=Date.UTC(2026,11,3,3)/1000,bar={t,o:.6634,c:.6625,h:.664,l:.661};
  const v={ema20:.66321,ema50:.66411,bb_upper:.665,bb_middle:.663,bb_lower:.661,macd:.001,macd_signal:.0005,rsi:48,atr:.002,adx:22};
  const txt=h.candleDetailText(bar,.6622,'AUDUSD',v,{ema:true,macd:true,rsi:true});
- for(const s of ['0.66220','始 0.66340','終 0.66250','高 0.66400','安 0.66100','EMA20 0.66321','Hist 0.00050','RSI 48.00'])assert.ok(txt.includes(s));
+ for(const s of ['0.66220','始値 0.66340','終値 0.66250','高値 0.66400','安値 0.66100','EMA20 0.66321','Hist 0.00050','RSI 48.00'])assert.ok(txt.includes(s));
  assert.doesNotMatch(txt,/BB上|ATR |ADX /);
  assert.match(h.candleDetailText(bar,.6622,'AUDUSD',null,{macd:true}),/Hist --/);
 });

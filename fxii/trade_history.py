@@ -16,6 +16,7 @@ def report(store,bridges,symbol='ALL',closed_offset=0,order_offset=0,limit=100):
     where='account=? AND server=? AND symbol IN ('+','.join('?' for _ in selected)+')'
     args=(*key,*selected)
     with store.connect() as db:
+        db.execute('BEGIN')  # consistent count and page snapshot
         out['closed_count']=db.execute('SELECT COUNT(*) FROM pair_trades WHERE '+where,args).fetchone()[0]
         out['order_count']=db.execute('SELECT COUNT(*) FROM demo_transport WHERE '+where,args).fetchone()[0]
         out['closed']=[dict(r) for r in db.execute('SELECT symbol,ticket,side,lots,open_price,close_price,pnl,swap,commission,net,open_time,close_time FROM pair_trades WHERE '+where+' ORDER BY close_time DESC,ticket DESC,symbol LIMIT ? OFFSET ?',(*args,limit,closed_offset))]
