@@ -21,3 +21,6 @@ Windows保護backup: LOCALAPPDATA/Fx_II/StrategyValidation/20261204_112925_6a0b1
 AI方向不一致の時間軸差・転換兆候としての利用、取引機会拡大、独創的仮説を正式研究対象へ追加。G〜Lは仮称・設計案、未実装。既存6戦略/11方式・発注OFF・予算/リスク・DB維持。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。
 ## 次の行動
 12-09 09:57:27 JSTの失効前に最新公式値と付与日数を確認し更新。日数不明なら無理に1日分としない。発注OFF、研究ON、DB/評価基準維持。12-10評価まで不要な改修/再起動を避ける。次期設計はROADMAP、未承認の提案は実装しない。[ROADMAP.md](ROADMAP.md) と [HANDOVER.md](HANDOVER.md) 参照。
+
+## 12-07 早期並行研究方針
+12-10評価を待たずG〜Kの独立shadowを段階的に実装・検証する方針。既存A〜F/11決済方式、DB、評価開始時刻、発注OFF、予算・安全上限を維持。新研究は独立開始時刻と共通期間対照を記録。Lは独立検証後。必要な安全配備停止は記録し、CI・Windows検証前に稼働済みとしない。現時点は文書方針のみ、コード未変更。
