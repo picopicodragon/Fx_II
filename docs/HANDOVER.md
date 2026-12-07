@@ -49,4 +49,4 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 
 早期配備: develop/v0.4.0-disagreement-research の最新CI成功SHAを確認し、同commitのdeploy-strategy-research.ps1を -PositionSafe で実行。旧6book/48候補、新6book/48候補、shadow errors 0、11既存＋3前利益保護、発注OFFを確認してから同期。Windows実測は未実施。
 
-最新早期実装候補: develop/v0.4.0-disagreement-research @ 69dcf8ccc565c8565e48c94765752165a436d35b。CI run 47730106022（登録時点実行中）。運用版は46c408aのまま、Windows配備・実測確認待ち。文書branchはコードを変更しない。最新CIと運用SHAを実作業時に照合する。
+最新早期実装候補: develop/v0.4.0-disagreement-research @ 69dcf8ccc565c8565e48c94765752165a436d35b。CI run 47730106022 success（Python451 pass、JS14 pass、PowerShell parser成功、既知StarletteDeprecationWarning 1件）。運用版は46c408aのまま、Windows配備・実測確認待ち。文書branchはコードを変更しない。最新CIと運用SHAを実作業時に照合する。

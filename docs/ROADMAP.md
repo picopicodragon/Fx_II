@@ -8,9 +8,9 @@
 | AI-001 | 高 | 全4更新確認・精度未証明 | Phase II全4ペアtech/fund更新、horizon品質、riskコード、paired/calibration、currency vote検証。精度改善を断定しない。 |
 | AI-002 | 高 | 調査 | 短期horizon origin alignmentとfund cadence、report500/30日と校正標本制約。必要時に拡張設計、追加費用を検証。 |
 | AI-003 | 高 | 予定 | 方向に加え変動幅・転換時期・分布・コスト控除後期待値の予測、相場局面/通貨相関、未使用データの比較。現行schemaには変動幅予測の保証なし。 |
-| AI-004 | 高 | 実装済・CI/Windows検証待ち | 方向乖離・時間軸差・情報伝播の検証。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。 |
-| STR-004 | 高 | 実装済・CI/Windows検証待ち | G〜L仮称の独立shadow、単独AI/時間軸/乖離/伝播/動的選択。既存6戦略と対照比較。 |
-| VAL-004 | 高 | 実装済・CI/Windows検証待ち | 取引機会と費用控除後期待値を同時評価。重複除去、全gate、時点整合、holdout、リスク不変。 |
+| AI-004 | 高 | 実装済・CI成功・Windows検証待ち | 方向乖離・時間軸差・情報伝播の検証。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。 |
+| STR-004 | 高 | 実装済・CI成功・Windows検証待ち | G〜L仮称の独立shadow、単独AI/時間軸/乖離/伝播/動的選択。既存6戦略と対照比較。 |
+| VAL-004 | 高 | 実装済・CI成功・Windows検証待ち | 取引機会と費用控除後期待値を同時評価。重複除去、全gate、時点整合、holdout、リスク不変。 |
 | STR-001 | 高 | 実装済・検証待ち | 6book/11方式新cohort比較。旧6方式と分離、floor shortfall、gap、primary TR20の選定根拠。 |
 | STR-002 | 高 | 予定 | 検証に基づく戦略追加/改善・F2確認/F3 scale-inの安全設計、戦略動的選択・複利管理。Phase II統合entryは別検証。 |
 | SWAP-001 | 高 | 12-07復旧確認・恒久対策未実装 | 12/9 09:57:27 JST失効前更新、実付与・balance adjustment・day basis・換算照合。公式poll許可前OFF。 |
@@ -37,4 +37,4 @@ AI-004/STR-004/VAL-004: 方向不一致を時間軸差・転換・情報伝播�
 ## 早期実装（2026-12-07、CI・Windows検証待ち）
 G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIVERGENCE 同一60m整合・乖離縮小0.2以上、K_PROPAGATION 先行モデルまたはfund更新代理（価格反応0.25ATR以内）、L_ADAPTIVE train30/holdout20の局面別選択（不足時待機）を独立仮想bookに追加。既存6book/48候補と新6book/48候補はAPIで分離（shadow_research）。新規全bookは同一既存TR20主方式・11比較、追加PRE-BE（0.5ATRで建値）/PRE-ATR（1ATRでpeak-ATR）/PRE-50（1ATRでpeak半分保持）は別tableで将来entryのみ比較、SL/TP優先・観測quote決済。gate診断は独立評価可能な条件とfirst reasonを記録、依存数値判定は未評価を明示。共通60分反実仮想はhour単位重複除去、実観測bid/ask・追加1pip stress、欠損はmissing、取引成績とは別。CTRL_AGREE_60は方向一致の診断対照で独立bookなし。新戦略は両contextの安全性・鮮度・重大risk、swap、損失/lot/cooldown上限を維持し、方向一致を戦略別に変更。H1 ATRの半分をstress幅仮説とし予測値とは区別、risk枠の20%を費用予約、負swap1日と追加1pipを合算確認、正swapを期待値に加えない。予測元時刻の期限で決済。Kはニュース配信時刻ではなくAI更新代理、因果未証明。Lは未成熟なら選択なし、固定最初30件と共通時刻cutoff後20件、固定TP試行のcost後Rを比較、train winnerをholdoutで反証しrunner-upへ後付け変更しない。API追加なし、MT4/発注経路変更なし。既存DB履歴は維持、追加tableのみ。UIに独立研究と薄灰entry枠。運用反映はCIとWindows安全配備後。閾値は固定探索仮説で収益性未証明。
 
-最新早期実装候補: develop/v0.4.0-disagreement-research @ 69dcf8ccc565c8565e48c94765752165a436d35b。CI run 47730106022（登録時点実行中）。運用版は46c408aのまま、Windows配備・実測確認待ち。文書branchはコードを変更しない。最新CIと運用SHAを実作業時に照合する。
+最新早期実装候補: develop/v0.4.0-disagreement-research @ 69dcf8ccc565c8565e48c94765752165a436d35b。CI run 47730106022 success（Python451 pass、JS14 pass、PowerShell parser成功、既知StarletteDeprecationWarning 1件）。運用版は46c408aのまま、Windows配備・実測確認待ち。文書branchはコードを変更しない。最新CIと運用SHAを実作業時に照合する。
