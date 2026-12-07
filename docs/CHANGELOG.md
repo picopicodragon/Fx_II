@@ -33,3 +33,5 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 中間CI ac5b8f8087836fe87c81171f26c5ef302b1e8d43 run47729475532: Python448 pass/1既知警告、JS14 pass、PowerShell parser成功。後続の追加比較・統合試験は最終commitのCIで確認。
 
 追加hardening: 新研究のserver provenanceを確認。新book・反実仮想の異常はsavepointで隔離し、既存A〜Fの評価を巻き戻さない。エラーはshadow_research.errorsに明示。独立gate診断をrollover/F setup/quote等へ拡張。依存gateは未到達をnullとし、全条件を通過したと偽らない。
+
+中間CI cd11c1e97f5d5138103859b5d86c9f1bd9e6e883 run47729744457: Python450 pass/1既知警告、JS14 pass、PowerShell parser成功。最終配備scriptは新研究の初回cycleとerrors=0を確認後にproduction同期する。

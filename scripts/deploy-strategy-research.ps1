@@ -166,7 +166,7 @@ print(json.dumps(dict(historical_replay=True,nominal_loss=p['loss'],wire_loss=lo
 assert not x['execution_enabled'] and len(x['books'])==6
 assert len(x['latest']['candidates'])==48
 assert len(x['shadow_research']['books'])==6 and len(x['shadow_research']['candidates'])==48
-assert x['shadow_research']['execution_enabled'] is False
+assert x['shadow_research']['execution_enabled'] is False and not x['shadow_research']['errors']
 assert 'F_PULLBACK' in x['strategies'] and x['pullback_research']['execution_enabled'] is False
 from fxii.ai_quality import report as quality_report
 quality=quality_report(store,primary,load_settings(),now)
@@ -342,7 +342,14 @@ foreach ($id in @('strategyStart','strategyStop','strategyResearch','strategyExt
 $research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
 if ($research.execution_enabled -ne $false -or $research.exit_research.policy -ne 'target_trailing_v1' -or $research.exit_research.primary -ne 'TR-20' -or $research.strategies -notcontains 'F_PULLBACK' -or $research.pullback_research.policy -ne 'trend_pullback_early_v1') { throw 'Paper trailing research not verified' }
 if ($research.exit_research.floor_policy -ne 'target_floor_trailing_v1' -or @($research.exit_research.variants).Count -ne 11 -or @($research.exit_research.floor_variants).Count -ne 5 -or $null -eq $research.exit_research.expanded_complete_cohorts) { throw 'Floor trailing research not verified' }
-$shadow=$research.shadow_research
+$shadowDeadline=(Get-Date).AddSeconds(150)
+do {
+    $research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
+    $shadow=$research.shadow_research
+    if ($null -ne $shadow -and @($shadow.books).Count -eq 6 -and @($shadow.candidates).Count -eq 48 -and @($research.books).Count -eq 6 -and @($research.latest.candidates).Count -eq 48) { break }
+    Start-Sleep -Seconds 3
+} while ((Get-Date) -lt $shadowDeadline)
+if ($research.enabled -ne $true -or @($shadow.books).Count -ne 6 -or @($shadow.candidates).Count -ne 48 -or @($research.books).Count -ne 6 -or @($research.latest.candidates).Count -ne 48 -or @($shadow.errors).Count -ne 0) { throw 'Parallel research cycle not verified; keep demo disabled' }
 if ($null -eq $shadow -or $shadow.execution_enabled -ne $false -or @($shadow.strategies).Count -ne 6 -or @($shadow.pre_variants).Count -ne 3) { throw 'Disagreement research verification failed' }
 $quality=Invoke-RestMethod "$url/api/ai-quality" -Headers $headers -TimeoutSec 30
 if ($quality.policy -ne 'ai_quality_v1' -or $quality.execution_enabled -ne $false -or $quality.phase2.policy -ne 'ai_quality_phase2_v1' -or $quality.phase2.execution_enabled -ne $false) { throw 'AI quality verification failed' }
@@ -380,6 +387,9 @@ if ($PositionSafe -and $demo.process_opt_in -ne $false) { throw 'Position-safe p
     research_enabled=$research.enabled
     research_execution_enabled=$research.execution_enabled
     research_books=@($research.books).Count
+    shadow_books=@($research.shadow_research.books).Count
+    shadow_candidates=@($research.shadow_research.candidates).Count
+    shadow_errors=@($research.shadow_research.errors).Count
     research_open_before=@($researchBefore.books | Where-Object {$_.open -gt 0}).Count
     research_open_after=@($research.books | Where-Object {$_.open -gt 0}).Count
     backup=$backup
