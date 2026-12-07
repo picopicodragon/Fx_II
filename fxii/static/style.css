@@ -35,3 +35,7 @@
 @media(max-width:1050px){.pair-card-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.pair-card .pair-price{font-size:21px}}@media(max-width:600px){.pair-card{padding:10px}.pair-card-grid{gap:8px}.pair-card .pair-price{font-size:15px}.pair-decision{grid-template-columns:1fr}.pair-decision small{grid-column:auto}#priceCursorLabel{font-size:10px}}@media(max-width:360px){.pair-card-grid{grid-template-columns:1fr}}
 
 @media(max-width:600px){#priceCursorLabel{position:static;margin:4px 0;font-size:11px;line-height:1.35;max-width:100%}}@media(max-width:420px){.pair-card-grid{grid-template-columns:1fr}.pair-card .pair-price{font-size:21px}.pair-decision{grid-template-columns:1fr auto}.pair-decision small{grid-column:1/-1}}
+
+/* Independent strategy history */
+.strategy-history .panelhead{flex-wrap:wrap}.sh-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px;margin:12px 0}.sh-legend label{font-weight:600;font-size:12px}.strategy-history h3{margin:22px 0 8px}.sh-detail{min-height:2em;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.sh-trades{max-height:420px;overflow:auto}.sh-trades th{position:sticky;top:0;background:#182438}.strategy-history table{font-variant-numeric:tabular-nums}
+.sh-color-0{color:#68b4ff}.sh-color-1{color:#47d6b3}.sh-color-2{color:#f9c876}.sh-color-3{color:#ff838a}.sh-color-4{color:#bd9af5}.sh-color-5{color:#9ed26b}.sh-color-6{color:#40d9e7}.sh-color-7{color:#ffad68}.sh-color-8{color:#e58bc7}.sh-color-9{color:#a9b4c3}.sh-color-10{color:#e2e56b}.sh-color-11{color:#8295ff}

@@ -308,6 +308,14 @@ def strategy_research():
     except (ValueError,OSError):primary=None
     return report(engine.store,primary)
 
+@app.get('/api/strategy-history',dependencies=[Depends(auth)])
+def strategy_history(days:int=7):
+    from .strategy_history import report,DAYS
+    if days not in DAYS:raise HTTPException(422,'Unsupported history range')
+    try:primary=engine.bridge.snapshot()
+    except (ValueError,OSError):primary=None
+    return report(engine.store,primary,days)
+
 @app.get('/api/ai-quality',dependencies=[Depends(auth)])
 def ai_quality_report():
     from .ai_quality import report

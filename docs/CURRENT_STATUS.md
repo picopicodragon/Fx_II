@@ -1,7 +1,7 @@
 # Fx_II 現行状態
 更新: 2026-12-07 JST。仕様原本 [SPECIFICATION.md](SPECIFICATION.md)。以下は最終報告時点でありリアルタイム監視ではない。
 ## 実装基準
-運用 branch develop/v0.4.0、稼働報告SHA 46c408a20e6f2b88bd2f5fdfe718654f048c97ce、Phase II branch develop/v0.4.0-ai-quality-phase2。CI run 47249856899 success、Python 442 passed/1 StarletteDeprecationWarning、JS14 pass、Windows focused204/full442、ユーザー報告。文書専用branch develop/v0.4.0-specification はこの実装を親とする。運用PCのHEADを変更しない。GitHub private。
+旧Phase II配備時の記録: 運用 branch develop/v0.4.0、旧SHA 46c408a20e6f2b88bd2f5fdfe718654f048c97ce、Phase II branch develop/v0.4.0-ai-quality-phase2。CI run 47249856899 success、Python 442 passed/1 StarletteDeprecationWarning、JS14 pass、Windows focused204/full442、ユーザー報告。文書専用branch develop/v0.4.0-specification はこの実装を親とする。運用PCのHEADを変更しない。GitHub private。
 ## 運用
 - 全体評価開始 2026-12-03 11:30 JST、Phase II 12-04 11:30頃。12-07 09:25:47評価完了。次回12-10 11:30基準。評価基準リセット禁止。
 - 4通貨 ready 4/4（再起動復旧時の画面）。研究ON、6books、11方式、66理論比較、primary TR20。デモ自動発注OFF、process opt-in false、追加精密レビューOFF、3,000円/月、仮想元本15万円。
@@ -18,12 +18,23 @@ Windows保護backup: LOCALAPPDATA/Fx_II/StrategyValidation/20261204_112925_6a0b1
 ## 12-07 スワップ更新後の追跡確認（09:57:27登録、操作者提示API結果）
 初回更新は期限12-09 09:47:29にもかかわらずready=false。現行manual_swap.py/demo_transport.pyの条件を確認し、日数前提を再登録。最終manual_swap_ready=true、basis=assume_daily、date=2026-12-07、expiry=2026-12-09T09:57:27.293143+09:00、swap eligible=true。1日分仮定であり公式1日分確認・実付与検証ではない。研究ON、発注OFF、opt-in false。候補48/eligible0、context26/adverse8/F closed-bar8/AI-EMA6、swap除外0。候補の最初の除外理由であり全gate集計ではない。09:25評価値は履歴として維持。
 ## 12-07 新研究要求承認
-AI方向不一致の時間軸差・転換兆候としての利用、取引機会拡大、独創的仮説を正式研究対象へ追加。G〜Lはfeature branch実装済、CI/Windows検証待ち。既存6戦略/11方式・発注OFF・予算/リスク・DB維持。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。
+AI方向不一致の時間軸差・転換兆候としての利用、取引機会拡大、独創的仮説を正式研究対象へ追加。G〜LはWindows配備済み、収益性検証中。既存6戦略/11方式・発注OFF・予算/リスク・DB維持。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。
 ## 次の行動
-12-09 09:57:27 JSTの失効前に最新公式値と付与日数を確認し更新。日数不明なら無理に1日分としない。発注OFF、研究ON、DB/評価基準維持。12-10評価を待たず承認済み新研究の安全配備を進める。その他不要な再起動を避ける。次期設計はROADMAP、未承認の提案は実装しない。[ROADMAP.md](ROADMAP.md) と [HANDOVER.md](HANDOVER.md) 参照。
+12-09 09:57:27 JSTの失効前に最新公式値と付与日数を確認し更新。日数不明なら無理に1日分としない。発注OFF、研究ON、DB/評価基準維持。承認済み新研究は12-07安全配備完了。その他不要な再起動を避ける。次期設計はROADMAP、未承認の提案は実装しない。[ROADMAP.md](ROADMAP.md) と [HANDOVER.md](HANDOVER.md) 参照。
 
 ## 12-07 早期並行研究方針
 12-10評価を待たずG〜Kの独立shadowを段階的に実装・検証する方針。既存A〜F/11決済方式、DB、評価開始時刻、発注OFF、予算・安全上限を維持。新研究は独立開始時刻と共通期間対照を記録。Lは独立検証後。必要な安全配備停止は記録し、CI・Windows検証前に稼働済みとしない。現時点は文書方針のみ、コード未変更。
 
-## 早期実装（2026-12-07、CI・Windows検証待ち）
+## 早期実装時点の記録（2026-12-07、配備前の履歴）
 G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIVERGENCE 同一60m整合・乖離縮小0.2以上、K_PROPAGATION 先行モデルまたはfund更新代理（価格反応0.25ATR以内）、L_ADAPTIVE train30/holdout20の局面別選択（不足時待機）を独立仮想bookに追加。既存6book/48候補と新6book/48候補はAPIで分離（shadow_research）。新規全bookは同一既存TR20主方式・11比較、追加PRE-BE（0.5ATRで建値）/PRE-ATR（1ATRでpeak-ATR）/PRE-50（1ATRでpeak半分保持）は別tableで将来entryのみ比較、SL/TP優先・観測quote決済。gate診断は独立評価可能な条件とfirst reasonを記録、依存数値判定は未評価を明示。共通60分反実仮想はhour単位重複除去、実観測bid/ask・追加1pip stress、欠損はmissing、取引成績とは別。CTRL_AGREE_60は方向一致の診断対照で独立bookなし。新戦略は両contextの安全性・鮮度・重大risk、swap、損失/lot/cooldown上限を維持し、方向一致を戦略別に変更。H1 ATRの半分をstress幅仮説とし予測値とは区別、risk枠の20%を費用予約、負swap1日と追加1pipを合算確認、正swapを期待値に加えない。予測元時刻の期限で決済。Kはニュース配信時刻ではなくAI更新代理、因果未証明。Lは未成熟なら選択なし、固定最初30件と共通時刻cutoff後20件、固定TP試行のcost後Rを比較、train winnerをholdoutで反証しrunner-upへ後付け変更しない。API追加なし、MT4/発注経路変更なし。既存DB履歴は維持、追加tableのみ。UIに独立研究と薄灰entry枠。運用反映はCIとWindows安全配備後。閾値は固定探索仮説で収益性未証明。
+
+配備前の実装候補記録（履歴）: develop/v0.4.0-disagreement-research @ 69dcf8ccc565c8565e48c94765752165a436d35b。CI run 47730106022 success（Python451 pass、JS14 pass、PowerShell parser成功、既知StarletteDeprecationWarning 1件）。運用版は46c408aのまま、Windows配備・実測確認待ち。文書branchはコードを変更しない。最新CIと運用SHAを実作業時に照合する。
+
+## 2026-12-07 Windows安全配備完了（最新状態）
+ユーザー提示のWindows実行ログ: ALL RESEARCH DEPLOYMENT PASS。運用 develop/v0.4.0 @ 69dcf8ccc565c8565e48c94765752165a436d35b、GitHub branch HEADも照合済み。旧46c408aからfast-forward。Windows重点213 pass (12.10s)、全451 pass (33.13s)、JS14 pass/0 fail、既知StarletteDeprecationWarning各1件。4/4 ready、Executor接続true、実注文0、demo execution/process opt-in/research execution=false、研究ON、A〜F 6book/48候補、G〜L 6book/48候補、11+3決済比較、shadow errors 0、AI policy ai_quality_phase2_v1。既存仮想保有1→1、実broker positions 4ペアFLAT（配備前）、position-safe PASS。DB backup: LOCALAPPDATA/Fx_II/StrategyValidation/20261207_105426_bf7b2830/production_backup、同階層position_before.json。10:54:26 JSTはbackup/validationディレクトリ識別時刻であり正確な新cohort開始・停止時間ではない。次回DBのbook.started、cycle/quote timestampで確定。未追跡2ファイルは維持。新book各150000円、決済/保有0。旧A6決済 -1085.9148円、D2決済 +721円/保有1（為替損益、費用込みとは別）。新48候補すべて除外: fundamental context10、technical context10、forecast direction/confidence9、adaptive8、cross-horizon4、combined risk2、server provenance2、origin alignment2、fund-first transition1。first reasonのみで全gate頻度ではない。Lのtrend/range_or_transition各G〜K標本0、選択なし。配備成功は研究収益性の証明ではない。server provenance欠損の原因、複合risk除外の詳細、反実仮想の成熟、UI実描画、実際の新規entry/exitは未確認。swap ready=true、失効12/09 09:57:27.293143 JST、公式最新値・日数前提を失効前に確認更新。12/03 11:30の全体基準と12/04 Phase II基準を維持、G〜Lは独立cohort、次回12/10 11:30 JST評価。発注OFF、研究ON、不要な再起動なし。次回評価で新table disagreement_events/disagreement_pre_exits とshadow_researchを含める。文書専用branchの更新にWindows再配備不要。
+
+### 2026-12-07 UI-001 実描画確認
+ユーザー提示のWindowsブラウザ画面（AUDUSD、H1、表示100本）でSELLエントリー▼の明るい灰色枠を目視確認。運用SHA 69dcf8ccc565c8565e48c94765752165a436d35b の fxii/static/research.js はBUY/SELL共通のentry描画で strokeStyle='#D1D5DB'、lineWidth=1、strokeTextを使用し、close ×を対象外とする。AUDUSD H1 SELL実描画PASS。BUYおよび他3ペアの個別画面は未提示であり、全組合せの実描画確認とはしない。追加コード変更・Windows再配備不要。前回文書更新 b42c12975150d823e54146020381693393ab1175 のCI run47732505401 successを確認。
+
+## 2026-12-07 戦略履歴推移 UI（実装候補・配備前）
+資産・損益の直後に戦略履歴推移タブ。A〜Lの主仮想取引のみ、口座/server厳密分離、認証GET /api/strategy-history?days=1|7|30|90|0。既存strategy_books/trades/evaluationsをquery_onlyの一貫read transactionで集計し、DB schema/書込/売買条件/EA/API呼出予算は変更なし。累積為替損益・仮定Swap合計切替、元本比収益率、決済件数、為替勝率、確定損益DDを実時間階段線で表示。期間開始前の累積を維持し、book開始前は空白、決済0の勝率null。日別候補成立時間は保存済みhourの1件以上適合、観測時間と部分評価を別記、未観測日空白、JST。表示戦略選択、A〜F/G〜L、カーソル、全戦略一覧、最新100主取引（期間内建て/決済または保有中）を表示。比較決済試行・反実仮想・実MT4損益は除外。観測最大DDは既存book値、確定DDと区別。過去含み損益は保存されておらず復元しない。表示中のみ60秒更新。現行運用69dcf8cを維持し、CI成功後PositionSafe配備。既存研究開始日をリセットしない。

@@ -79,7 +79,7 @@ test('cursor shows per-series values and preserves actual timestamp',()=>{
 test('asset groups contain exactly five account and three pair charts, all with cursors',()=>{
  const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
  const account=html.split('id="accountAssetGroup"')[1].split('id="pairAssetGroup"')[0];
- const pair=html.split('id="pairAssetGroup"')[1].split('data-page="history"')[0];
+ const pair=html.split('id="pairAssetGroup"')[1].split('data-page="strategy-history"')[0];
  const ids=s=>[...s.matchAll(/<canvas id="([^"]+)"/g)].map(x=>x[1]);
  assert.deepEqual(ids(account),['equitychart','totalpnlchart','totalrealizedchart','totallotchart','budgetchart']);
  assert.deepEqual(ids(pair),['pnlchart','realizedchart','lotchart']);
@@ -123,4 +123,21 @@ test('trade history tab and two independent tables, pair cards persist',()=>{
  assert.equal(h.tradeDuration(0,90061),'1日 1時間 1分');
  assert.match(h.tradeBrokerTime(100,null),/srv$/);
  assert.match(h.tradeBrokerTime(100,0),/JST推定$/);
+});
+
+test('strategy history tab follows assets and charts use actual step values',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
+ assert.match(html,/data-tab="assets"[^>]*>資産・損益<\/button><button data-tab="strategy-history"/);
+ for(const id of ['pnl','return','count','win','dd','activity'])assert.ok(html.includes('id="sh-'+id+'"')&&html.includes('id="sh-'+id+'CursorLabel"'));
+ sandbox.window={addEventListener(){}};
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/strategy-history.js'),'utf8')+'\nthis.sh={shAt,shSeries,shDay,SH_IDS};',sandbox);
+ const sh=sandbox.sh;
+ assert.equal(sh.SH_IDS.length,12);
+ const p=[{at:10,value:0},{at:20,value:5},{at:20,value:6},{at:30,value:6}];
+ assert.equal(sh.shAt(p,9),null);assert.equal(sh.shAt(p,20).value,6);assert.equal(sh.shAt(p,29).value,6);
+ const d={from:0,books:[{strategy:'G_FUND',status:'ok',points:[{at:10,price_pnl:5,hypothetical_net:7}],activity:[]},{strategy:'H_TECH',status:'not_started',points:[]}]};
+ assert.equal(sh.shSeries(d,['G_FUND','H_TECH'],'pnl','hypothetical_net')[0].points[0].value,7);
+ assert.equal(sh.shSeries(d,['H_TECH'],'pnl','price_pnl').length,0);
+ assert.equal(sh.shSeries(d,['G_FUND'],'activity','price_pnl')[0].points.length,0);
+ assert.equal(sh.shDay('2026-12-07'),Date.UTC(2026,11,6,15)/1000);
 });

@@ -30,6 +30,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'JavaScript syntax failure' }
           node --check fxii/static/research.js
           if ($LASTEXITCODE -ne 0) { throw 'Research JavaScript syntax failure' }
+          node --check fxii/static/strategy-history.js
+          if ($LASTEXITCODE -ne 0) { throw 'Strategy history JavaScript syntax failure' }
           node --test tests/test_chart_ui.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Chart interaction tests failed' }
       - name: Test
