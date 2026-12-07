@@ -1,5 +1,5 @@
 # Fx_II 仕様詳細
-版: 1.4（戦略名ロールオーバー説明・配備前） / 策定日: 2026-12-04 JST / 更新: 2026-12-07 JST / 対応実装: dc6ba02b7b73daed8bf1165ab0e7b3648f87fcf1
+版: 1.4.1（戦略名ロールオーバー説明配備確認・開発手順追記） / 策定日: 2026-12-04 JST / 更新: 2026-12-07 JST / 対応実装: 3eb41485755e07ac9727a0fd4e4289e1fa03be03
 本書は恒久仕様と研究開発方針の原本。稼働状態は [CURRENT_STATUS.md](CURRENT_STATUS.md)、予定は [ROADMAP.md](ROADMAP.md)、評価は [VALIDATION_HISTORY.md](VALIDATION_HISTORY.md)、変更は [CHANGELOG.md](CHANGELOG.md)、引継ぎは [HANDOVER.md](HANDOVER.md) と [NEW_CHAT_HANDOVER.md](NEW_CHAT_HANDOVER.md)。過去の設計文書は履歴として残す。旧READMEの初期USDJPY専用・固定時刻等の説明を現行4通貨スケジューラにそのまま適用しない。
 
 ## 01 開発理念
@@ -50,6 +50,7 @@ SQLite fxii.sqlite3。store.py DDL/migrationが正確なschema原本。pair_samp
 ## 20 開発・文書管理規則（必須）
 **仕様変更が発生した場合は都度仕様書を更新する。実装のみ変更して文書を旧状態に残すことは禁止。** 仕様・実装・運用・評価状態を区別し、承認された要求をROADMAP、恒久仕様を本書、検証結果をVALIDATION_HISTORY、稼働状態をCURRENT_STATUS、変更理由・対象commit・試験結果をCHANGELOG、最新引継ぎをHANDOVERへ反映する。関連する既存詳細文書も更新。仕様変更と実装を同一変更単位でレビューし、文書だけ先行する場合は「予定/未実装」と明記。時刻・branch・SHA・根拠・未解決を残す。全ての変更で文書影響有無を確認し、影響なしならその理由を記録。文書とコードが矛盾する場合は安全側の実装を維持して差異を明示し是正、目標を実装事実にすり替えない。
 作業はGitHub private、現行HEAD確認→feature branch→実装/テスト/文書→CI→Windows隔離試験→position-safe deploy。既存CI Windows Python3.12、PowerShell parser、node --check、node --test、pytest。CI緑はWindows MT4実動作や収益性の証明ではない。Windows操作は原則一括PowerShell、手動修正不要、必要な安全承認・MT4操作のみ例外。着手した実装は中断せず可能な範囲で検証まで、Windows実行は操作者に委ねる。失敗を隠さず実行ログを確認。未追跡ファイルを勝手に削除/commitしない。動作中の評価期間は不要な再起動・改修を避ける。旧ブランチ前提のdeploy scriptを無条件再利用せずallowlist/HEAD/差分を確認。文書専用branchは実装deployを要求しない。
+2026-12-07追加開発手順: 承認済み作業は調査・設計・実装・テスト・CI失敗の原因調査/修正/再検証・関連文書更新まで、実行可能な範囲を連続して進め、途中報告やCI待ちだけを理由に中断しない。操作者への作業依頼はWindows側で必要な実行・実機確認・安全承認・MT4操作を原則とし、PowerShellは事前条件確認、必要処理、事後検証、結果出力を可能な限り一括化する。権限不足・安全上の停止条件・外部依存等の真の阻害要因は明示し、無断で回避しない。仕様変更時は関連仕様・ソース・テスト・状態・計画・変更/検証履歴・引継ぎを同一変更単位で更新する。新規の未承認実装や運用変更を自動開始する指示ではない。
 ## 21 実装と検証状態
 [CURRENT_STATUS.md](CURRENT_STATUS.md) 参照。Phase II実装済み、精度の向上は未証明。仮想研究とbroker実注文を区別。
 ## 22 改修予定
@@ -92,3 +93,7 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 戦略履歴推移の上部凡例と戦略別成績一覧のA～L名称に、非モーダルのツールチップを追加。マウスを重ねると名称・簡潔な研究仮説・共通注意を表示し、離れると閉じる。Tabフォーカス・Escape・タッチ時の名称タップにも対応。グラフ表示は独立したチェック欄で切替。説明は現行strategy_research/disagreement_research/rollover_strategy/pullback_strategyの実装に基づく。G/Hは方向一致不要でも両AI安全性を確認、LはG～Kの相場状態別学習30件・独立検証20件の条件を満たすまで待機。静的HTML/CSS/JSのみの機能差分、売買・DB・API・AI費用は変更なし。FastAPIのFileResponse/StaticFilesによる配信のため、CI確認後に静的ファイル差分のみfast-forwardしブラウザ強制再読込、Fx_II/MT4再起動不要。Windows実描画未確認。
 
 戦略名ロールオーバー説明 最終配備候補: develop/v0.4.0-strategy-help @ 3eb41485755e07ac9727a0fd4e4289e1fa03be03。CI run47738420781/job146363786733 success: Python454 pass、JS16 pass、PowerShell構文成功、既知警告1件。中間CIの既存macro時刻依存試験1件失敗をfixture時刻固定で解消（原因は時刻境界依存の疑い、製品コード変更なし）。運用dc6ba02維持、Windows静的ファイル反映・ブラウザ実描画待ち。変更対象はstatic3、tests2、docs8のみ。再起動不要。
+
+## 2026-12-07 12:50–12:52 JST 戦略名ロールオーバー説明（Windows配備・凡例実描画確認済み）
+上記配備前記録を更新する。運用 develop/v0.4.0 @ 3eb41485755e07ac9727a0fd4e4289e1fa03be03。ユーザー提示PowerShellログ STRATEGY HOVER HELP DEPLOYMENT PASS: dc6ba02からfast-forward、差分static3/tests2/docs8のみ、隔離worktreeでNode 16/16 pass、live UI verification成功、GitHub push成功。GitHub運用HEADを直接照合済み。CI run47738420781成功（Python454、JS16、PowerShell構文。別のpush run47745081750もcompleted/successを確認）。Windows側で今回のPython全体試験を再実行した証拠はない。再起動なし、研究継続、MT4発注無効は操作者ログによる。
+ユーザー提示12枚のChrome実画面（取得時刻12:50–12:52 JST）で上部凡例A〜L全12名称の個別説明・色・共通注意・画面内表示を確認。4ペア価格更新、12/12戦略、7日グラフの表示を確認。戦略別成績一覧でのhover、Tab/Escape/タッチ、他の画面サイズ、全操作の実機検証は未報告（凡例・一覧の自動テストは成功）。右端日時ラベル欠けと整数目盛は既知の別改善候補。UIの確認は収益性の検証ではない。G〜Lは独立shadowで評価継続。既存の研究ON/デモ発注OFF/実口座禁止/予算3000円/追加精密レビューOFFを維持する方針に変更なし。今回の文書更新では運用コード、DB、設定、評価基準を変更しない。
