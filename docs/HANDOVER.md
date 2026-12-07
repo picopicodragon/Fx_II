@@ -3,9 +3,9 @@
 ## 必読順
 SPECIFICATION → CURRENT_STATUS → ROADMAP → VALIDATION_HISTORY → CHANGELOG → 本書。詳細は既存 docs/ai-quality-phase2.md, strategy-research.md, chart-timeline.md, notification-policy.md, official-swap-audit.md, v0.4.0.md。最新版のコード/テストを照合する。旧READMEの固定時刻等は歴史的記述。
 ## 運用版と現在地
-運用 branch develop/v0.4.0、基準 46c408a20e6f2b88bd2f5fdfe718654f048c97ce、文書 branch develop/v0.4.0-specification（初版は運用版に未merge）。Phase II実装、6戦略/11方式、研究ON、発注OFF、budget3000/premiumOFF、4通貨接続とExecutor1.020接続正常を復旧ログで確認。Windows Update後は追加コマンド不要。実口座禁止。12/07 09:25:47評価完了、元の12/03 11:30、Phase II12/04 11:30頃を維持。次回12/10 11:30基準。手入力swap期限切れ、公式値確認更新を最優先。統合0/68、A累積-1085.9148円、D+721円/open1。詳細CURRENT_STATUS/VALIDATION_HISTORY。
+運用 branch develop/v0.4.0、基準 46c408a20e6f2b88bd2f5fdfe718654f048c97ce、文書 branch develop/v0.4.0-specification（初版は運用版に未merge）。Phase II実装、6戦略/11方式、研究ON、発注OFF、budget3000/premiumOFF、4通貨接続とExecutor1.020接続正常を復旧ログで確認。Windows Update後は追加コマンド不要。実口座禁止。12/07 09:25:47評価完了、元の12/03 11:30、Phase II12/04 11:30頃を維持。次回12/10 11:30基準。手入力swapは12/07再登録でready/eligible=true、assume_daily（1日分仮定）、期限12/09 09:57:27 JST。候補0/48、swap除外0、context26/adverse8/F evidence8/AI-EMA6。実付与未検証。統合0/68、A累積-1085.9148円、D+721円/open1。詳細CURRENT_STATUS/VALIDATION_HISTORY。
 ## 次の作業
-1. swap最新公式値を確認更新し、Windowsの稼働HEAD・各GET API・時刻・DBを読み取り確認。次回も旧/新phaseを分けた期間評価を実行。正確なcutoff、active hours、欠損、標本数、費用、仮想/実取引を別表示。新AIの全更新/校正/統合eligibleの有無を確認。生ログ・秘密は共有しない。
+1. 12/09 09:57:27 JSTの失効前にswap最新公式値・日数前提を確認更新し、Windowsの稼働HEAD・各GET API・時刻・DBを読み取り確認。次回も旧/新phaseを分けた期間評価を実行。正確なcutoff、active hours、欠損、標本数、費用、仮想/実取引を別表示。新AIの全更新/校正/統合eligibleの有無を確認。生ログ・秘密は共有しない。
 2. 収益目標10,000%必達開発目標、100,000%上位に対する乖離と改善仮説。現段階で実現性未証明。次の改修判断は評価後。
 3. UI-001 entry三角形の薄灰枠を次回改修で実施。仕様の変更があれば関連文書を必ず同じ変更単位で更新。
 4. 文書branchを次の実装feature branchへ安全に取り込む。稼働branchの差分を確認し、文書だけのために本番pull/restartしない。最新実装から作業すること。branch/commit/CI/ローカルの整合性を検証。

@@ -17,3 +17,6 @@
 
 ## 2026-12-07
 文書専用branchに93.93h経過評価、最新状態、次期研究提案、引継ぎを追記。運用コード・恒久仕様・DB・設定変更なし。仕様変更なしのためSPECIFICATION本文は維持。根拠はVALIDATION_HISTORY。文書CIは当該commitのActionsで確認。
+
+### 2026-12-07 スワップ復旧追記
+操作者報告の再診断を状態・評価履歴・引継ぎ・計画に反映。期限12-09 09:57:27 JST、assume_daily、ready/eligible true、swap除外0。仕様・運用コード・DB変更なし。通知/UI改善は提案のみ。

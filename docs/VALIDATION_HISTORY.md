@@ -23,3 +23,6 @@ position-safe deployment前後4通貨flat、executor true、orders0、unresolved
 全期間hourly候補2160、eligible2、除外2158: context1307、adverse335、AI/EMA313、swap70、その他133。Phase II近似1008中eligible2。現在48候補eligible0、swap40/F closed-bar8。swap gateは全戦略evaluateに存在、Fの先行gateで8件は別理由。実デモ新規発注0、AUDUSD決済+840円は期間全体内・Phase II前（raw timestamp境界bufferで重複表示されるため二重計上禁止）。残高/equity5000597、開始equity4999992から+605円、前回cutoff以降変化なし。
 API期間250完成、tech202/116.202492円、fund48/46.30446円、合計162.506952円。Phase II近似134完成/110.64492円。月累積361.72272円、残2638.27728円、API72h暦線形推計1160.11円。市場稼働時間を22×24hに換算した参考値全期間1882円/Phase II2676円（休場中fund費用も含み過大推計の可能性、請求額でない）。週末込み推計だけで余裕判断しない。
 開発目標101倍、252日仮定日利1.84827%、月利46.90169%。現行データで実現可能性未証明。Aの負期待値、候補頻度、統合時刻、目標前利益保護、swap gateが研究課題。日次幾何収益/回復/破綻推計は十分な連続評価損益・標本なし、算定しない。安全制約を変更しない。原始JSONはPC側に保管、文書のみ更新。次回12-10 11:30を基準、swap更新は先行。追加研究設計は提案、未承認・未実装。
+
+### 12-07 スワップ復旧追跡
+操作者提供の読み取りAPI結果。初回登録はexpiry=12-09 09:47:29 JST、ready=false。コード上、有効な登録と日数basisの適格性は別。再登録後 ready=true、basis=assume_daily、date=2026-12-07、expiry=2026-12-09T09:57:27.293143+09:00、eligible=true。研究ON、発注/opt-in false。候補48中成立0、context26/adverse8/F closed-bar8/AI-EMA6、swap理由0（先の40件から解消）。他gateの緩和なし。実付与・入力値の公式値との一致は独立確認していない。次回失効前更新、12-10評価継続。原始評価のcutoff/成績は変更しない。
