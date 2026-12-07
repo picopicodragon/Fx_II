@@ -2,7 +2,7 @@
 更新: 2026-12-07 JST。状態: 予定/調査/実装済・検証待ち/検証済を区別。収益目標10,000%必達開発目標、100,000%上位（保証ではない）。
 | ID | 優先度 | 状態 | 要求・受入条件 |
 |---|---|---|---|
-| UI-001 | 次回改修 | 実装済・Windows描画確認待ち | 全4ペアローソク足のentry三角形BUY/SELLに明るいグレー細枠。#D1D5DB、1–1.2pxは提案値、既存色・サイズ・位置維持、exit等の非対象・売買ロジック不変。実描画とNode試験で確認。 |
+| UI-001 | 次回改修 | 配備済・AUDUSD H1 SELL実描画PASS | 全4ペアローソク足のentry三角形BUY/SELLに明るいグレー細枠。#D1D5DB、1–1.2pxは提案値、既存色・サイズ・位置維持、exit等の非対象・売買ロジック不変。実描画とNode試験で確認。 |
 | VAL-001 | 最優先 | 12-07評価完了・継続 | 12/7 09:00以降、旧/新AI・risk・exit cohort別、休場/計画停止別の総合評価。direction/損益/コスト/候補理由/データ鮮度/復旧/全AI更新を確認。 |
 | VAL-002 | 高 | 予定 | 日次幾何収益、期待値、PF、DD、回復期間、取引コスト・破綻推計（十分な標本・仮定明示）、目標との乖離、容量・証拠金制約、見送りの反実仮想（未来情報禁止）。 |
 | AI-001 | 高 | 全4更新確認・精度未証明 | Phase II全4ペアtech/fund更新、horizon品質、riskコード、paired/calibration、currency vote検証。精度改善を断定しない。 |
@@ -41,3 +41,6 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 
 ## 2026-12-07 Windows安全配備完了（最新状態）
 ユーザー提示のWindows実行ログ: ALL RESEARCH DEPLOYMENT PASS。運用 develop/v0.4.0 @ 69dcf8ccc565c8565e48c94765752165a436d35b、GitHub branch HEADも照合済み。旧46c408aからfast-forward。Windows重点213 pass (12.10s)、全451 pass (33.13s)、JS14 pass/0 fail、既知StarletteDeprecationWarning各1件。4/4 ready、Executor接続true、実注文0、demo execution/process opt-in/research execution=false、研究ON、A〜F 6book/48候補、G〜L 6book/48候補、11+3決済比較、shadow errors 0、AI policy ai_quality_phase2_v1。既存仮想保有1→1、実broker positions 4ペアFLAT（配備前）、position-safe PASS。DB backup: LOCALAPPDATA/Fx_II/StrategyValidation/20261207_105426_bf7b2830/production_backup、同階層position_before.json。10:54:26 JSTはbackup/validationディレクトリ識別時刻であり正確な新cohort開始・停止時間ではない。次回DBのbook.started、cycle/quote timestampで確定。未追跡2ファイルは維持。新book各150000円、決済/保有0。旧A6決済 -1085.9148円、D2決済 +721円/保有1（為替損益、費用込みとは別）。新48候補すべて除外: fundamental context10、technical context10、forecast direction/confidence9、adaptive8、cross-horizon4、combined risk2、server provenance2、origin alignment2、fund-first transition1。first reasonのみで全gate頻度ではない。Lのtrend/range_or_transition各G〜K標本0、選択なし。配備成功は研究収益性の証明ではない。server provenance欠損の原因、複合risk除外の詳細、反実仮想の成熟、UI実描画、実際の新規entry/exitは未確認。swap ready=true、失効12/09 09:57:27.293143 JST、公式最新値・日数前提を失効前に確認更新。12/03 11:30の全体基準と12/04 Phase II基準を維持、G〜Lは独立cohort、次回12/10 11:30 JST評価。発注OFF、研究ON、不要な再起動なし。次回評価で新table disagreement_events/disagreement_pre_exits とshadow_researchを含める。文書専用branchの更新にWindows再配備不要。
+
+### 2026-12-07 UI-001 実描画確認
+ユーザー提示のWindowsブラウザ画面（AUDUSD、H1、表示100本）でSELLエントリー▼の明るい灰色枠を目視確認。運用SHA 69dcf8ccc565c8565e48c94765752165a436d35b の fxii/static/research.js はBUY/SELL共通のentry描画で strokeStyle='#D1D5DB'、lineWidth=1、strokeTextを使用し、close ×を対象外とする。AUDUSD H1 SELL実描画PASS。BUYおよび他3ペアの個別画面は未提示であり、全組合せの実描画確認とはしない。追加コード変更・Windows再配備不要。前回文書更新 b42c12975150d823e54146020381693393ab1175 のCI run47732505401 successを確認。
