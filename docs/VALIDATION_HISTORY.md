@@ -71,3 +71,7 @@ CI run47737889946: Python454/454、JS16/16成功。run47737959921: JS16/16成功
 CFTC本番APIでJPY・AUD・MXN各6週を取得。CME公式PDFの自動取得は検証環境でHTTP 403。確報形式・ローカルCSV・基準時刻・欠測・方向反転を回帰試験。Windows実機は未検証。 [仕様詳細](SPECIFICATION.md)
 
 実装 b6b638e28e94a1615beaa74908ba4450fe2a356e。ローカル全460件・JS16件成功。Chromiumで期限切れ、欠測、COTによる新規見送り表示を固定データで検証。Windows CI [run 47752594955](https://github.com/picopicodragon/Fx_II/actions/runs/47752594955) 成功。操作者Windowsでの配備・実口座接続下の表示確認は未実施。
+
+## 2026-12-07　出来高のチャート表示
+
+ティックの0回・欠測、通貨ペアの脚選択、COT負値、期限切れ、チャート順をJS回帰試験に追加。
