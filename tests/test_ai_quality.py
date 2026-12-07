@@ -94,12 +94,20 @@ def test_review_does_not_call_for_missing_data(system,monkeypatch):
 
 def test_local_macro_import_requires_permission(system,tmp_path,monkeypatch):
     from datetime import datetime,timezone
+    import os
     store,b,_=system;now=time.time()
     f=tmp_path/'macro.json';f.write_text(json.dumps([dict(currency='USD',indicator='CPI',release_utc=datetime.fromtimestamp(now-60,timezone.utc).isoformat(),consensus=None,actual=3.2,previous=None,unit='pct',source='permitted',permission_confirmed=True)]))
+    # Keep the file timestamp and injected observation clock on the same basis.
+    # Windows filesystem timestamp precision can otherwise make a just-written file appear future-dated.
+    os.utime(f,(now-30,now-30))
     monkeypatch.setenv('FXII_MACRO_FILE',str(f));monkeypatch.delenv('FXII_MACRO_PERMISSION',raising=False)
-    assert q.ingest_macro_local(store)['status']=='disabled'
+    assert q.ingest_macro_local(store,now=now)['status']=='disabled'
     monkeypatch.setenv('FXII_MACRO_PERMISSION','1')
-    assert q.ingest_macro_local(store)['accepted']==1
+    assert q.ingest_macro_local(store,now=now)['accepted']==1
+    os.utime(f,(now+30,now+30))
+    assert q.ingest_macro_local(store,now=now)['status']=='invalid_or_unavailable'
+    os.utime(f,(now-86430,now-86430))
+    assert q.ingest_macro_local(store,now=now)['status']=='invalid_or_unavailable'
 
 def test_approved_review_model_and_cost(system):
     store,b,_=system;s=b.snapshot()
