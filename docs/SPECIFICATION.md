@@ -1,5 +1,5 @@
 # Fx_II 仕様詳細
-版: 1.3（戦略履歴推移・配備確認済み） / 策定日: 2026-12-04 JST / 更新: 2026-12-07 JST / 対応実装: dc6ba02b7b73daed8bf1165ab0e7b3648f87fcf1
+版: 1.4（戦略名ロールオーバー説明・配備前） / 策定日: 2026-12-04 JST / 更新: 2026-12-07 JST / 対応実装: dc6ba02b7b73daed8bf1165ab0e7b3648f87fcf1
 本書は恒久仕様と研究開発方針の原本。稼働状態は [CURRENT_STATUS.md](CURRENT_STATUS.md)、予定は [ROADMAP.md](ROADMAP.md)、評価は [VALIDATION_HISTORY.md](VALIDATION_HISTORY.md)、変更は [CHANGELOG.md](CHANGELOG.md)、引継ぎは [HANDOVER.md](HANDOVER.md) と [NEW_CHAT_HANDOVER.md](NEW_CHAT_HANDOVER.md)。過去の設計文書は履歴として残す。旧READMEの初期USDJPY専用・固定時刻等の説明を現行4通貨スケジューラにそのまま適用しない。
 
 ## 01 開発理念
@@ -87,3 +87,8 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 配備後の全期間API: 各元本150000円、A closed6/open0/為替損益-1085.91円/収益率-0.7239%/8点、D closed2/open1/+721円/+0.4807%/4点、G closed0/open1/0円/2点、その他9 book closed0/open0/0円/2点。計8決済/2保有（独立仮想bookであり実MT4ではない）。Gの初回仮想建玉は画面上AUDJPY SELL 0.02 Lot。新G〜Lの決済標本0、優位性未評価。候補成立時間は保存済み時間別評価であり全entryイベント数とは異なる。
 ユーザー提示3画面で資産・損益直後のタブ、6グラフ、12戦略選択欄、戦略別一覧、取引一覧、カーソル位置詳細行、未開始期間空白と未決済勝率未評価を目視。期間切替のAPIは全5種確認、ブラウザで全5種切替/個別選択/60秒更新/カーソル近傍ラベルの実操作は未確認。画面右端日時ラベルが一部切れて見えるため次回UI改修候補（未実装）。件数/時間軸の小数目盛も整数化候補。重複ゼロ線は戦略選択で識別可能。含み損益の過去連続時系列は今回の対象外。
 画面口座残高5000597円、含み0円、API使用額370.99円（表示値、予約等の内訳未確認）。12/03 11:30全体基準、12/04 Phase II基準、12/07 G〜L独立cohortを維持。12/09 09:57:27 JST swap期限前に更新、12/10 11:30次回評価。研究継続、実発注OFF、追加再起動不要。今回の追記は文書のみ。
+
+## 2026-12-07 戦略名ロールオーバー説明（配備前）
+戦略履歴推移の上部凡例と戦略別成績一覧のA～L名称に、非モーダルのツールチップを追加。マウスを重ねると名称・簡潔な研究仮説・共通注意を表示し、離れると閉じる。Tabフォーカス・Escape・タッチ時の名称タップにも対応。グラフ表示は独立したチェック欄で切替。説明は現行strategy_research/disagreement_research/rollover_strategy/pullback_strategyの実装に基づく。G/Hは方向一致不要でも両AI安全性を確認、LはG～Kの相場状態別学習30件・独立検証20件の条件を満たすまで待機。静的HTML/CSS/JSのみの機能差分、売買・DB・API・AI費用は変更なし。FastAPIのFileResponse/StaticFilesによる配信のため、CI確認後に静的ファイル差分のみfast-forwardしブラウザ強制再読込、Fx_II/MT4再起動不要。Windows実描画未確認。
+
+戦略名説明の配備候補: develop/v0.4.0-strategy-help @ 1da5c99664587b98df1c6c8c39359b00c143f488 / CI run47737959921（登録時点実行中）。運用dc6ba02のまま。Windowsは静的ファイルのみ安全反映、再起動不要。実描画未確認。
