@@ -139,5 +139,7 @@ test('strategy history tab follows assets and charts use actual step values',()=
  assert.equal(sh.shSeries(d,['G_FUND','H_TECH'],'pnl','hypothetical_net')[0].points[0].value,7);
  assert.equal(sh.shSeries(d,['H_TECH'],'pnl','price_pnl').length,0);
  assert.equal(sh.shSeries(d,['G_FUND'],'activity','price_pnl')[0].points.length,0);
+ d.books[0].activity=[{date:'2026-12-07',last_at:12345,eligible_hours:0,observed_hours:1,partial_hours:0}];
+ assert.equal(sh.shSeries(d,['G_FUND'],'activity','price_pnl')[0].points[0].at,12345);
  assert.equal(sh.shDay('2026-12-07'),Date.UTC(2026,11,6,15)/1000);
 });

@@ -17,19 +17,19 @@ function shSeries(data,selected,metric,basis){
  const key=metric==='pnl'?basis:SH_METRICS[metric].key;
  return (data?.books||[]).filter(b=>selected.includes(b.strategy)&&b.status==='ok').map(b=>{
   const i=SH_IDS.indexOf(b.strategy);
-  return {strategy:b.strategy,i,points:metric==='activity'?b.activity.map(d=>({at:Math.max(data.from,shDay(d.date)),value:d.eligible_hours,observed:d.observed_hours,partial:d.partial_hours,date:d.date})):b.points.map(p=>({at:p.at,value:p[key]}))};
+  return {strategy:b.strategy,i,points:metric==='activity'?b.activity.map(d=>({at:d.last_at,value:d.eligible_hours,observed:d.observed_hours,partial:d.partial_hours,date:d.date})):b.points.map(p=>({at:p.at,value:p[key]}))};
  });
 }
 function shDraw(metric){
  const id='sh-'+metric,c=el(id),ctx=c.getContext('2d'),w=c.width,h=c.height,left=100,right=w-22,top=16,bottom=h-35;
- ctx.clearRect(0,0,w,h);ctx.fillStyle='#10192a';ctx.fillRect(0,0,w,h);
+ ctx.clearRect(0,0,w,h);ctx.textAlign='left';ctx.fillStyle='#10192a';ctx.fillRect(0,0,w,h);
  el(id+'CursorLabel').hidden=true;shGeometry.delete(metric);
  el(id+'-detail').textContent='カーソル位置の値を表示します。';
  const d=shData,series=shSeries(d,shSelected(),metric,el('shBasis').value),unit=SH_METRICS[metric].unit;
  if(!d?.account_ready||!series.length){ctx.fillStyle='#a9b4c3';ctx.font='14px sans-serif';ctx.fillText('表示対象の履歴なし',left,top+22);return}
  const from=d.from,to=Math.max(from+1,d.as_of),values=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite);
  if(!values.length){ctx.fillStyle='#a9b4c3';ctx.font='14px sans-serif';ctx.fillText('観測・決済データなし',left,top+22);return}
- let lo=Math.min(0,...values),hi=Math.max(0,...values);
+ let lo=0,hi=0;for(const v of values){lo=Math.min(lo,v);hi=Math.max(hi,v)}
  if(metric==='win')hi=100;
  if(hi===lo){hi=lo+1;if(metric==='pnl')lo=-1}
  const x=t=>left+(t-from)/(to-from)*(right-left),y=v=>bottom-(v-lo)/(hi-lo)*(bottom-top);
@@ -40,7 +40,7 @@ function shDraw(metric){
   ctx.strokeStyle=SH_COLORS[s.i];ctx.fillStyle=SH_COLORS[s.i];ctx.lineWidth=2;ctx.setLineDash(s.i>=6?[7,4]:[]);
   if(metric==='activity'){
    // Plot observed days only; no interpolation across missing days.
-   for(const p of s.points){ctx.beginPath();ctx.arc(x(p.at),y(p.value),3,0,2*Math.PI);ctx.fill()}
+   let prev=null;for(const p of s.points){if(prev&&shDay(p.date)-shDay(prev.date)===86400){ctx.beginPath();ctx.moveTo(x(prev.at),y(prev.value));ctx.lineTo(x(p.at),y(p.value));ctx.stroke()}ctx.beginPath();ctx.arc(x(p.at),y(p.value),3,0,2*Math.PI);ctx.fill();prev=p}
   }else{
    let prev=null;ctx.beginPath();
    for(const p of s.points){if(!Number.isFinite(p.value)){prev=null;continue}if(prev){ctx.lineTo(x(p.at),y(prev.value));ctx.lineTo(x(p.at),y(p.value))}else ctx.moveTo(x(p.at),y(p.value));prev=p}

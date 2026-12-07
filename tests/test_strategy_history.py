@@ -32,6 +32,8 @@ def test_history_scope_baseline_no_fake_start_or_trials(system):
     assert g['points'][0]['at']==now-1000 and g['summary']['win_rate'] is None
     assert d['books'][1]['status']=='not_started' and d['books'][1]['points']==[]
     assert a['activity'][0]['eligible_hours']==1 and g['activity'][0]['eligible_hours']==0
+    assert g['activity'][0]['last_at']==now-10
+    assert report(store,q,7,now)['from']==now-200000
     assert g['activity'][0]['observed_hours']==1 and d['recent_trade_count']==2
     assert report(store,dict(q,account=999),0,now)['books'][0]['summary']['price_pnl']==99999
     assert not report(store,dict(q,age_seconds=36),1,now)['account_ready']

@@ -57,7 +57,8 @@ def report(store,primary,days=7,now=None):
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         books={r['strategy']:dict(r) for r in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=?',key) if r['strategy'] in STRATEGIES}
-        start=now-days*86400 if days else min((b['started'] for b in books.values() if finite(b['started']) and b['started']<=now),default=now)
+        earliest=min((b['started'] for b in books.values() if finite(b['started']) and b['started']<=now),default=now)
+        start=max(earliest,now-days*86400) if days else earliest
         out['from']=start
         trades=defaultdict(list)
         for r in db.execute("""SELECT id,strategy,symbol,side,lots,opened,closed,entry,exit,pnl,hypothetical_swap,reason,
@@ -79,6 +80,7 @@ def report(store,primary,days=7,now=None):
                 d=daily[s][date]
                 d['observed_hours']+=1;d['eligible_hours']+=int(r['eligible'])
                 d['partial_hours']+=int(r['candidates']!=8)
+                d['last_at']=r['at']
         recent=[]
         for s in STRATEGIES:
             b=books.get(s)
