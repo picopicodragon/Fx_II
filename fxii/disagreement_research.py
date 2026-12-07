@@ -55,6 +55,7 @@ def aligned(f,t,h):return abs(f['at']-t['at'])<=min(300,h*60/4)
 
 def regime(p):
     h,m=(p['frames'][k] for k in ('H1','H4'))
+    if not all(number(v) for v in (h['atr_ratio'],m['atr_ratio'],h['adx'],m['adx'],h['ema20'],h['ema50'],m['ema20'],m['ema50'])):raise ValueError('Invalid regime evidence')
     if max(h['atr_ratio'],m['atr_ratio'])>1.5:return 'volatile'
     if min(h['adx'],m['adx'])>=25 and (h['ema20']-h['ema50'])*(m['ema20']-m['ema50'])>0:return 'trend'
     return 'range_or_transition'
@@ -126,6 +127,9 @@ def candidate(strategy,symbol,side,p,ctx,prior,model,c,reference,primary,setting
         if source not in FIXED:raise ValueError('Adaptive holdout gate not met')
         hours,move,evidence=hypothesis(source,side,p,ctx,prior,model,c,now,floor,anchor)
         h=p['frames']['H1']
+        f,t=(ctx[k] for k in ('fundamental','technical'))
+        deadline=(f['at']+14400 if source=='G_FUND' or (source=='I_HORIZON' and hours==4) else t['at']+3600 if source in ('H_TECH','I_HORIZON') else min(f['at'],t['at'])+3600 if source=='J_DIVERGENCE' else model['close_utc']+3600 if evidence['source']=='validated_cross_fx' else f['at']+3600)
+        if deadline<=now:raise ValueError('Forecast deadline expired')
         limits=replace(limits,leverage_cap=min(limits.leverage_cap,2 if symbol=='MXNJPY' else 3))
         cap=min(limits.risk_cap,TRIAL_RISK[symbol])
         # Reserve 20% of allowed risk for costs, then check full combined risk.
@@ -137,7 +141,7 @@ def candidate(strategy,symbol,side,p,ctx,prior,model,c,reference,primary,setting
         if plan['planned_loss_jpy']+downside+cost>limits.equity*cap+1e-8:raise ValueError('Combined risk exceeds limit')
         scenario=(.5*move-(c.ask-c.bid))*c.size*plan['lots']*c.quote_to_jpy-downside-cost
         if not number(scenario) or scenario<=0:raise ValueError('Nonpositive stressed price scenario')
-        return dict(row,eligible=True,bar=h['t'],plan=plan,hours=hours,daily_swap=daily,score_jpy=scenario,
+        return dict(row,eligible=True,bar=h['t'],plan=plan,hours=hours,exit_target=deadline,daily_swap=daily,score_jpy=scenario,
                     stress_jpy=scenario,regime=regime(p),hypothesis=evidence,selected_strategy=source,
                     reference=reference,settlement_verified=False,stress_cost_jpy=cost,
                     reserved_negative_swap_jpy=downside,confidence_floor=floor)
@@ -219,7 +223,7 @@ def observe_events(db,key,rows,marks,now,enabled,mode):
         args=(*key,r['strategy'],r['symbol'],r['side'],r['hour'])
         if now>due+120:
             db.execute("UPDATE disagreement_events SET status='missing',observed=? WHERE account=? AND server=? AND strategy=? AND symbol=? AND side=? AND hour=?",(now,*args))
-        elif mode=='open' and q:
+        elif mode=='open' and q and all(number(v) for v in (q.bid,q.ask)) and 0<q.bid<q.ask:
             entry=r['ask'] if r['side']=='BUY' else r['bid'];price=q.bid if r['side']=='BUY' else q.ask
             bp=sign(r['side'])*(price-entry)/entry*10000
             extra=(.01 if r['symbol'].endswith('JPY') else .0001)/entry*10000
@@ -227,7 +231,7 @@ def observe_events(db,key,rows,marks,now,enabled,mode):
     if not enabled or mode!='open':return
     for r in rows:
         q=marks.get(r['symbol'])
-        if not q:continue
+        if not q or not all(number(v) for v in (q.bid,q.ask)) or not 0<q.bid<q.ask:continue
         db.execute("INSERT OR IGNORE INTO disagreement_events(account,server,strategy,symbol,side,hour,at,bid,ask,eligible,reason,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                    (*key,r['strategy'],r['symbol'],r['side'],int(now//3600),now,q.bid,q.ask,int(r['eligible']),r.get('reason','eligible'),json.dumps(r,allow_nan=False)))
 

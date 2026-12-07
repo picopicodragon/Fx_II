@@ -217,11 +217,12 @@ async function refreshStrategies(){
   if((x.books||[]).some(b=>b.mixed_exit_policy))lines.push('固定TPと追従方式の混在履歴：自動比較選択は保留');
   for(const h of x.exit_policy_history||[])lines.push('方式別実績 '+h.strategy+' / '+h.exit_policy+' / '+h.entry_policy+' / 決済 '+h.closed+' / 為替 '+num(h.price_pnl)+'円');
   const pb=x.pullback_research;if(pb)lines.push('F_PULLBACK 建値比較（同通貨・方向、24h以内のA実際仮想建玉） '+pb.matched+'/'+pb.entries+'件 / 照合待ち '+pb.pending+' / 未成立 '+pb.unmatched_24h+' / 建値改善 '+(pb.mean_entry_improvement_pips===null?'未評価':num(pb.mean_entry_improvement_pips)+'pips')+' / 先行 '+(pb.mean_lead_minutes===null?'未評価':num(pb.mean_lead_minutes)+'分')+' / SL決済 '+pb.stop_exits+'/'+pb.closed+' / Aより前にF決済 '+pb.closed_before_a+'件');
+  const sh=x.shadow_research;if(sh){lines.push('--- G〜L 独立研究（発注不可） ---','候補 '+sh.eligible+'/'+sh.candidates.length+' / 既存gate詳細 '+JSON.stringify(sh.audit_failed));for(const b of sh.books)lines.push(b.strategy+' / 決済 '+b.closed+' / 保有 '+b.open+' / 為替 '+num(b.price_pnl)+'円 / stress純損益 '+num(b.stress_net_jpy)+'円 / DD '+num(b.max_dd)+'%');lines.push('動的選択 '+JSON.stringify(sh.selection),'60分反実仮想（売買ではない） '+JSON.stringify(sh.counterfactual),'目標前保護・同一建値比較 '+JSON.stringify(sh.pre_exits));const reasons={};for(const r of sh.candidates){if(r.eligible)lines.push(r.strategy+' '+r.symbol+' '+r.side+' / stress '+num(r.stress_jpy)+'円');else reasons[r.reason]=(reasons[r.reason]||0)+1}lines.push('新戦略除外 '+JSON.stringify(reasons));}
   lines.push('直近仮想取引');for(const t of (x.recent_trades||[]).slice(0,8))lines.push(t.strategy+' '+t.symbol+' '+t.side+' '+t.lots+' Lot / '+(t.closed?t.reason+' 為替 '+num(t.pnl)+'円 仮定Swap '+num(t.hypothetical_swap)+'円':'保有中 SL '+t.sl+(t.exit_policy==='target_trailing_v1'?' 追跡開始目標 ':' 固定TP ')+t.tp));
   el('strategyResearch').textContent=lines.join('\n');
  }catch(e){el('strategyResearch').textContent=e.message}
 }
-el('strategyStart').onclick=async()=>{if(confirm('6戦略の独立した仮想取引を開始します。MT4注文は発行しません。')){await submit('strategy-research/mode',{enabled:true,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()}};
+el('strategyStart').onclick=async()=>{if(confirm('既存6戦略と新規G〜Lの独立した仮想研究を開始します。MT4注文は発行しません。')){await submit('strategy-research/mode',{enabled:true,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()}};
 el('strategyStop').onclick=async()=>{await submit('strategy-research/mode',{enabled:false,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()};
 el('strategyRefresh').onclick=refreshStrategies;
 window.addEventListener('load',()=>setInterval(()=>{if(token)void refreshStrategies()},60000));

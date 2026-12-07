@@ -523,6 +523,11 @@ def report(store,primary):
                 out['forecasts'].append(dict(symbol=s,horizon=h,family='MT4_FX',count=n,mae_bp=mae,hit_pct=hit))
         for row in db.execute("SELECT symbol,horizon,family,COUNT(*) AS n,AVG(ABS(predicted-actual)) AS mae,AVG(CASE WHEN predicted*actual>0 THEN 100.0 ELSE 0.0 END) AS hit FROM strategy_external_forecasts WHERE account=? AND server=? AND status='observed' GROUP BY symbol,horizon,family",key):
             out['forecasts'].append(dict(symbol=row['symbol'],horizon=row['horizon'],family=row['family'],count=row['n'],mae_bp=row['mae'],hit_pct=row['hit']))
+        # New hourly candidate snapshots are kept separate from legacy A-F.
+        for b in out['books']:
+            if b['strategy'] in shadow.STRATEGIES:
+                n,w=db.execute("SELECT COUNT(*),COALESCE(SUM(CASE WHEN eligible=0 THEN 1 ELSE 0 END),0) FROM (SELECT e.hour,MAX(CASE WHEN json_extract(j.value,'$.eligible') THEN 1 ELSE 0 END) AS eligible FROM strategy_evaluations e,json_each(e.data,'$.shadow_candidates') j WHERE e.account=? AND e.server=? AND e.hour>=? AND json_extract(j.value,'$.strategy')=? GROUP BY e.hour)",(*key,time.time()-30*86400,b['strategy'])).fetchone()
+                b.update(observed_hours_30d=n,wait_hours_30d=w)
         out['shadow_research']=shadow.report(db,key,out['latest'] or {},out['books'],time.time())
         out['books']=[b for b in out['books'] if b['strategy'] in STRATEGIES]
     out['selection']=advisory(out['books'],time.time())

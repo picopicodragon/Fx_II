@@ -139,7 +139,7 @@ function plot(id,series,bars=[],markers=[],times=[],broker=false,options={}){
  for(const m of markers){
    const i=bars.findIndex((b,i)=>b.t<=m.t&&m.t<Math.min(bars[i+1]?.t??Infinity,candleEnd(b.t,el('frame').value)));
    if(i<0||m.price<lo||m.price>hi)continue;
-   ctx.fillStyle=m.kind==='close'?'#f9c876':m.side==='BUY'?'#47d6b3':'#ff838a';ctx.font='bold 16px sans-serif';ctx.fillText(m.kind==='close'?'×':m.side==='BUY'?'▲':'▼',x(i)-6,y(m.price));
+   ctx.fillStyle=m.kind==='close'?'#f9c876':m.side==='BUY'?'#47d6b3':'#ff838a';ctx.font='bold 16px sans-serif';const glyph=m.kind==='close'?'×':m.side==='BUY'?'▲':'▼';ctx.fillText(glyph,x(i)-6,y(m.price));if(m.kind!=='close'){ctx.save();ctx.strokeStyle='#D1D5DB';ctx.lineWidth=1;ctx.strokeText(glyph,x(i)-6,y(m.price));ctx.restore()}
  }
  if(id==='totalpnlchart'){ctx.save();ctx.strokeStyle='#7586a0';ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(left,y(0));ctx.lineTo(right,y(0));ctx.stroke();ctx.restore();if(!vals.length){ctx.fillStyle='#8d9bb0';ctx.fillText('4通貨がそろった観測なし',left+10,top+16)}}
  if(ts.length){ctx.font='11px sans-serif';ctx.fillStyle='#9babc0';for(const i of [...new Set([0,Math.floor((ts.length-1)/2),ts.length-1])]){ctx.textAlign=i===ts.length-1?'right':'left';ctx.fillText(chartTime(ts[i],bars.length>0||broker),x(i),h-5)}ctx.textAlign='left'}
