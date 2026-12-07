@@ -18,9 +18,14 @@ Windows保護backup: LOCALAPPDATA/Fx_II/StrategyValidation/20261204_112925_6a0b1
 ## 12-07 スワップ更新後の追跡確認（09:57:27登録、操作者提示API結果）
 初回更新は期限12-09 09:47:29にもかかわらずready=false。現行manual_swap.py/demo_transport.pyの条件を確認し、日数前提を再登録。最終manual_swap_ready=true、basis=assume_daily、date=2026-12-07、expiry=2026-12-09T09:57:27.293143+09:00、swap eligible=true。1日分仮定であり公式1日分確認・実付与検証ではない。研究ON、発注OFF、opt-in false。候補48/eligible0、context26/adverse8/F closed-bar8/AI-EMA6、swap除外0。候補の最初の除外理由であり全gate集計ではない。09:25評価値は履歴として維持。
 ## 12-07 新研究要求承認
-AI方向不一致の時間軸差・転換兆候としての利用、取引機会拡大、独創的仮説を正式研究対象へ追加。G〜Lは仮称・設計案、未実装。既存6戦略/11方式・発注OFF・予算/リスク・DB維持。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。
+AI方向不一致の時間軸差・転換兆候としての利用、取引機会拡大、独創的仮説を正式研究対象へ追加。G〜Lはfeature branch実装済、CI/Windows検証待ち。既存6戦略/11方式・発注OFF・予算/リスク・DB維持。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。
 ## 次の行動
-12-09 09:57:27 JSTの失効前に最新公式値と付与日数を確認し更新。日数不明なら無理に1日分としない。発注OFF、研究ON、DB/評価基準維持。12-10評価まで不要な改修/再起動を避ける。次期設計はROADMAP、未承認の提案は実装しない。[ROADMAP.md](ROADMAP.md) と [HANDOVER.md](HANDOVER.md) 参照。
+12-09 09:57:27 JSTの失効前に最新公式値と付与日数を確認し更新。日数不明なら無理に1日分としない。発注OFF、研究ON、DB/評価基準維持。12-10評価を待たず承認済み新研究の安全配備を進める。その他不要な再起動を避ける。次期設計はROADMAP、未承認の提案は実装しない。[ROADMAP.md](ROADMAP.md) と [HANDOVER.md](HANDOVER.md) 参照。
 
 ## 12-07 早期並行研究方針
 12-10評価を待たずG〜Kの独立shadowを段階的に実装・検証する方針。既存A〜F/11決済方式、DB、評価開始時刻、発注OFF、予算・安全上限を維持。新研究は独立開始時刻と共通期間対照を記録。Lは独立検証後。必要な安全配備停止は記録し、CI・Windows検証前に稼働済みとしない。現時点は文書方針のみ、コード未変更。
+
+## 早期実装（2026-12-07、CI・Windows検証待ち）
+G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIVERGENCE 同一60m整合・乖離縮小0.2以上、K_PROPAGATION 先行モデルまたはfund更新代理（価格反応0.25ATR以内）、L_ADAPTIVE train30/holdout20の局面別選択（不足時待機）を独立仮想bookに追加。既存6book/48候補と新6book/48候補はAPIで分離（shadow_research）。新規全bookは同一既存TR20主方式・11比較、追加PRE-BE（0.5ATRで建値）/PRE-ATR（1ATRでpeak-ATR）/PRE-50（1ATRでpeak半分保持）は別tableで将来entryのみ比較、SL/TP優先・観測quote決済。gate診断は独立評価可能な条件とfirst reasonを記録、依存数値判定は未評価を明示。共通60分反実仮想はhour単位重複除去、実観測bid/ask・追加1pip stress、欠損はmissing、取引成績とは別。CTRL_AGREE_60は方向一致の診断対照で独立bookなし。新戦略は両contextの安全性・鮮度・重大risk、swap、損失/lot/cooldown上限を維持し、方向一致を戦略別に変更。H1 ATRの半分をstress幅仮説とし予測値とは区別、risk枠の20%を費用予約、負swap1日と追加1pipを合算確認、正swapを期待値に加えない。予測元時刻の期限で決済。Kはニュース配信時刻ではなくAI更新代理、因果未証明。Lは未成熟なら選択なし、固定最初30件と共通時刻cutoff後20件、固定TP試行のcost後Rを比較、train winnerをholdoutで反証しrunner-upへ後付け変更しない。API追加なし、MT4/発注経路変更なし。既存DB履歴は維持、追加tableのみ。UIに独立研究と薄灰entry枠。運用反映はCIとWindows安全配備後。閾値は固定探索仮説で収益性未証明。
+
+最新早期実装候補: develop/v0.4.0-disagreement-research @ 69dcf8ccc565c8565e48c94765752165a436d35b。CI run 47730106022（登録時点実行中）。運用版は46c408aのまま、Windows配備・実測確認待ち。文書branchはコードを変更しない。最新CIと運用SHAを実作業時に照合する。
