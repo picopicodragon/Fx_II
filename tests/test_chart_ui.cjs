@@ -173,3 +173,24 @@ test('all twelve strategy names have independent hover help in legend and summar
  sh.shHelpEvent({type:'click',target});assert.equal(tip.hidden,false);
  sh.shHelpEvent({type:'pointerout',pointerType:'touch',target,relatedTarget:null});assert.equal(tip.hidden,false);sh.shHideHelp();
 });
+
+test('tick histogram keeps each candle slot and uses integer counts',()=>{
+ const counts=vm.runInContext('[{v:0},{},{v:27},{v:-2},{v:2.5}].map(tickCount)',sandbox);
+ assert.deepEqual([...counts],[0,null,27,null,null]);
+ assert.equal(h.graphFormat('tickchart',1234),'1,234回');
+ const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
+ assert.ok(html.indexOf('id="pricechart"')<html.indexOf('id="tickchart"'));
+ assert.ok(html.indexOf('id="tickchart"')<html.indexOf('id="macdchart"'));
+ assert.ok(html.includes('id="futuresRows"'));
+});
+
+test('external panel selects legs and distinguishes absent, stale and zero',()=>{
+ const app=fs.readFileSync(path.join(__dirname,'../fxii/static/app.js'),'utf8');
+ const rows=vm.runInNewContext(app.slice(app.indexOf('function futuresDataRows'),app.indexOf('function renderFutures'))+';futuresDataRows');
+ const sources={JPY:{CME:{day:'2026-12-01',fresh:false,volume:0,oi:100,oi_change:-3}},AUD:{COT:{day:'2026-12-01',fresh:true,net_share:-.12}}};
+ const result=rows('AUDJPY',sources);
+ assert.equal(result[0][0],'AUD');assert.equal(result[0][2],'未取得');assert.equal(result[0][6],'-12%');
+ assert.equal(result[1][1],'2026-12-01（期限切れ）');assert.equal(result[1][2],'0');
+ assert.deepEqual(Array.from(rows('USDJPY',sources),r=>r[0]),['JPY']);
+ assert.deepEqual(Array.from(rows('AUDUSD',sources),r=>r[0]),['AUD']);
+});

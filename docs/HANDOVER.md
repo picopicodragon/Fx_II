@@ -84,3 +84,7 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 ## 2026-12-07　出来高と建玉による戦略判定
 
 Windowsで実装ブランチのinstall-participation.ps1を実行。正常時の出力は PARTICIPATION API PASS: 96 CANDIDATES。初期の先物出来高比は20日分の比較履歴を要す。 [仕様詳細](SPECIFICATION.md)
+
+## 2026-12-07　出来高のチャート表示
+
+静的UIのみの配備。稼働中のFx_IIとMT4を維持し、更新後にブラウザーを再読み込みする。

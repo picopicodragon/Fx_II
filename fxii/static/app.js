@@ -186,6 +186,27 @@ el('settlementStatusLoad').onclick=async()=>{try{const x=await api('settlement-e
 
 el('demoManualOn').onclick=()=>{if(confirm('楽天デモ限定：登録から48時間以内の手入力Swapを通常1日分とする推定で順位評価します。将来額・付与日数・実付与は未確認です。推定総損益と加重スコアが正の場合のみ、既存条件を満たした最大1ポジションを発注します。各約定後停止・決済確認を維持します。開始しますか？'))submit('execution/demo-auto',{enabled:true,confirmation:'RAKUTEN DEMO MANUAL SWAP TRIAL'})};
 
+let futuresSources={}, futuresError=false;
+function futuresDataRows(symbol,sources){
+ const number=v=>Number.isFinite(v)?v.toLocaleString('ja-JP',{maximumFractionDigits:2}):'未取得';
+ const date=r=>r?r.day+(r.fresh?'':'（期限切れ）'):'未取得';
+ return [symbol.slice(0,3),symbol.slice(3)].filter(c=>c&&c!=='USD').map(currency=>{
+  const {CME:f,COT:c}=sources[currency]||{};
+  return [currency,date(f),number(f?.volume),number(f?.oi),number(f?.oi_change),date(c),
+   Number.isFinite(c?.net_share)?number(c.net_share*100)+'%':'未取得'];
+ });
+}
+function renderFutures(){
+ const body=el('futuresRows');
+ body.replaceChildren();
+ if(futuresError){
+  const cell=body.insertRow().insertCell();cell.colSpan=7;cell.textContent='先物・COTデータの取得に失敗しました';return;
+ }
+ for(const fields of futuresDataRows(el('pairSelect').value,futuresSources)){
+  const row=body.insertRow();
+  for(const value of fields)row.insertCell().textContent=value;
+ }
+}
 async function refreshStrategies(){
  try{
   const x=await api('strategy-research');
@@ -222,11 +243,9 @@ async function refreshStrategies(){
   const volumeLines=[];
   const fmt=v=>Number.isFinite(v)?v.toLocaleString('ja-JP',{maximumFractionDigits:2}):'未取得';
   const labels={active:'ティック活発',quiet:'ティック平穏',participation:'先物出来高',expanding:'先物建玉増',aligned:'COT逆風回避',crowded:'COT偏り'};
-  for(const [ccy,data] of Object.entries(x.latest?.participation_sources||{})){
-   const f=data.CME,c=data.COT;
-   if(f)volumeLines.push(ccy+' 先物 '+f.day+' 出来高 '+fmt(f.volume)+'枚 / 建玉 '+fmt(f.oi)+'枚（前日比 '+fmt(f.oi_change)+'）'+(f.fresh?'':' 期限切れ'));
-   if(c)volumeLines.push(ccy+' COT '+c.day+' レバレッジド・ファンド純建玉比率 '+fmt(c.net_share*100)+'%'+(c.fresh?'':' 期限切れ'));
-  }
+  futuresSources=x.latest?.participation_sources||{};
+  futuresError=false;
+  renderFutures();
   for(const [symbol,p] of Object.entries(x.latest?.participation_inputs||{})){
    volumeLines.push(symbol+' H1ティック '+fmt(p.tick?.count)+'回 / 過去20本比 '+fmt(p.tick?.ratio)+' / 先物出来高比 '+fmt(p.volume_ratio)+' / COT差 '+fmt(p.cot==null?null:p.cot*100)+'ポイント');
   }
@@ -236,7 +255,7 @@ async function refreshStrategies(){
   }
   el('participationPanel').textContent=volumeLines.join('\n')||'次回の戦略評価を待っています';
   el('strategyResearch').textContent=lines.join('\n');
- }catch(e){el('participationPanel').textContent='戦略データを取得できません';el('strategyResearch').textContent=e.message}
+ }catch(e){futuresError=true;futuresSources={};renderFutures();el('participationPanel').textContent='戦略データを取得できません';el('strategyResearch').textContent=e.message}
 }
 el('strategyStart').onclick=async()=>{if(confirm('既存6戦略と新規G〜Lの独立した仮想研究を開始します。MT4注文は発行しません。')){await submit('strategy-research/mode',{enabled:true,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()}};
 el('strategyStop').onclick=async()=>{await submit('strategy-research/mode',{enabled:false,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()};

@@ -52,3 +52,7 @@ New prospective strategy entries register eleven exit trials: TP-00, TR-10/20/30
 ## 2026-12-07　出来高と建玉による戦略判定
 
 毎分の仮想新規候補に4指標を追加。各戦略の閾値、クロスの組み立て、欠測時の扱いは仕様書のparticipation_v1節を参照。 [仕様詳細](SPECIFICATION.md)
+
+## 2026-12-07　出来高のチャート表示
+
+チャート下段のティックは選択時間足に追従する。研究判定のティックはH1を使用する。CME・COTの原数値はチャート専用表に表示する。
