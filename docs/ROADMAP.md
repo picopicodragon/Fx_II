@@ -8,9 +8,9 @@
 | AI-001 | 高 | 全4更新確認・精度未証明 | Phase II全4ペアtech/fund更新、horizon品質、riskコード、paired/calibration、currency vote検証。精度改善を断定しない。 |
 | AI-002 | 高 | 調査 | 短期horizon origin alignmentとfund cadence、report500/30日と校正標本制約。必要時に拡張設計、追加費用を検証。 |
 | AI-003 | 高 | 予定 | 方向に加え変動幅・転換時期・分布・コスト控除後期待値の予測、相場局面/通貨相関、未使用データの比較。現行schemaには変動幅予測の保証なし。 |
-| AI-004 | 高 | 実装済・CI成功・Windows検証待ち | 方向乖離・時間軸差・情報伝播の検証。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。 |
-| STR-004 | 高 | 実装済・CI成功・Windows検証待ち | G〜L仮称の独立shadow、単独AI/時間軸/乖離/伝播/動的選択。既存6戦略と対照比較。 |
-| VAL-004 | 高 | 実装済・CI成功・Windows検証待ち | 取引機会と費用控除後期待値を同時評価。重複除去、全gate、時点整合、holdout、リスク不変。 |
+| AI-004 | 高 | 配備済・初回評価正常・収益性検証中 | 方向乖離・時間軸差・情報伝播の検証。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。 |
+| STR-004 | 高 | 配備済・初回評価正常・収益性検証中 | G〜L仮称の独立shadow、単独AI/時間軸/乖離/伝播/動的選択。既存6戦略と対照比較。 |
+| VAL-004 | 高 | 配備済・初回評価正常・収益性検証中 | 取引機会と費用控除後期待値を同時評価。重複除去、全gate、時点整合、holdout、リスク不変。 |
 | STR-001 | 高 | 実装済・検証待ち | 6book/11方式新cohort比較。旧6方式と分離、floor shortfall、gap、primary TR20の選定根拠。 |
 | STR-002 | 高 | 予定 | 検証に基づく戦略追加/改善・F2確認/F3 scale-inの安全設計、戦略動的選択・複利管理。Phase II統合entryは別検証。 |
 | SWAP-001 | 高 | 12-07復旧確認・恒久対策未実装 | 12/9 09:57:27 JST失効前更新、実付与・balance adjustment・day basis・換算照合。公式poll許可前OFF。 |
@@ -34,7 +34,10 @@ AI-004/STR-004/VAL-004: 方向不一致を時間軸差・転換・情報伝播�
 ## 12-07 早期並行研究方針
 12-10評価を待たずG〜Kの独立shadowを段階的に実装・検証する方針。既存A〜F/11決済方式、DB、評価開始時刻、発注OFF、予算・安全上限を維持。新研究は独立開始時刻と共通期間対照を記録。Lは独立検証後。必要な安全配備停止は記録し、CI・Windows検証前に稼働済みとしない。現時点は文書方針のみ、コード未変更。
 
-## 早期実装（2026-12-07、CI・Windows検証待ち）
+## 早期実装時点の記録（2026-12-07、配備前の履歴）
 G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIVERGENCE 同一60m整合・乖離縮小0.2以上、K_PROPAGATION 先行モデルまたはfund更新代理（価格反応0.25ATR以内）、L_ADAPTIVE train30/holdout20の局面別選択（不足時待機）を独立仮想bookに追加。既存6book/48候補と新6book/48候補はAPIで分離（shadow_research）。新規全bookは同一既存TR20主方式・11比較、追加PRE-BE（0.5ATRで建値）/PRE-ATR（1ATRでpeak-ATR）/PRE-50（1ATRでpeak半分保持）は別tableで将来entryのみ比較、SL/TP優先・観測quote決済。gate診断は独立評価可能な条件とfirst reasonを記録、依存数値判定は未評価を明示。共通60分反実仮想はhour単位重複除去、実観測bid/ask・追加1pip stress、欠損はmissing、取引成績とは別。CTRL_AGREE_60は方向一致の診断対照で独立bookなし。新戦略は両contextの安全性・鮮度・重大risk、swap、損失/lot/cooldown上限を維持し、方向一致を戦略別に変更。H1 ATRの半分をstress幅仮説とし予測値とは区別、risk枠の20%を費用予約、負swap1日と追加1pipを合算確認、正swapを期待値に加えない。予測元時刻の期限で決済。Kはニュース配信時刻ではなくAI更新代理、因果未証明。Lは未成熟なら選択なし、固定最初30件と共通時刻cutoff後20件、固定TP試行のcost後Rを比較、train winnerをholdoutで反証しrunner-upへ後付け変更しない。API追加なし、MT4/発注経路変更なし。既存DB履歴は維持、追加tableのみ。UIに独立研究と薄灰entry枠。運用反映はCIとWindows安全配備後。閾値は固定探索仮説で収益性未証明。
 
-最新早期実装候補: develop/v0.4.0-disagreement-research @ 69dcf8ccc565c8565e48c94765752165a436d35b。CI run 47730106022 success（Python451 pass、JS14 pass、PowerShell parser成功、既知StarletteDeprecationWarning 1件）。運用版は46c408aのまま、Windows配備・実測確認待ち。文書branchはコードを変更しない。最新CIと運用SHAを実作業時に照合する。
+配備前の実装候補記録（履歴）: develop/v0.4.0-disagreement-research @ 69dcf8ccc565c8565e48c94765752165a436d35b。CI run 47730106022 success（Python451 pass、JS14 pass、PowerShell parser成功、既知StarletteDeprecationWarning 1件）。運用版は46c408aのまま、Windows配備・実測確認待ち。文書branchはコードを変更しない。最新CIと運用SHAを実作業時に照合する。
+
+## 2026-12-07 Windows安全配備完了（最新状態）
+ユーザー提示のWindows実行ログ: ALL RESEARCH DEPLOYMENT PASS。運用 develop/v0.4.0 @ 69dcf8ccc565c8565e48c94765752165a436d35b、GitHub branch HEADも照合済み。旧46c408aからfast-forward。Windows重点213 pass (12.10s)、全451 pass (33.13s)、JS14 pass/0 fail、既知StarletteDeprecationWarning各1件。4/4 ready、Executor接続true、実注文0、demo execution/process opt-in/research execution=false、研究ON、A〜F 6book/48候補、G〜L 6book/48候補、11+3決済比較、shadow errors 0、AI policy ai_quality_phase2_v1。既存仮想保有1→1、実broker positions 4ペアFLAT（配備前）、position-safe PASS。DB backup: LOCALAPPDATA/Fx_II/StrategyValidation/20261207_105426_bf7b2830/production_backup、同階層position_before.json。10:54:26 JSTはbackup/validationディレクトリ識別時刻であり正確な新cohort開始・停止時間ではない。次回DBのbook.started、cycle/quote timestampで確定。未追跡2ファイルは維持。新book各150000円、決済/保有0。旧A6決済 -1085.9148円、D2決済 +721円/保有1（為替損益、費用込みとは別）。新48候補すべて除外: fundamental context10、technical context10、forecast direction/confidence9、adaptive8、cross-horizon4、combined risk2、server provenance2、origin alignment2、fund-first transition1。first reasonのみで全gate頻度ではない。Lのtrend/range_or_transition各G〜K標本0、選択なし。配備成功は研究収益性の証明ではない。server provenance欠損の原因、複合risk除外の詳細、反実仮想の成熟、UI実描画、実際の新規entry/exitは未確認。swap ready=true、失効12/09 09:57:27.293143 JST、公式最新値・日数前提を失効前に確認更新。12/03 11:30の全体基準と12/04 Phase II基準を維持、G〜Lは独立cohort、次回12/10 11:30 JST評価。発注OFF、研究ON、不要な再起動なし。次回評価で新table disagreement_events/disagreement_pre_exits とshadow_researchを含める。文書専用branchの更新にWindows再配備不要。
