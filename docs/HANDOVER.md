@@ -3,11 +3,12 @@
 ## 必読順
 SPECIFICATION → CURRENT_STATUS → ROADMAP → VALIDATION_HISTORY → CHANGELOG → 本書。詳細は既存 docs/ai-quality-phase2.md, strategy-research.md, chart-timeline.md, notification-policy.md, official-swap-audit.md, v0.4.0.md。最新版のコード/テストを照合する。新研究要求は [ai-disagreement-research.md](ai-disagreement-research.md) を必読。旧READMEの固定時刻等は歴史的記述。
 ## 運用版と現在地
+最新: develop/v0.4.0 @ 3eb41485755e07ac9727a0fd4e4289e1fa03be03。12/07 12:52 JST報告で戦略名説明の配備・全12凡例の実描画確認済み。詳細は末尾。文書専用branchの正式統合は未実施。
 旧Phase II基準の記録: 運用 branch develop/v0.4.0、基準 46c408a20e6f2b88bd2f5fdfe718654f048c97ce、文書 branch develop/v0.4.0-specification（初版は運用版に未merge）。Phase II実装、6戦略/11方式、研究ON、発注OFF、budget3000/premiumOFF、4通貨接続とExecutor1.020接続正常を復旧ログで確認。Windows Update後は追加コマンド不要。実口座禁止。12/07 09:25:47評価完了、元の12/03 11:30、Phase II12/04 11:30頃を維持。次回12/10 11:30基準。手入力swapは12/07再登録でready/eligible=true、assume_daily（1日分仮定）、期限12/09 09:57:27 JST。候補0/48、swap除外0、context26/adverse8/F evidence8/AI-EMA6。実付与未検証。統合0/68、A累積-1085.9148円、D+721円/open1。詳細CURRENT_STATUS/VALIDATION_HISTORY。
 ## 次の作業
 1. 12/09 09:57:27 JSTの失効前にswap最新公式値・日数前提を確認更新し、Windowsの稼働HEAD・各GET API・時刻・DBを読み取り確認。次回も旧/新phaseを分けた期間評価を実行。正確なcutoff、active hours、欠損、標本数、費用、仮想/実取引を別表示。新AIの全更新/校正/統合eligibleの有無を確認。生ログ・秘密は共有しない。
 2. 収益目標10,000%必達開発目標、100,000%上位に対する乖離と改善仮説。現段階で実現性未証明。新研究の改修判断は12-10評価を待たず進める。12/07承認済 AI-004/STR-004/VAL-004: 方向乖離・時間軸差・取引機会拡大・独創仮説。G〜LはWindows配備済み、収益性検証中。既存6bookを対照として保持し、方向条件の検証と安全gateを分離する。
-3. UI-001 entry三角形の薄灰枠を次回改修で実施。仕様の変更があれば関連文書を必ず同じ変更単位で更新。
+3. UI-001は配備済み（AUDUSD H1 SELL実描画確認済み）。戦略履歴右端日時ラベル・整数目盛は別改善候補。新規実装は具体的な作業指示に従う。仕様の変更があれば関連文書を必ず同じ変更単位で更新。
 4. 文書branchを次の実装feature branchへ安全に取り込む。稼働branchの差分を確認し、文書だけのために本番pull/restartしない。最新実装から作業すること。branch/commit/CI/ローカルの整合性を検証。
 ## 読み取り診断（Windows）
 PowerShell起動中のサービスへ別windowから実行。設定変更なし。tokenは表示しない。
@@ -70,3 +71,16 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 
 ## 2026-12-07 戦略名ロールオーバー説明（配備前）
 戦略履歴推移の上部凡例と戦略別成績一覧のA～L名称に、非モーダルのツールチップを追加。マウスを重ねると名称・簡潔な研究仮説・共通注意を表示し、離れると閉じる。Tabフォーカス・Escape・タッチ時の名称タップにも対応。グラフ表示は独立したチェック欄で切替。説明は現行strategy_research/disagreement_research/rollover_strategy/pullback_strategyの実装に基づく。G/Hは方向一致不要でも両AI安全性を確認、LはG～Kの相場状態別学習30件・独立検証20件の条件を満たすまで待機。静的HTML/CSS/JSのみの機能差分、売買・DB・API・AI費用は変更なし。FastAPIのFileResponse/StaticFilesによる配信のため、CI確認後に静的ファイル差分のみfast-forwardしブラウザ強制再読込、Fx_II/MT4再起動不要。Windows実描画未確認。
+
+戦略名ロールオーバー説明 最終配備候補: develop/v0.4.0-strategy-help @ 3eb41485755e07ac9727a0fd4e4289e1fa03be03。CI run47738420781/job146363786733 success: Python454 pass、JS16 pass、PowerShell構文成功、既知警告1件。中間CIの既存macro時刻依存試験1件失敗をfixture時刻固定で解消（原因は時刻境界依存の疑い、製品コード変更なし）。運用dc6ba02維持、Windows静的ファイル反映・ブラウザ実描画待ち。変更対象はstatic3、tests2、docs8のみ。再起動不要。
+
+## 2026-12-07 開発作業手順の追加指示
+承認済み作業は調査・設計・実装・テスト・CI失敗の原因調査/修正/再検証・関連文書更新まで、実行可能な範囲を連続して進め、途中報告やCI待ちだけを理由に中断しない。操作者への作業依頼はWindows側で必要な実行・実機確認・安全承認・MT4操作を原則とし、PowerShellは事前条件確認、必要処理、事後検証、結果出力を可能な限り一括化する。権限不足・安全上の停止条件・外部依存等の真の阻害要因は明示し、無断で回避しない。仕様変更時は関連仕様・ソース・テスト・状態・計画・変更/検証履歴・引継ぎを同一変更単位で更新する。新規の未承認実装や運用変更を自動開始する指示ではない。
+
+## 2026-12-07 12:50–12:52 JST 戦略名ロールオーバー説明（Windows配備・凡例実描画確認済み）
+上記配備前記録を更新する。運用 develop/v0.4.0 @ 3eb41485755e07ac9727a0fd4e4289e1fa03be03。ユーザー提示PowerShellログ STRATEGY HOVER HELP DEPLOYMENT PASS: dc6ba02からfast-forward、差分static3/tests2/docs8のみ、隔離worktreeでNode 16/16 pass、live UI verification成功、GitHub push成功。GitHub運用HEADを直接照合済み。CI run47738420781成功（Python454、JS16、PowerShell構文。別のpush run47745081750もcompleted/successを確認）。Windows側で今回のPython全体試験を再実行した証拠はない。再起動なし、研究継続、MT4発注無効は操作者ログによる。
+ユーザー提示12枚のChrome実画面（取得時刻12:50–12:52 JST）で上部凡例A〜L全12名称の個別説明・色・共通注意・画面内表示を確認。4ペア価格更新、12/12戦略、7日グラフの表示を確認。戦略別成績一覧でのhover、Tab/Escape/タッチ、他の画面サイズ、全操作の実機検証は未報告（凡例・一覧の自動テストは成功）。右端日時ラベル欠けと整数目盛は既知の別改善候補。UIの確認は収益性の検証ではない。G〜Lは独立shadowで評価継続。既存の研究ON/デモ発注OFF/実口座禁止/予算3000円/追加精密レビューOFFを維持する方針に変更なし。今回の文書更新では運用コード、DB、設定、評価基準を変更しない。
+
+## 2026-12-07　出来高と建玉による戦略判定
+
+Windowsで実装ブランチのinstall-participation.ps1を実行。正常時の出力は PARTICIPATION API PASS: 96 CANDIDATES。初期の先物出来高比は20日分の比較履歴を要す。 [仕様詳細](SPECIFICATION.md)

@@ -97,7 +97,8 @@ def test_external_permissions_and_no_backdating(system):
         assert x.summary(db,key)['aligned']==1
         assert x.summary(db,key)['evaluated']==0
 
-def test_paper_trade_and_protection_when_stopped(system,monkeypatch):
+@pytest.mark.parametrize('opposing_cot',[False,True])
+def test_paper_trade_and_protection_when_stopped(system,monkeypatch,opposing_cot):
     from fxii import demo_transport,manual_swap as m
     store,b,_=system;q=b.snapshot();now=time.time()
     e=SimpleNamespace(store=store,bridge=b)
@@ -113,7 +114,18 @@ def test_paper_trade_and_protection_when_stopped(system,monkeypatch):
     ref=dict(date=m.day(now),basis='assume_daily',pairs={s:dict(buy='135',sell='-140') if s!='AUDUSD' else dict(buy='0.01',sell='-0.31') for s in r.SYMBOLS})
     m.register(store,q,ref,now)
     store.set('strategy_research_enabled_v1','true')
+    if opposing_cot:
+        monkeypatch.setattr(r.participation,'observations',lambda _: {'JPY':{'COT':dict(fresh=True,day='same',net_share=.4)}})
     r.tick(e,q,pairs,state,Settings(),'open',now)
+    if opposing_cot:
+        report=r.report(store,q)
+        candidates=report['latest']['candidates']+report['latest']['shadow_candidates']
+        assert len(candidates)==96 and all('participation' in c for c in candidates)
+        buy=next(c for c in candidates if (c['strategy'],c['symbol'],c['side'])==('D_CARRY','USDJPY','BUY'))
+        assert buy['participation']['base_eligible'] and not buy['eligible']
+        assert buy['participation']['checks']['aligned'] is False
+        assert not next(b for b in report['books'] if b['strategy']=='D_CARRY')['open']
+        return
     book=next(x for x in r.report(store,q)['books'] if x['strategy']=='D_CARRY')
     assert book['open']==1 and book['closed']==0
     with store.connect() as db:

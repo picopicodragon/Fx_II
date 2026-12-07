@@ -13,6 +13,7 @@ from .research_quotes import feeds,PAPER_MARGIN_RATE
 from . import profit_trailing as exits
 from . import pullback_strategy as pullback
 from . import disagreement_research as shadow
+from . import participation
 
 STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER','F_PULLBACK')
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
@@ -145,7 +146,7 @@ def forecast(symbol,history,hours):
                 statistical_gate=statistical_gate,nonoverlap_count=len(independent),nonoverlap_hit=independent_hit,
                 predicted_bp=pred*10000,usable=usable,reason='' if usable else 'Insufficient nonoverlapping holdout outcomes' if statistical_gate and len(independent)<20 else 'Holdout gate not met')
 
-def evidence(engine,primary,pairs,now):
+def evidence(engine,primary,pairs,now,ticks=None):
     history={};closes={};common_offset=None
     for symbol,b in engine.bridges().items():
         try:
@@ -153,11 +154,14 @@ def evidence(engine,primary,pairs,now):
             q=b.snapshot();offset=b.clock_offset(primary['account'])
             if not q or (q['account'],q['server'])!=(primary['account'],primary['server']) or offset not in (7200,10800):continue
             if abs(q['epoch']-offset-now)>120 or q['quote_age_seconds']>120 or q['age_seconds']>35:continue
-            values=series(b.bars('H1'))
+            bars=b.bars('H1')
+            values=series(bars)
             last=max(values)
             if not 0<=now-(last+3600-offset)<=7200 or last!=pairs[symbol]['frames']['H1']['t']:continue
             if common_offset is None:common_offset=offset
             if offset!=common_offset:continue
+            if ticks is not None:
+                ticks[symbol]=participation.tick_activity(bars,last)
             history[symbol]=values
             closes[symbol]=(last+3600-offset,last,values[last])
         except (ValueError,OSError,KeyError,TypeError,ArithmeticError):continue
@@ -355,7 +359,10 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
     from .strategy_external import ingest_local
     local_input=ingest_local(store,now) if mode=='open' else dict(status='market_not_open',accepted=0,rejected=0)
     # No entries or model observations on closed/stale markets.
-    hist,closes=evidence(engine,primary,pairs,now) if mode=='open' else ({},{})
+    ticks={}
+    hist,closes=evidence(engine,primary,pairs,now,ticks) if mode=='open' else ({},{})
+    observed=participation.observations(now)
+    activity={s:participation.pair_inputs(s,observed,ticks.get(s)) for s in SYMBOLS}
     from .local_model_quality import research as local_research
     with store.connect() as db:
         previous=db.execute('SELECT data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
@@ -447,6 +454,12 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                                     except (ValueError,KeyError,TypeError,ArithmeticError):pass
                                 row=shadow.candidate(strategy,s,side,pair,contexts[s],prior,lookup.get((s,1)),contracts[s],ref,primary,settings,limits,now,anchor,selected)
                             else:row=evaluate(strategy,s,side,pair,contracts[s],contexts[s],lookup.get((s,1)),ref,primary,settings,limits,now)
+                        source=row.get('selected_strategy') if strategy=='L_ADAPTIVE' else strategy
+                        flow=participation.assessment(source,side,activity[s])
+                        flow['base_eligible']=row['eligible']
+                        row['participation']=flow
+                        if row['eligible'] and flow['status']=='veto':
+                            row.update(eligible=False,reason='Participation filter: '+', '.join(k for k,v in flow['checks'].items() if v is False))
                         if row['eligible'] and db.execute('SELECT 1 FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND symbol=? AND side=? AND bar=?',(*bkey,s,side,row['bar'])).fetchone():
                             row.update(eligible=False,reason='Signal already simulated')
                         if strategy in STRATEGIES:
@@ -457,7 +470,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                     eligible=[x for x in local if x['eligible']]
                     if eligible:
                         x=max(eligible,key=lambda v:(v['score_jpy'],v['symbol'],v['side']));c=contracts[x['symbol']];r=x['plan']
-                        detail=dict(x,exit_policy=exits.POLICY,risk_policy=RISK_POLICY)
+                        detail=dict(x,participation_inputs=activity[x['symbol']],participation_sources=observed,exit_policy=exits.POLICY,risk_policy=RISK_POLICY)
                         trade=db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                                    (*bkey,x['symbol'],x['side'],x['bar'],now,(x['prediction']['close_utc']+3600 if x.get('prediction') else x.get('exit_target',now+x['hours']*3600)),c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(detail,allow_nan=False)))
                         atr=pairs[x['symbol']]['frames']['H1']['atr']
@@ -483,7 +496,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
             db.execute('INSERT OR IGNORE INTO strategy_evaluations VALUES(?,?,?,?,?)',(*key,hour,now,json.dumps(dict(candidates=candidates,shadow_candidates=shadow_candidates,directions=contexts),allow_nan=False)))
         # Persist latest complete candidate set; books/trades/forecasts keep longitudinal history.
         db.execute('INSERT INTO strategy_cycles VALUES(?,?,?,?) ON CONFLICT(account,server) DO UPDATE SET at=excluded.at,data=excluded.data',
-                   (*key,now,json.dumps(dict(at=now,candidates=candidates,shadow_candidates=shadow_candidates,shadow_selection=choices,shadow_errors=shadow_errors,shadow_prior=prior_contexts,models=models+external,local_model_research=local_models,market=mode,directions=contexts,local_external_input=local_input,paper_margin_model=dict(rate=PAPER_MARGIN_RATE,broker_verified=False,account_free_margin_used=False),cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
+                   (*key,now,json.dumps(dict(at=now,participation_inputs=activity,participation_sources=observed,candidates=candidates,shadow_candidates=shadow_candidates,shadow_selection=choices,shadow_errors=shadow_errors,shadow_prior=prior_contexts,models=models+external,local_model_research=local_models,market=mode,directions=contexts,local_external_input=local_input,paper_margin_model=dict(rate=PAPER_MARGIN_RATE,broker_verified=False,account_free_margin_used=False),cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
 
 def advisory(books,now):
     """A deliberately conservative research comparison, never an order permission."""

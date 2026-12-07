@@ -4,12 +4,13 @@ param(
     [switch]$StartPaper,
     [switch]$ValidateOnly,
     [switch]$PositionSafe,
+    [switch]$UnattendedFlat,
     [int]$ReviewRequoteOrderId=0
 )
 $ErrorActionPreference = 'Stop'
 $env:GIT_PAGER = 'cat'
 $production = 'develop/v0.4.0'
-$branch = 'develop/v0.4.0-strategy-history'
+$branch = 'develop/v0.4.0-participation'
 $url = 'http://127.0.0.1:8765'
 Set-Location $Root
 $python = Join-Path $Root '.venv\Scripts\python.exe'
@@ -50,7 +51,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -notin @('dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e','e91688c54e46f04f0ce608771fb187ef06f24738','a1c5ffce71a4ddf320f9863e525e47ead1888b7a','a726b656b7097192e3c2cf7ab8af8718e11450c4','a1e4b46e8c8fcdaa033449339a477c465e70626c','ad33a620becd922bfcf234943662072db31ee49a','d3b655d23321c9fb435ad2dccc4abc2aa21cfc72','b279c289c73a8313e5a3ac9c7960ce88d0924258','46c408a20e6f2b88bd2f5fdfe718654f048c97ce','69dcf8ccc565c8565e48c94765752165a436d35b')) { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -ne $Expected -and $current -notin @('3eb41485755e07ac9727a0fd4e4289e1fa03be03','dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e','e91688c54e46f04f0ce608771fb187ef06f24738','a1c5ffce71a4ddf320f9863e525e47ead1888b7a','a726b656b7097192e3c2cf7ab8af8718e11450c4','a1e4b46e8c8fcdaa033449339a477c465e70626c','ad33a620becd922bfcf234943662072db31ee49a','d3b655d23321c9fb435ad2dccc4abc2aa21cfc72','b279c289c73a8313e5a3ac9c7960ce88d0924258','46c408a20e6f2b88bd2f5fdfe718654f048c97ce','69dcf8ccc565c8565e48c94765752165a436d35b')) { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -59,6 +60,7 @@ foreach ($parent in @($current,$remote)) {
     git merge-base --is-ancestor $parent $Expected
     Check-Exit 'Branch divergence; do not force push'
 }
+if ($UnattendedFlat -and ($PositionSafe -or $ReviewRequoteOrderId)) { throw 'Unattended deployment requires flat executor' }
 if ($PositionSafe) {
     if ($StartPaper -or $ReviewRequoteOrderId -gt 0) { throw 'PositionSafe cannot start research or review orders during deployment' }
     git diff --quiet $current $Expected -- mt4 fxii/demo_transport.py fxii/bridge.py fxii/dispatch_envelope.py fxii/demo_review.py fxii/engine.py
@@ -205,7 +207,7 @@ if ($ValidateOnly) {
 Write-Host "`n=== 4. SAFE STOP PREFLIGHT ==="
 $headers = @{'X-FXII-Token'=(Get-Token)}
 $demo = Get-DemoState
-$demoOptIn = (-not $PositionSafe) -and ($demo.process_opt_in -eq $true)
+$demoOptIn = (-not $UnattendedFlat) -and (-not $PositionSafe) -and ($demo.process_opt_in -eq $true)
 $positionBaseline=Join-Path $stage 'position_before.json'
 function Invoke-PositionEvidence([string]$Phase,[string]$Output='') {
     Push-Location $stage
@@ -272,8 +274,13 @@ if ($demo.execution_enabled) { throw 'Demo execution not revoked' }
 $owners=@(Get-NetTCPConnection -LocalPort 8765 -State Listen | Select-Object -ExpandProperty OwningProcess -Unique)
 if ($owners.Count -ne 1) { throw 'Cannot identify one Fx_II listener' }
 Write-Host "`n=== 5. STOP CURRENT FX_II ==="
+if ($UnattendedFlat) {
+    & $python (Join-Path $stage 'scripts/stop-flat-console.py') $owners[0] $Root
+    Check-Exit 'Graceful stop request failed'
+} else {
 Write-Host 'Press Ctrl+C in the existing Fx_II startup window. KEEP MT4 RUNNING.' -ForegroundColor Yellow
 Read-Host 'Press Enter here AFTER Fx_II has stopped' | Out-Null
+}
 $deadline=(Get-Date).AddSeconds(120)
 do {
     $running=@($owners | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
@@ -341,7 +348,7 @@ if ($PositionSafe) { Invoke-PositionEvidence 'verify' (Join-Path $stage 'positio
 $swap=Invoke-RestMethod "$url/api/swap-reference" -Headers $headers -TimeoutSec 30
 if ($swap.validity_hours -ne 48) { throw '48-hour swap policy missing' }
 $html=(Invoke-WebRequest "$url/" -UseBasicParsing -TimeoutSec 15).Content
-foreach ($id in @('strategyStart','strategyStop','strategyResearch','strategyExternalSave','demoManualOn','min_minutes_between_trades','priceCursorLabel','decisionchart','profitTrailingPolicy','qualityReport','qualityPhase2Policy','totalpnlchart','totalPnlStatus','resourceChartCursorLabel','accountAssetGroup','pairAssetGroup','totalrealizedchartCursorLabel','totallotchartCursorLabel','positionOverview','positionOverviewRows','positionOverviewStatus','positionOverviewTotal','tradeClosedRows','tradeOrderRows','tradeSymbol','priceDetailHint','sh-pnl','sh-return','sh-count','sh-win','sh-dd','sh-activity','shSummary','shTrades')) {
+foreach ($id in @('participationPanel','strategyStart','strategyStop','strategyResearch','strategyExternalSave','demoManualOn','min_minutes_between_trades','priceCursorLabel','decisionchart','profitTrailingPolicy','qualityReport','qualityPhase2Policy','totalpnlchart','totalPnlStatus','resourceChartCursorLabel','accountAssetGroup','pairAssetGroup','totalrealizedchartCursorLabel','totallotchartCursorLabel','positionOverview','positionOverviewRows','positionOverviewStatus','positionOverviewTotal','tradeClosedRows','tradeOrderRows','tradeSymbol','priceDetailHint','sh-pnl','sh-return','sh-count','sh-win','sh-dd','sh-activity','shSummary','shTrades')) {
     if ($html -notmatch ('id="'+$id+'"')) { throw "Missing dashboard element $id" }
 }
 $research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
@@ -367,6 +374,15 @@ $history=Invoke-RestMethod "$url/api/trade-history?symbol=ALL&limit=100" -Header
 if ($history.account_ready -ne $true -or $null -eq $history.closed -or $null -eq $history.orders) { throw 'Trade history verification failed' }
 $strategyHistory=Invoke-RestMethod "$url/api/strategy-history?days=7" -Headers $headers -TimeoutSec 30
 if ($strategyHistory.account_ready -ne $true -or $strategyHistory.execution_enabled -ne $false -or @($strategyHistory.books).Count -ne 12 -or @($strategyHistory.books | Where-Object {$_.status -ne 'ok'}).Count -ne 0) { throw 'Strategy history verification failed' }
+$flowDeadline=(Get-Date).AddSeconds(150)
+do {
+    $research=Invoke-RestMethod "$url/api/strategy-research" -Headers $headers -TimeoutSec 30
+    $flowRows=@(@($research.latest.candidates)+@($research.latest.shadow_candidates) | Where-Object {$_.participation.policy -eq 'participation_v1'})
+    if ($flowRows.Count -eq 96) { break }
+    Start-Sleep -Seconds 3
+} while ((Get-Date) -lt $flowDeadline)
+if ($flowRows.Count -ne 96) { throw 'Participation research cycle unavailable' }
+Write-Host 'PARTICIPATION API PASS: 96 CANDIDATES'
 Write-Host 'STRATEGY HISTORY API PASS: 12 BOOKS'
 Write-Host 'STARTUP VERIFICATION PASS'
 

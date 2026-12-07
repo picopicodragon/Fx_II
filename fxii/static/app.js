@@ -219,8 +219,24 @@ async function refreshStrategies(){
   const pb=x.pullback_research;if(pb)lines.push('F_PULLBACK 建値比較（同通貨・方向、24h以内のA実際仮想建玉） '+pb.matched+'/'+pb.entries+'件 / 照合待ち '+pb.pending+' / 未成立 '+pb.unmatched_24h+' / 建値改善 '+(pb.mean_entry_improvement_pips===null?'未評価':num(pb.mean_entry_improvement_pips)+'pips')+' / 先行 '+(pb.mean_lead_minutes===null?'未評価':num(pb.mean_lead_minutes)+'分')+' / SL決済 '+pb.stop_exits+'/'+pb.closed+' / Aより前にF決済 '+pb.closed_before_a+'件');
   const sh=x.shadow_research;if(sh){if(sh.errors?.length)lines.push('新研究エラー（既存研究と分離） '+sh.errors.join(' / '));lines.push('--- G〜L 独立研究（発注不可） ---','候補 '+sh.eligible+'/'+sh.candidates.length+' / 既存gate詳細 '+JSON.stringify(sh.audit_failed));for(const b of sh.books)lines.push(b.strategy+' / 決済 '+b.closed+' / 保有 '+b.open+' / 為替 '+num(b.price_pnl)+'円 / stress純損益 '+num(b.stress_net_jpy)+'円 / DD '+num(b.max_dd)+'%');lines.push('動的選択 '+JSON.stringify(sh.selection),'60分反実仮想（売買ではない） '+JSON.stringify(sh.counterfactual),'目標前保護・同一建値比較 '+JSON.stringify(sh.pre_exits));const reasons={};for(const r of sh.candidates){if(r.eligible)lines.push(r.strategy+' '+r.symbol+' '+r.side+' / stress '+num(r.stress_jpy)+'円');else reasons[r.reason]=(reasons[r.reason]||0)+1}lines.push('新戦略除外 '+JSON.stringify(reasons));}
   lines.push('直近仮想取引');for(const t of (x.recent_trades||[]).slice(0,8))lines.push(t.strategy+' '+t.symbol+' '+t.side+' '+t.lots+' Lot / '+(t.closed?t.reason+' 為替 '+num(t.pnl)+'円 仮定Swap '+num(t.hypothetical_swap)+'円':'保有中 SL '+t.sl+(t.exit_policy==='target_trailing_v1'?' 追跡開始目標 ':' 固定TP ')+t.tp));
+  const volumeLines=[];
+  const fmt=v=>Number.isFinite(v)?v.toLocaleString('ja-JP',{maximumFractionDigits:2}):'未取得';
+  const labels={active:'ティック活発',quiet:'ティック平穏',participation:'先物出来高',expanding:'先物建玉増',aligned:'COT逆風回避',crowded:'COT偏り'};
+  for(const [ccy,data] of Object.entries(x.latest?.participation_sources||{})){
+   const f=data.CME,c=data.COT;
+   if(f)volumeLines.push(ccy+' 先物 '+f.day+' 出来高 '+fmt(f.volume)+'枚 / 建玉 '+fmt(f.oi)+'枚（前日比 '+fmt(f.oi_change)+'）'+(f.fresh?'':' 期限切れ'));
+   if(c)volumeLines.push(ccy+' COT '+c.day+' レバレッジド・ファンド純建玉比率 '+fmt(c.net_share*100)+'%'+(c.fresh?'':' 期限切れ'));
+  }
+  for(const [symbol,p] of Object.entries(x.latest?.participation_inputs||{})){
+   volumeLines.push(symbol+' H1ティック '+fmt(p.tick?.count)+'回 / 過去20本比 '+fmt(p.tick?.ratio)+' / 先物出来高比 '+fmt(p.volume_ratio)+' / COT差 '+fmt(p.cot==null?null:p.cot*100)+'ポイント');
+  }
+  for(const r of [...(x.latest?.candidates||[]),...(x.latest?.shadow_candidates||[])]){
+   const f=r.participation;if(!f)continue;
+   volumeLines.push(r.strategy+' '+r.symbol+' '+r.side+' '+({pass:'通過',partial:'取得済み条件のみ適用',veto:'見送り'}[f.status])+' '+Object.entries(f.checks).map(([k,v])=>labels[k]+(v==null?' 未取得':v?' ○':' ×')).join(' / '));
+  }
+  el('participationPanel').textContent=volumeLines.join('\n')||'次回の戦略評価を待っています';
   el('strategyResearch').textContent=lines.join('\n');
- }catch(e){el('strategyResearch').textContent=e.message}
+ }catch(e){el('participationPanel').textContent='戦略データを取得できません';el('strategyResearch').textContent=e.message}
 }
 el('strategyStart').onclick=async()=>{if(confirm('既存6戦略と新規G〜Lの独立した仮想研究を開始します。MT4注文は発行しません。')){await submit('strategy-research/mode',{enabled:true,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()}};
 el('strategyStop').onclick=async()=>{await submit('strategy-research/mode',{enabled:false,confirmation:'STRATEGY RESEARCH PAPER ONLY'});await refreshStrategies()};
