@@ -6,7 +6,7 @@ from fxii.execution_plan import Contract
 
 def ctx(now,f='BUY',t='SELL'):
     def one(side):
-        return dict(at=now-10,quality_phase=POLICY,assessment='sufficient',direction=side,confidence=.8,risk_flags=[],
+        return dict(at=now-10,server_verified=True,quality_phase=POLICY,assessment='sufficient',direction=side,confidence=.8,risk_flags=[],
                     horizon_forecasts={str(h):dict(direction=side,confidence=.8) for h in (15,60,240,1440,10080)})
     return dict(fundamental=one(f),technical=one(t))
 
@@ -124,3 +124,17 @@ def test_adaptive_chronological_holdout(system):
                 db.execute("INSERT INTO strategy_exit_trials(trade_id,variant,atr,closed,pnl,hypothetical_swap) VALUES(?,'TP-00',.1,?,?,0)",(cur.lastrowid,at+100,pnl))
         assert d.selection(db,key,now)['trend']['strategy']=='G_FUND'
         assert d.selection(db,key,now-90000)['trend']['strategy'] is None
+
+def test_shadow_error_does_not_rollback_legacy(system,monkeypatch):
+    from types import SimpleNamespace
+    from fxii import strategy_research as r
+    from fxii.config import Settings
+    store,b,_=system;q=b.snapshot();now=time.time()
+    monkeypatch.setattr(r,'feeds',lambda *a:({},{}))
+    monkeypatch.setattr(r,'evidence',lambda *a:({},{}))
+    monkeypatch.setattr(d,'observe_events',lambda *a:(_ for _ in ()).throw(ValueError('injected')))
+    store.set('strategy_research_enabled_v1','true')
+    r.tick(SimpleNamespace(store=store,bridge=b),q,{}, {},Settings(),'open',now)
+    out=r.report(store,q)
+    assert len(out['books'])==6 and len(out['latest']['candidates'])==48
+    assert out['shadow_research']['errors'] and 'injected' in out['shadow_research']['errors'][0]

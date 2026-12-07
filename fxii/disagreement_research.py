@@ -44,6 +44,7 @@ def signed(p):return {'BUY':1,'SELL':-1,'NEUTRAL':0}[p['direction']]*p['confiden
 def safe_context(ctx,now):
     for kind in ('fundamental','technical'):
         v=ctx.get(kind,{})
+        if v.get('server_verified') is not True:raise ValueError(kind+' server provenance unavailable')
         if v.get('assessment')!='sufficient' or v.get('direction') not in ('BUY','SELL','NEUTRAL'):
             raise ValueError(kind+' context insufficient')
         if not number(v.get('at')) or not 0<=now-v['at']<=7200:raise ValueError(kind+' context stale')
@@ -216,6 +217,26 @@ def audit(row,mode,marks,hist,contracts,contexts,reference,limits,settings,openr
         except (ValueError,KeyError,TypeError,ArithmeticError):checks['frame_evidence']=False
     if s in contracts:
         c=contracts[s];checks['spread']=(c.ask-c.bid)/(.01 if s.endswith('JPY') else .0001)<=min(2.5,settings.max_spread_pips)
+    if strategy=='E_ROLLOVER':
+        checks['rollover_long']=side=='BUY'
+        try:
+            from .rollover_strategy import window
+            window(now);checks['rollover_window']=True
+        except (ValueError,KeyError,TypeError,ArithmeticError):checks['rollover_window']=False
+    if strategy=='F_PULLBACK' and prior is not None and p:
+        try:
+            from .pullback_strategy import signal
+            signal(side,p['frames'],prior,model if model and model.get('usable') and 0<=now-model.get('close_utc',0)<=300 else None)
+            checks['pullback_setup']=True
+        except (ValueError,KeyError,TypeError,ArithmeticError):checks['pullback_setup']=False
+        if s in contracts:
+            try:checks['pullback_quote']=abs((contracts[s].ask+contracts[s].bid)/2-p['frames']['H1']['close'])<=.35*p['frames']['H1']['atr']
+            except (ValueError,KeyError,TypeError,ArithmeticError):checks['pullback_quote']=None
+    # Record independently checkable gates; dependent checks stay unknown unless reached.
+    reason=row.get('reason','')
+    checks['dedup']=False if reason=='Signal already simulated' else True if row['eligible'] else None
+    checks['combined_risk']=False if reason=='Combined risk exceeds limit' else True if row['eligible'] else None
+    checks['stress_scenario']=False if reason in ('Nonpositive unweighted/stress scenario','Pullback price scenario nonpositive','Rollover carry does not cover stressed costs') else True if row['eligible'] else None
     checks['dependent_evaluation']=True if row['eligible'] else None
     return dict(checks=checks,failed=[k for k,v in checks.items() if v is False],first_reason=row.get('reason'),dependent_status='passed' if row['eligible'] else 'not fully evaluated')
 
@@ -258,8 +279,10 @@ def register_pre(db,trade_id,atr):
     for v in PRE_VARIANTS:db.execute('INSERT INTO disagreement_pre_exits(trade_id,variant,atr) VALUES(?,?,?)',(trade_id,v,atr))
 
 def pre_advance(side,entry,sl,tp,price,atr,variant,armed=False,peak=0):
-    s=sign(side);gain=s*(price-entry);peak=max(0,peak,gain)
+    s=sign(side)
+    if not number(peak) or peak<0:raise ValueError('Invalid peak')
     if variant not in PRE_VARIANTS or not all(number(v) and v>0 for v in (entry,sl,tp,price,atr)) or s*(entry-sl)<=0 or s*(tp-entry)<=0:raise ValueError('Invalid pre-target exit')
+    gain=s*(price-entry);peak=max(0,peak,gain)
     was=bool(armed);threshold=.5*atr if variant=='PRE-BE' else atr
     armed=was or peak>=threshold
     kept=0 if variant=='PRE-BE' else max(0,peak-atr) if variant=='PRE-ATR' else .5*peak
@@ -317,7 +340,7 @@ def report(db,key,cycle,books,now):
     exposure=db.execute("SELECT COUNT(*),COALESCE(SUM(json_extract(detail,'$.plan.notional_jpy')),0),COALESCE(SUM(json_extract(detail,'$.plan.planned_loss_jpy')),0) FROM strategy_trades WHERE account=? AND server=? AND closed IS NULL",key).fetchone()
     rows=cycle.get('shadow_candidates',[])
     return dict(policy=POLICY,execution_enabled=False,strategies=list(STRATEGIES),books=new,
-        candidates=rows,eligible=sum(bool(r['eligible']) for r in rows),selection=cycle.get('shadow_selection',{}),
+        candidates=rows,eligible=sum(bool(r['eligible']) for r in rows),selection=cycle.get('shadow_selection',{}),errors=cycle.get('shadow_errors',[]),
         audit_failed=dict(Counter(k for r in cycle.get('candidates',[]) for k in r.get('audit',{}).get('failed',[]))),
         counterfactual=events,counterfactual_by_reason=by_reason,counterfactual_by_gate=by_gate,common_start=start,common_closed=common,
         independent_book_exposure=dict(open=exposure[0],sum_notional_jpy=exposure[1],sum_planned_loss_jpy=exposure[2],not_a_combined_account=True),pre_variants=list(PRE_VARIANTS),pre_exits=pre,
