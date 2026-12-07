@@ -157,11 +157,13 @@ def selection(db,key,now):
             rs=db.execute("""SELECT t.opened,t.detail,v.closed,v.pnl,v.hypothetical_swap
               FROM strategy_trades t JOIN strategy_exit_trials v ON v.trade_id=t.id
               WHERE t.account=? AND t.server=? AND t.strategy=? AND v.variant='TP-00'
-              AND v.closed IS NOT NULL AND v.closed<=? AND json_extract(t.detail,'$.regime')=?
+              AND t.opened<=? AND json_extract(t.detail,'$.regime')=?
               AND json_extract(t.detail,'$.policy')=? ORDER BY t.opened,t.id""",(*key,s,now,state,POLICY)).fetchall()
             vals=[];until=-math.inf
             for r in rs:
                 if r['opened']<until:continue
+                # A late-maturing earlier trade must not change the frozen prefix.
+                if r['closed'] is None or r['closed']>now:break
                 d=json.loads(r['detail'])
                 v=(r['pnl']+min(0,r['hypothetical_swap'])-d['stress_cost_jpy'])/d['plan']['planned_loss_jpy']
                 vals.append((r['opened'],r['closed'],v));until=r['closed']
@@ -217,6 +219,23 @@ def audit(row,mode,marks,hist,contracts,contexts,reference,limits,settings,openr
     checks['dependent_evaluation']=True if row['eligible'] else None
     return dict(checks=checks,failed=[k for k,v in checks.items() if v is False],first_reason=row.get('reason'),dependent_status='passed' if row['eligible'] else 'not fully evaluated')
 
+def agreement_control(contexts,now,settings):
+    rows=[]
+    for symbol,ctx in contexts.items():
+        for side in ('BUY','SELL'):
+            row=dict(strategy='CTRL_AGREE_60',symbol=symbol,side=side,eligible=False,policy=POLICY,execution_enabled=False)
+            try:
+                safe_context(ctx,now)
+                f,t=(ctx[k] for k in ('fundamental','technical'))
+                if not aligned(f,t,60):raise ValueError('Same-horizon origins not aligned')
+                a,b=horizon(f,60,now),horizon(t,60,now)
+                if any(v['direction']!=side or v['confidence']<max(TRIAL_CONFIDENCE,settings.min_confidence) for v in (a,b)):
+                    raise ValueError('Agreement control direction/confidence insufficient')
+                row['eligible']=True
+            except (ValueError,KeyError,TypeError,ArithmeticError) as ex:row['reason']=str(ex)
+            rows.append(row)
+    return rows
+
 def observe_events(db,key,rows,marks,now,enabled,mode):
     for r in db.execute("SELECT * FROM disagreement_events WHERE account=? AND server=? AND status='pending' AND at<=?",(*key,now-3600)).fetchall():
         due=r['at']+3600;q=marks.get(r['symbol'])
@@ -260,7 +279,7 @@ def mark_pre(db,key,marks,mode,now):
             s=sign(r['side']);price=q.bid if s>0 else q.ask
             armed,peak,line,reason=pre_advance(r['side'],r['entry'],r['sl'],r['tp'],price,r['atr'],r['variant'],r['armed'],r['peak'])
             if reason is None and now>=r['deadline']:reason='TIME'
-            if r['strategy']=='E_ROLLOVER':
+            if r['strategy']=='E_ROLLOVER' and reason!='PRE_TRAIL':
                 from .rollover_strategy import exit_reason
                 reason=exit_reason(r,q,now,reason)
             if reason:
@@ -282,16 +301,25 @@ def report(db,key,cycle,books,now):
         b.update(stress_net_jpy=sum(vals),stress_mean_jpy=statistics.mean(vals) if vals else None,stress_pf=gains/losses if losses else None)
     events=[dict(r) for r in db.execute("""SELECT strategy,eligible,status,COUNT(*) AS count,AVG(net_bp) AS mean_net_bp,AVG(stress_bp) AS mean_stress_bp
       FROM disagreement_events WHERE account=? AND server=? GROUP BY strategy,eligible,status ORDER BY strategy,eligible,status""",key)]
+    by_reason=[dict(r) for r in db.execute("SELECT strategy,reason,status,COUNT(*) AS count,AVG(stress_bp) AS mean_stress_bp FROM disagreement_events WHERE account=? AND server=? GROUP BY strategy,reason,status ORDER BY strategy,reason,status",key)]
+    by_gate=[dict(r) for r in db.execute("SELECT e.strategy,j.value AS gate,e.status,COUNT(*) AS count,AVG(e.stress_bp) AS mean_stress_bp FROM disagreement_events e,json_each(e.detail,'$.audit.failed') j WHERE e.account=? AND e.server=? GROUP BY e.strategy,j.value,e.status ORDER BY e.strategy,j.value,e.status",key)]
     pre=[dict(r) for r in db.execute("""SELECT t.strategy,v.variant,COUNT(*) AS entries,COUNT(v.closed) AS closed,
       SUM(CASE WHEN v.closed IS NOT NULL AND f.closed IS NOT NULL THEN 1 ELSE 0 END) AS matched,
       SUM(CASE WHEN v.closed IS NOT NULL AND f.closed IS NOT NULL THEN v.pnl-f.pnl ELSE 0 END) AS delta_vs_fixed
       FROM disagreement_pre_exits v JOIN strategy_trades t ON t.id=v.trade_id
       LEFT JOIN strategy_exit_trials f ON f.trade_id=t.id AND f.variant='TP-00'
       WHERE t.account=? AND t.server=? GROUP BY t.strategy,v.variant ORDER BY t.strategy,v.variant""",key)]
+    start=max((b['started'] for b in new),default=None)
+    common=[]
+    if start is not None:
+        for r in db.execute("SELECT strategy,COUNT(*) AS closed,SUM(pnl) AS price_pnl,SUM(hypothetical_swap) AS hypothetical_swap FROM strategy_trades WHERE account=? AND server=? AND opened>=? AND closed IS NOT NULL GROUP BY strategy",(*key,start)):
+            common.append(dict(r))
+    exposure=db.execute("SELECT COUNT(*),COALESCE(SUM(json_extract(detail,'$.plan.notional_jpy')),0),COALESCE(SUM(json_extract(detail,'$.plan.planned_loss_jpy')),0) FROM strategy_trades WHERE account=? AND server=? AND closed IS NULL",key).fetchone()
     rows=cycle.get('shadow_candidates',[])
     return dict(policy=POLICY,execution_enabled=False,strategies=list(STRATEGIES),books=new,
         candidates=rows,eligible=sum(bool(r['eligible']) for r in rows),selection=cycle.get('shadow_selection',{}),
         audit_failed=dict(Counter(k for r in cycle.get('candidates',[]) for k in r.get('audit',{}).get('failed',[]))),
-        counterfactual=events,pre_variants=list(PRE_VARIANTS),pre_exits=pre,
+        counterfactual=events,counterfactual_by_reason=by_reason,counterfactual_by_gate=by_gate,common_start=start,common_closed=common,
+        independent_book_exposure=dict(open=exposure[0],sum_notional_jpy=exposure[1],sum_planned_loss_jpy=exposure[2],not_a_combined_account=True),pre_variants=list(PRE_VARIANTS),pre_exits=pre,
         exit_research=exits.report(db,key,STRATEGIES),
         basis='independent paper books; price-only sizing; stress costs hypothetical; 60m quote counterfactual not trades; no promotion')

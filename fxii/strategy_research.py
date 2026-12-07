@@ -459,7 +459,7 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                     exits.register(db,trade.lastrowid,atr)
                     shadow.register_pre(db,trade.lastrowid,atr)
             (shadow_candidates if strategy in shadow.STRATEGIES else candidates).extend(local)
-        shadow.observe_events(db,key,candidates+shadow_candidates,marks,now,enabled,mode)
+        shadow.observe_events(db,key,candidates+shadow_candidates+shadow.agreement_control(contexts,now,settings),marks,now,enabled,mode)
         if mode=='open' and hist:
             hour=int(now//3600)*3600
             db.execute('INSERT OR IGNORE INTO strategy_evaluations VALUES(?,?,?,?,?)',(*key,hour,now,json.dumps(dict(candidates=candidates,shadow_candidates=shadow_candidates,directions=contexts),allow_nan=False)))
@@ -529,6 +529,8 @@ def report(store,primary):
                 n,w=db.execute("SELECT COUNT(*),COALESCE(SUM(CASE WHEN eligible=0 THEN 1 ELSE 0 END),0) FROM (SELECT e.hour,MAX(CASE WHEN json_extract(j.value,'$.eligible') THEN 1 ELSE 0 END) AS eligible FROM strategy_evaluations e,json_each(e.data,'$.shadow_candidates') j WHERE e.account=? AND e.server=? AND e.hour>=? AND json_extract(j.value,'$.strategy')=? GROUP BY e.hour)",(*key,time.time()-30*86400,b['strategy'])).fetchone()
                 b.update(observed_hours_30d=n,wait_hours_30d=w)
         out['shadow_research']=shadow.report(db,key,out['latest'] or {},out['books'],time.time())
+        out['shadow_research']['recent_trades']=[r for r in out['recent_trades'] if r['strategy'] in shadow.STRATEGIES]
+        out['recent_trades']=[r for r in out['recent_trades'] if r['strategy'] in STRATEGIES]
         out['books']=[b for b in out['books'] if b['strategy'] in STRATEGIES]
     out['selection']=advisory(out['books'],time.time())
     return out

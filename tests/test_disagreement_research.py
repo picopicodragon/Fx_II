@@ -76,3 +76,51 @@ def test_new_books_isolated_from_legacy(system,monkeypatch):
     assert len(sh['books'])==6 and len(sh['candidates'])==48 and not sh['execution_enabled']
     assert all(not row['eligible'] for row in sh['candidates'])
     assert not (b.path/'demo_v040'/'command.csv').exists()
+
+def test_new_entries_and_protection(system,monkeypatch):
+    from types import SimpleNamespace
+    from dataclasses import replace
+    from fxii import strategy_research as r,manual_swap as m,demo_transport
+    from fxii.config import Settings
+    store,b,_=system;q=b.snapshot();now=time.time();c=contract()
+    e=SimpleNamespace(store=store,bridge=b)
+    p=pair();p.update(ready=True,positions=[])
+    p['frames']['H1'].update(rsi=50,bb_lower=149.9,bb_upper=150.1,bb_middle=150)
+    p['frames']['M15']=dict(change_pct=0,macd=0,macd_signal=0)
+    monkeypatch.setattr(r,'feeds',lambda *a:({'USDJPY':c},{'USDJPY':c}))
+    monkeypatch.setattr(r,'evidence',lambda *a:({'USDJPY':{3600:150}},{'USDJPY':(int(now//3600)*3600,3600,150)}))
+    monkeypatch.setattr(r,'ai_context',lambda *a:ctx(now))
+    monkeypatch.setattr(demo_transport,'submit',lambda *a,**k:pytest.fail('Order from research'))
+    m.register(store,q,dict(date=m.day(now),basis='assume_daily',pairs={s:dict(buy='1',sell='-1') for s in r.SYMBOLS}),now)
+    store.set('strategy_research_enabled_v1','true')
+    state=dict(account=q['account'],server=q['server'])
+    r.tick(e,q,{'USDJPY':p},state,Settings(),'open',now)
+    sh=r.report(store,q)['shadow_research']
+    assert next(b for b in sh['books'] if b['strategy']=='G_FUND')['open']==1
+    assert next(b for b in sh['books'] if b['strategy']=='H_TECH')['open']==1
+    with store.connect() as db:
+        trade=db.execute("SELECT * FROM strategy_trades WHERE strategy='G_FUND'").fetchone()
+        assert db.execute('SELECT COUNT(*) FROM strategy_exit_trials WHERE trade_id=?',(trade['id'],)).fetchone()[0]==11
+        assert db.execute('SELECT COUNT(*) FROM disagreement_pre_exits WHERE trade_id=?',(trade['id'],)).fetchone()[0]==3
+        assert trade['deadline']<=now+14400
+    store.set('strategy_research_enabled_v1','false')
+    c=replace(c,bid=trade['sl']-.001,ask=trade['sl']+.004)
+    r.tick(e,q,{'USDJPY':p},state,Settings(),'open',now+5)
+    with store.connect() as db:
+        assert db.execute('SELECT closed FROM strategy_trades WHERE id=?',(trade['id'],)).fetchone()[0] is not None
+        assert {v[0] for v in db.execute('SELECT reason FROM disagreement_pre_exits WHERE trade_id=?',(trade['id'],))}=={'SL'}
+    assert not (b.path/'demo_v040'/'command.csv').exists()
+
+def test_adaptive_chronological_holdout(system):
+    import json
+    store,b,_=system;q=b.snapshot();key=(q['account'],q['server']);now=time.time()
+    with store.connect() as db:
+        for s in d.FIXED:
+            for i in range(50):
+                at=now-100000+i*1000
+                detail=json.dumps(dict(policy=d.POLICY,regime='trend',stress_cost_jpy=1,plan=dict(planned_loss_jpy=100)))
+                cur=db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail,closed,pnl) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(*key,s,'USDJPY','BUY',i,at,at+100,150,.01,100000,149,151,0,detail,at+100,10))
+                pnl=20 if s=='G_FUND' else 5
+                db.execute("INSERT INTO strategy_exit_trials(trade_id,variant,atr,closed,pnl,hypothetical_swap) VALUES(?,'TP-00',.1,?,?,0)",(cur.lastrowid,at+100,pnl))
+        assert d.selection(db,key,now)['trend']['strategy']=='G_FUND'
+        assert d.selection(db,key,now-90000)['trend']['strategy'] is None
