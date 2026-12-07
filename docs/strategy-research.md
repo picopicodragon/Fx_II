@@ -48,3 +48,7 @@ Repeated demo continuation uses a conservative realized loss budget: sum of nega
 
 ## Fixed-TP-floor trailing paper exits
 New prospective strategy entries register eleven exit trials: TP-00, TR-10/20/30/40/ATR, TR-10F/20F/30F/40F/ATRF. Primary book remains TR-20, policy target_trailing_v1. Floor policy target_floor_trailing_v1: after executable quote reaches target, keep max(target favorable distance, peak times retained fraction or peak minus entry ATR). Allow continuation on first target observation; from next observation exit on retrace to/beyond line. SL priority, existing deadline and rollover rules unchanged. BUY uses bid, SELL ask. Exit price is observed executable quote, not synthetic target or line; gaps can fall below floor; report shortfall among armed closed floor trials. Currency conversion at exit and hypothetical swap are separate. No historical backfill; existing active cohorts keep their original trials. Legacy six complete cohort statistics remain comparable to prior reports. Expanded eleven-way complete cohort statistics and paired differences vs TP-00 observed exit P/L use only newly registered full cohorts. No broker orders, no extra AI calls, no changes to primary book policy.
+
+## 2026-12-07　出来高と建玉による戦略判定
+
+毎分の仮想新規候補に4指標を追加。各戦略の閾値、クロスの組み立て、欠測時の扱いは仕様書のparticipation_v1節を参照。 [仕様詳細](SPECIFICATION.md)

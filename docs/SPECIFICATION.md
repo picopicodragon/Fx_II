@@ -1,5 +1,5 @@
 # Fx_II 仕様詳細
-版: 1.4.1（戦略名ロールオーバー説明配備確認・開発手順追記） / 策定日: 2026-12-04 JST / 更新: 2026-12-07 JST / 対応実装: 3eb41485755e07ac9727a0fd4e4289e1fa03be03
+版: 1.5（出来高・建玉の仮想候補判定、Windows配備前） / 策定日: 2026-12-04 JST / 更新: 2026-12-07 JST / 配備前の運用版: 3eb41485755e07ac9727a0fd4e4289e1fa03be03
 本書は恒久仕様と研究開発方針の原本。稼働状態は [CURRENT_STATUS.md](CURRENT_STATUS.md)、予定は [ROADMAP.md](ROADMAP.md)、評価は [VALIDATION_HISTORY.md](VALIDATION_HISTORY.md)、変更は [CHANGELOG.md](CHANGELOG.md)、引継ぎは [HANDOVER.md](HANDOVER.md) と [NEW_CHAT_HANDOVER.md](NEW_CHAT_HANDOVER.md)。過去の設計文書は履歴として残す。旧READMEの初期USDJPY専用・固定時刻等の説明を現行4通貨スケジューラにそのまま適用しない。
 
 ## 01 開発理念
@@ -97,3 +97,27 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 ## 2026-12-07 12:50–12:52 JST 戦略名ロールオーバー説明（Windows配備・凡例実描画確認済み）
 上記配備前記録を更新する。運用 develop/v0.4.0 @ 3eb41485755e07ac9727a0fd4e4289e1fa03be03。ユーザー提示PowerShellログ STRATEGY HOVER HELP DEPLOYMENT PASS: dc6ba02からfast-forward、差分static3/tests2/docs8のみ、隔離worktreeでNode 16/16 pass、live UI verification成功、GitHub push成功。GitHub運用HEADを直接照合済み。CI run47738420781成功（Python454、JS16、PowerShell構文。別のpush run47745081750もcompleted/successを確認）。Windows側で今回のPython全体試験を再実行した証拠はない。再起動なし、研究継続、MT4発注無効は操作者ログによる。
 ユーザー提示12枚のChrome実画面（取得時刻12:50–12:52 JST）で上部凡例A〜L全12名称の個別説明・色・共通注意・画面内表示を確認。4ペア価格更新、12/12戦略、7日グラフの表示を確認。戦略別成績一覧でのhover、Tab/Escape/タッチ、他の画面サイズ、全操作の実機検証は未報告（凡例・一覧の自動テストは成功）。右端日時ラベル欠けと整数目盛は既知の別改善候補。UIの確認は収益性の検証ではない。G〜Lは独立shadowで評価継続。既存の研究ON/デモ発注OFF/実口座禁止/予算3000円/追加精密レビューOFFを維持する方針に変更なし。今回の文書更新では運用コード、DB、設定、評価基準を変更しない。
+
+## 出来高・先物建玉・COTによる仮想新規判定（participation_v1）
+
+対象はA〜L、4ペア、BUY/SELLの計96候補。市場が開いている間、既存の60秒研究周期で候補を評価する。H1のティック数はブリッジが返す直近確定足の値で、足の途中では更新しない。取引所データとCOTはWindowsの1時間ごとの独立収集で更新する。採用時刻は取得した時刻以降。過去の候補・建玉に遡って適用しない。
+
+| 戦略 | 新規候補に適用する追加条件 |
+|---|---|
+| A トレンド | ティック活発、先物出来高、建玉増、COT逆風回避 |
+| B 先行予測、F 押し目・戻り、H テクニカル、K 情報伝播 | ティック活発、先物出来高、建玉増 |
+| C 反転 | ティック活発、反転方向と反対側へのCOT偏り |
+| D キャリー | ティック平穏、COT逆風回避 |
+| E ロールオーバー | ティック平穏 |
+| G ファンダメンタル | COT逆風回避 |
+| I 時間軸 | ティック活発、COT逆風回避 |
+| J 乖離 | 反転方向と反対側へのCOT偏り |
+| L 適応 | 当該候補で選択されたG〜Kの条件を継承 |
+
+- 活発は当該H1ティック数÷先行20確定足の中央値が0.8以上、平穏は1.5以下。MT4配信元が観測した更新回数を使用する。
+- CMEはJPY・AUD・MXNの標準対ドル先物について、全限月合計の当日出来高、建玉残高、前日差を取得する。出来高は先行20観測日の中央値比0.8以上、建玉増は前日差が正。クロスでは同じ取引日の両脚が個別に条件を満たす必要がある。最初の20観測日は出来高比を保留し、建玉増を独立評価する。
+- CFTC TFF Futures OnlyのLeveraged Moneyについて、(long − short) ÷ 総建玉を通貨ごとに計算。USDを基準0とし、基準通貨 − 決済通貨でクロスを合成、SELLでは符号反転。逆風回避は方向調整値が−0.10以上、反転用の偏りは−0.10以下。同一報告日の両脚を要す。これらは事前に定めた研究閾値であり、期待リターンの推定値ではない。
+- UTC取引日から5暦日を超えたCME、報告基準日から14暦日を超えたCOT、欠測・ゼロ分母は未取得扱い。取得済み条件の一つでも不成立なら新規研究候補を除外する。未取得だけでは除外せず、既存判定を継続。スプレッド・損失・予算など既存の新規制約を満たす必要がある。
+- 「出来高・建玉による戦略判定」に原数値、取引日・報告日、期限切れ、ペア別比率、各戦略・方向の適用条件を表示する。候補に元の適否と追加判定、新規仮想建玉に入力と出典の観測値を保存する。旧履歴、決済、デモ注文は従来の経路を使用する。オーダーブックは保留。
+- 収集先はFXII_HOME配下のparticipation.sqlite3。同一日・通貨・出典では初回取得版を保存する。CMEの確報PDF取得が失敗した場合は同ディレクトリのcme-fx-final.pdfを読める。正規に取得した日次確報CSVはcme-fx-final.csv（UTF-8）で自動取込。ヘッダーは trade_date,product,volume,open_interest,oi_change,status。日付はYYYY-MM-DD、商品は6J/6A/6M、数量は整数枚、statusはfinal。各行は標準先物1商品の全限月合計。公開元の変更やアクセス拒否は取得エラーとして次回再試行する。
+- 公開元 [CME Daily Bulletin・Section 01B](https://www.cmegroup.com/market-data/daily-bulletin.html)、[CFTC TFF Futures Only](https://publicreporting.cftc.gov/d/gpe5-46if)。
