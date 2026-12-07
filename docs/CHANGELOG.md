@@ -58,4 +58,6 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 ## 2026-12-07 戦略名ロールオーバー説明（配備前）
 戦略履歴推移の上部凡例と戦略別成績一覧のA～L名称に、非モーダルのツールチップを追加。マウスを重ねると名称・簡潔な研究仮説・共通注意を表示し、離れると閉じる。Tabフォーカス・Escape・タッチ時の名称タップにも対応。グラフ表示は独立したチェック欄で切替。説明は現行strategy_research/disagreement_research/rollover_strategy/pullback_strategyの実装に基づく。G/Hは方向一致不要でも両AI安全性を確認、LはG～Kの相場状態別学習30件・独立検証20件の条件を満たすまで待機。静的HTML/CSS/JSのみの機能差分、売買・DB・API・AI費用は変更なし。FastAPIのFileResponse/StaticFilesによる配信のため、CI確認後に静的ファイル差分のみfast-forwardしブラウザ強制再読込、Fx_II/MT4再起動不要。Windows実描画未確認。
 
-戦略名説明の配備候補: develop/v0.4.0-strategy-help @ 1da5c99664587b98df1c6c8c39359b00c143f488 / CI run47737959921（登録時点実行中）。運用dc6ba02のまま。Windowsは静的ファイルのみ安全反映、再起動不要。実描画未確認。
+CI run47737889946: Python454/454、JS16/16成功。run47737959921: JS16/16成功、既存test_local_macro_import_requires_permissionのみ失敗（453 pass）。ファイルmtimeと観測時計の境界依存が疑われるため、試験fixtureのみmtime/nowを明示し、未来/期限切れ拒否も追加確認。製品のmacro取込条件は変更なし。再CI待ち。
+
+戦略名ロールオーバー説明 最終配備候補: develop/v0.4.0-strategy-help @ 3eb41485755e07ac9727a0fd4e4289e1fa03be03。CI run47738420781/job146363786733 success: Python454 pass、JS16 pass、PowerShell構文成功、既知警告1件。中間CIの既存macro時刻依存試験1件失敗をfixture時刻固定で解消（原因は時刻境界依存の疑い、製品コード変更なし）。運用dc6ba02維持、Windows静的ファイル反映・ブラウザ実描画待ち。変更対象はstatic3、tests2、docs8のみ。再起動不要。
