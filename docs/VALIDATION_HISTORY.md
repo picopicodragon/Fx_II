@@ -1,0 +1,31 @@
+# Fx_II 評価・検証履歴
+初版 2026-12-04 JST。ユーザー報告・過去の評価集計を転記した要約。原始DB/ログをこの文書で再集計したものではない。次回は根拠の期間・分母・版・欠損・費用を明示。
+## 2026-12-03 11:30開始 → 12-04 10:39 cutoff（23h09m、24h早期評価）
+基準 b279c289c73a8313e5a3ac9c7960ce88d0924258、収集10:45。観測5500/5556=98.99%、全4同時1372/1389=98.78%、max gap14分。ERROR0、AI WARN14、news WARN9、quote WARN4/recovery4、stop6。07:13:06同時欠損、原因未確定。
+API 114 calls/99完成、tech40.906404円+fund10.125648円=51.032052円、407115 input/16351 output tokens、30日推計1587円（過去72h推計2309円）。推計は稼働日/休場や予約額で変わる。
+旧AI 159 decisions HOLD123 SELL23 KEEP10 BUY3。direction hit 15m20/38=52.63%、1h15/33=45.45%、4h10/28=35.71%、24h/7d評価不能。spread控除方向収益 -2.66/-3.02/-5.24bp。tech hit52/43.48/31.58%、fund53.85/50/44.44%。小標本、取引勝率とは別。モデル16 usable0（鮮度等）。予測累積4通貨pool 1h47.7%、4h49.6%、24h30%。
+候補 hourly1104、context768、AI/EMA179、adverse130、other27。新規 A_TREND USDJPY BUY .01、entry160.905、SL160.575、TP161.400、12-04 08:38:08、10:45 bid161.004 +99円（仮想）。A累積closed5/open1、実現価格-737.9148円、D closed2 +721円、他4取引なし。旧cohortのみ、新11方式評価未成熟。
+実デモ: USDJPY .01 net-213円（期間外）、AUDUSD .02 net+840円（12-03 21:13:36推定、swap0 commission0）、期間+840円、累積+627円、balance adjustment -30円（帰属未確認）、残高5,000,597円。期間equity+605円（開始含み235円）。約定原因は未証明。実新規注文なし。
+settlement evidence4026、履歴連続、swap実付与未検証。Gmail通常11/重要22 accepted、LINE1 accepted、受信確認ではない。PCメモリ95.5%、SSD60℃、ストレージ41.52%（当時）。
+## 2026-12-04 UI/決済/Phase II
+d3b655d dashboard details、Windows168 focused/406 full/14JS。b279c28 11 exit variants、新cohortのみ。Phase II A 063b75a / B d5bb6bf / C 8999dd4 / hardening 46c408a。各CI success、最終 [CI](https://github.com/picopicodragon/Fx_II/actions/runs/47249856899) 442 passed/1 warning、14JS、Windows204 focused/442 full/14JS。
+position-safe deployment前後4通貨flat、executor true、orders0、unresolved0、execution=false、processoptin=false。DB backup integrity確認済みとの報告。4×7足150本、W1/MN1 closed。phase2 new tech2 old161 paired0 calibration0 integration34行、収益精度改善未証明。詳細CURRENT_STATUS。新fundは当時未確認。初回postcheck AUDUSDObserverのpath引数不足、読み取り修正版で成功（製品障害ではない）。
+## 2026-12-04 Windows Update復旧
+計画停止。0/4 primary stale→4/4復旧、Executor未接続はEA未割当を目視、別USDJPYに設定後3/3接続成功、heartbeat1.36/.37/1.37秒、orders0、enabled=false、trade_allowed=false、v1.020。研究6/11、発注OFF。停止開始/復帰の正確な時刻は次回ログから確認。メモリ95.5→51.1→41.6%観測。テスト基準維持。
+## 次回予定
+12-07評価は下記に追記済み。週末休場と稼働時間を分離。12-10 11:30、12-17 11:30、2027-01-02 11:30はそれぞれ1週/2週/30日基準（実施時刻は操作者に合わせ記録）。12-06の72hは12-07評価に統合。新規評価は追記、旧結果の誤り訂正は理由を残す。
+
+## 2026-12-07 09:25:47 JST 経過評価
+根拠: 操作者提供 evaluation_20261207_092547.json (802094 bytes), API errors 0、運用HEAD 46c408a20e6f2b88bd2f5fdfe718654f048c97ce。全体93.9297h、Phase II約69.9297h。市場モデル上の完了分2735分/Phase II 1310分。全4同時2717/2735=99.34%、USDJPY/AUDJPY/AUDUSD各2721、MXNJPY2717。12-04 14:25–14:38計画停止相当13分を除く全4同時2717/(2735-13)=99.82%（観測分子は不変）。Phase II 1297/1310=99.01%、計画停止除外100%。ERROR0、WARN AI32/news20/feed11、recovery11。前回観測率は暦分母、今回は市場モデル分母で直接比較不可。
+現在4/4 ready、executor true v1.020 enabled/trade_allowed false、orders0、未解決0、発注/opt-in false、研究ON、premium OFF。仮想150000円、risk1.51%、daily3%、DD8%、leverage cap5、confidence.65。swap manual ready false、期限切れ。settlement4621、履歴連続、実付与未検証、adjustment -30円帰属不明。PC CPU1.7%、RAM50.7%、SSD60℃ healthy。
+新AI233（tech101/fund132）、旧161（tech101/fund60）。最新4×2 Phase II、4×7足、W1/MN1 confirmed_closed。方向的中率旧15m21/40=52.50%, 1h17/40=42.50%, 4h20/40=50%, 24h21/28=75%; 新15m59/121=48.76%, 1h51/112=45.54%, 4h52/93=55.91%, 24h/7d評価なし。新tech spread控除平均 -2.954/-3.500/-1.689bp、fund -1.782/+1.863/+4.441bp。旧新の時期・対象差あり。paired同一新requestの総合方向vs horizon: n111/102/82、旧型48.65/44.12/51.22%、新47.75/45.10/52.44%、全時間軸で両方平均net負。校正52区分、最大n12、合格0。新評価1165 horizon件中 observed499/missing338/pending328（休場を含む、原因別未集計）。統合68中有効0、origin不一致56、鮮度12。通貨bias20中有効0。MT4 lead16 usable0（origin>5分）、local4 usable0（aligned history不足）。累積lead 1h166/344=48.26%、4h160/332=48.19%、24h24/80=30%、7d0。
+累積研究9件（8 closed/1 open）、A6 closed -1085.9148円(-.723943%)、勝率33.33%、PF.39836、平均-180.9858円、DD.9277%。D2 closed +721円(+.480667%)、平均360.5円、DD1.2191%、open1、PFは損失標本なしで未算定。他4は0。期間内決済はA1 -348円のみ、期間内新規A/D各1。A id8 12-04 08:38:08 BUY USDJPY .01 entry160.905 TP161.400 peak161.165(+260円)、22:30:06 SL160.557(-348円)。旧6決済全同一、未armed。D id9 12-04 14:58:15 MXNJPY BUY .37 entry8.118 SL8.086 TP8.166 peak8.146(+1036円)、新11全open/unarmed、現在評価損益未抽出。17 trialsは2cohort、独立取引ではない。混合policy、選定未成立。
+全期間hourly候補2160、eligible2、除外2158: context1307、adverse335、AI/EMA313、swap70、その他133。Phase II近似1008中eligible2。現在48候補eligible0、swap40/F closed-bar8。swap gateは全戦略evaluateに存在、Fの先行gateで8件は別理由。実デモ新規発注0、AUDUSD決済+840円は期間全体内・Phase II前（raw timestamp境界bufferで重複表示されるため二重計上禁止）。残高/equity5000597、開始equity4999992から+605円、前回cutoff以降変化なし。
+API期間250完成、tech202/116.202492円、fund48/46.30446円、合計162.506952円。Phase II近似134完成/110.64492円。月累積361.72272円、残2638.27728円、API72h暦線形推計1160.11円。市場稼働時間を22×24hに換算した参考値全期間1882円/Phase II2676円（休場中fund費用も含み過大推計の可能性、請求額でない）。週末込み推計だけで余裕判断しない。
+開発目標101倍、252日仮定日利1.84827%、月利46.90169%。現行データで実現可能性未証明。Aの負期待値、候補頻度、統合時刻、目標前利益保護、swap gateが研究課題。日次幾何収益/回復/破綻推計は十分な連続評価損益・標本なし、算定しない。安全制約を変更しない。原始JSONはPC側に保管、文書のみ更新。次回12-10 11:30を基準、swap更新は先行。追加研究設計は提案、未承認・未実装。
+
+### 12-07 スワップ復旧追跡
+操作者提供の読み取りAPI結果。初回登録はexpiry=12-09 09:47:29 JST、ready=false。コード上、有効な登録と日数basisの適格性は別。再登録後 ready=true、basis=assume_daily、date=2026-12-07、expiry=2026-12-09T09:57:27.293143+09:00、eligible=true。研究ON、発注/opt-in false。候補48中成立0、context26/adverse8/F closed-bar8/AI-EMA6、swap理由0（先の40件から解消）。他gateの緩和なし。実付与・入力値の公式値との一致は独立確認していない。次回失効前更新、12-10評価継続。原始評価のcutoff/成績は変更しない。
+
+## 早期実装（2026-12-07、CI・Windows検証待ち）
+G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIVERGENCE 同一60m整合・乖離縮小0.2以上、K_PROPAGATION 先行モデルまたはfund更新代理（価格反応0.25ATR以内）、L_ADAPTIVE train30/holdout20の局面別選択（不足時待機）を独立仮想bookに追加。既存6book/48候補と新6book/48候補はAPIで分離（shadow_research）。新規全bookは同一既存TR20主方式・11比較、追加PRE-BE（0.5ATRで建値）/PRE-ATR（1ATRでpeak-ATR）/PRE-50（1ATRでpeak半分保持）は別tableで将来entryのみ比較、SL/TP優先・観測quote決済。gate診断は独立評価可能な条件とfirst reasonを記録、依存数値判定は未評価を明示。共通60分反実仮想はhour単位重複除去、実観測bid/ask・追加1pip stress、欠損はmissing、取引成績とは別。CTRL_AGREE_60は方向一致の診断対照で独立bookなし。新戦略は両contextの安全性・鮮度・重大risk、swap、損失/lot/cooldown上限を維持し、方向一致を戦略別に変更。H1 ATRの半分をstress幅仮説とし予測値とは区別、risk枠の20%を費用予約、負swap1日と追加1pipを合算確認、正swapを期待値に加えない。予測元時刻の期限で決済。Kはニュース配信時刻ではなくAI更新代理、因果未証明。Lは未成熟なら選択なし、固定最初30件と共通時刻cutoff後20件、固定TP試行のcost後Rを比較、train winnerをholdoutで反証しrunner-upへ後付け変更しない。API追加なし、MT4/発注経路変更なし。既存DB履歴は維持、追加tableのみ。UIに独立研究と薄灰entry枠。運用反映はCIとWindows安全配備後。閾値は固定探索仮説で収益性未証明。

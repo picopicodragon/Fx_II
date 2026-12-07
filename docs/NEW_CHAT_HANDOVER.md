@@ -1,0 +1,32 @@
+# 新しいチャットへの引継ぎ方法
+更新 2026-12-07 JST。GitHub privateリポジトリ picopicodragon/Fx_II の docs と同じディレクトリに置く。初版は develop/v0.4.0-specification、運用 branch develop/v0.4.0。新チャットでGitHub接続が必要な場合は操作者が許可する。文書専用branchを本番PCにpullする必要はない。
+## 手順
+1. 新しいFx_IIプロジェクトのチャットを開く。
+2. 下の「コピー用指示文」を全文貼り付ける。
+3. AIが文書の読み込み、最新の運用branchと文書branchの比較、未解決事項・次作業を整理する。実行済みと未検証を区別させる。
+4. 新チャット開始時に運用状態を変更しない。必要ならHANDOVERのread-only診断を実行し結果を共有する。秘密は貼らない。
+5. 仕様が変更されたら、その都度関連仕様書を更新し、実装と同じ変更単位で記録する。チャット終了/移行時にはCURRENT_STATUS/HANDOVERを最新にする。文書の所在が変わったら本書も更新する。
+## コピー用指示文
+```text
+Fx_IIの開発を引き継げ。
+GitHub privateリポジトリ picopicodragon/Fx_II を接続し、まず develop/v0.4.0-specification の docs にある以下の文書を全文読め。
+- SPECIFICATION.md
+- CURRENT_STATUS.md
+- ROADMAP.md
+- VALIDATION_HISTORY.md
+- CHANGELOG.md
+- HANDOVER.md
+- NEW_CHAT_HANDOVER.md
+- ai-disagreement-research.md
+運用branch develop/v0.4.0 の最新HEAD・ソース・テスト・既存詳細docsも確認し、運用版と文書版の差異、実装済み/検証済み/未検証、未解決事項、次回作業を整理せよ。将来、文書が運用branchへ正式統合されていれば、より新しい整合済み文書を採用し根拠のSHAを示せ。古いチャット記憶だけで判断しない。
+開発上の必達目標は年間複利10,000%、上位100,000%。資産保全を制約とし、既存知識を限界とせず新仮説を実証・反証・改善する。目標は保証ではなく、証拠に反する収益主張・リスク緩和は禁止。
+仕様の変更が発生した場合は都度、関連仕様書・変更履歴・状態・計画・評価履歴・引継ぎを必要に応じて同一変更単位で更新せよ。実装のみ変更して文書を放置することを禁止する。予定と実装事実を区別し、根拠・SHA・CI・Windows検証・残課題を記載せよ。
+12/07承認済の方向乖離・時間軸差・取引機会拡大研究（AI-004/STR-004/VAL-004）を引き継げ。G〜Lはfeature branch実装済、CI/Windows検証待ち。既存戦略と独立shadowで比較し、費用控除後期待値・取引頻度・安全性を同時検証する。方向条件の検証を安全gateの一律緩和と混同しない。
+実口座発注禁止。現行研究ON/デモ発注OFF/予算3000円/追加精密レビューOFFを勝手に変えない。DB・評価履歴をリセットしない。Windows実行は原則一括PowerShellで提示、安全承認・MT4操作以外の手作業を最小化せよ。ソース、テスト、仕様を整合させ、CIとWindows実測を区別し、未完を完了と報告しない。
+読み込み完了後に最新の現状と次回作業を簡潔に示せ。実装/運用変更は具体的な作業指示に従い、読み込みのみでは実行しない。
+```
+## 現時点の注記
+2026-12-07 09:25:47評価完了。次回評価は12-10 11:30基準。swapは12-07再登録でready/eligible=true、assume_daily、期限12-09 09:57:27 JST。失効前に最新公式値と日数前提を確認更新。次回改修でentry三角形のグレー枠。初版は全ソース逐行監査ではなく、現行コードの主要モジュール・既存docs・運用報告を統合したもの。GitHubアクセス不可なら文書をユーザーに添付してもらい、不明点を明記する。機密情報を要求しない。
+
+## 早期実装（2026-12-07、CI・Windows検証待ち）
+G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIVERGENCE 同一60m整合・乖離縮小0.2以上、K_PROPAGATION 先行モデルまたはfund更新代理（価格反応0.25ATR以内）、L_ADAPTIVE train30/holdout20の局面別選択（不足時待機）を独立仮想bookに追加。既存6book/48候補と新6book/48候補はAPIで分離（shadow_research）。新規全bookは同一既存TR20主方式・11比較、追加PRE-BE（0.5ATRで建値）/PRE-ATR（1ATRでpeak-ATR）/PRE-50（1ATRでpeak半分保持）は別tableで将来entryのみ比較、SL/TP優先・観測quote決済。gate診断は独立評価可能な条件とfirst reasonを記録、依存数値判定は未評価を明示。共通60分反実仮想はhour単位重複除去、実観測bid/ask・追加1pip stress、欠損はmissing、取引成績とは別。CTRL_AGREE_60は方向一致の診断対照で独立bookなし。新戦略は両contextの安全性・鮮度・重大risk、swap、損失/lot/cooldown上限を維持し、方向一致を戦略別に変更。H1 ATRの半分をstress幅仮説とし予測値とは区別、risk枠の20%を費用予約、負swap1日と追加1pipを合算確認、正swapを期待値に加えない。予測元時刻の期限で決済。Kはニュース配信時刻ではなくAI更新代理、因果未証明。Lは未成熟なら選択なし、固定最初30件と共通時刻cutoff後20件、固定TP試行のcost後Rを比較、train winnerをholdoutで反証しrunner-upへ後付け変更しない。API追加なし、MT4/発注経路変更なし。既存DB履歴は維持、追加tableのみ。UIに独立研究と薄灰entry枠。運用反映はCIとWindows安全配備後。閾値は固定探索仮説で収益性未証明。

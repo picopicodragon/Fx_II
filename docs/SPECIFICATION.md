@@ -1,0 +1,66 @@
+# Fx_II 仕様詳細
+版: 1.2（G〜L実装・運用反映待ち） / 策定日: 2026-12-04 JST / 更新: 2026-12-07 JST / 対応実装: 46c408a20e6f2b88bd2f5fdfe718654f048c97ce
+本書は恒久仕様と研究開発方針の原本。稼働状態は [CURRENT_STATUS.md](CURRENT_STATUS.md)、予定は [ROADMAP.md](ROADMAP.md)、評価は [VALIDATION_HISTORY.md](VALIDATION_HISTORY.md)、変更は [CHANGELOG.md](CHANGELOG.md)、引継ぎは [HANDOVER.md](HANDOVER.md) と [NEW_CHAT_HANDOVER.md](NEW_CHAT_HANDOVER.md)。過去の設計文書は履歴として残す。旧READMEの初期USDJPY専用・固定時刻等の説明を現行4通貨スケジューラにそのまま適用しない。
+
+## 01 開発理念
+人類の蓄積した金融工学、統計、情報理論、制御、複雑系、行動経済、機械学習等を横断し、既存手法を限界とせず独自仮説を構築・反証・再設計する。目標に妥協せず、検証に妥協せず、事実に誠実である。失敗や見送りも研究対象。2026-12-07承認: AI方向不一致を一律に危険とせず、時間軸差・相場転換・情報伝播として利用できるかを正式研究対象にする。安全制約下で取引機会の増加と費用控除後の収益性を同時に検証する。既存金融理論を限界とせず新仮説を試す。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)（研究要求承認済み、早期実装・運用反映待ち）。市場の予測可能性やAI能力を前提として保証しない。過剰レバレッジ、過学習、評価の選別で見かけの収益を作らない。
+## 02 開発目標
+必達開発目標: 年間複利収益率10,000%（資産101倍）。上位目標100,000%（1001倍）。元本150,000円の場合、それぞれ15,150,000円、150,150,000円。252取引日仮定の必要幾何平均日利は約1.85%、2.78%。利益再投資・税前の数学上の目標であり、現行実装の収益予測・保証ではない。未達時は仮説と実装を改善し、安全制約を緩める理由としない。短期年率換算のみで達成判定しない。資産保全を制約条件とする。将来実口座は別途検証・承認が必要で現状禁止。
+## 03 構成
+Windows 11 / Python / FastAPI / JavaScript / SQLite / 楽天MT4 DEMO / OpenAI API / GitHub private。MT4 FILE_COMMON CSV → bridge/portfolio → multi_engine → indicators, AI, research → store → localhost UI/SSE。注文経路は研究と分離した demo_auto/demo_transport/dispatch_envelope/Executor。通知は Gmail 主、LINE ポジション変化のみ。データ取得・分析・判断・発注を分離する。
+## 04 環境と起動
+リポジトリ picopicodragon/Fx_II、運用ブランチ develop/v0.4.0。Windowsローカル C:\Users\Suzuki\Documents\ChatGPT\Fx_II。venv .venv、setup.ps1 は初期セットアップ時のみ、通常は scripts/start.ps1（python -m fxii start）、停止 Ctrl+C。http://127.0.0.1:8765/。起動時 FXII_DEMO_EXECUTION=0 を維持。MT4は別プロセス、Windowsログオンとスリープ無効が必要。Python起動タスクはMT4を起動しない。config.home(): FXII_HOME または LOCALAPPDATA/Fx_II、config.shared(): FXII_BRIDGE_DIR または APPDATA/MetaQuotes/Terminal/Common/Files/Fx_II。秘密はWindows環境変数等の既存保管先のみ。APIキー、SMTP/LINE秘密、bridge token、口座・ticket生データを文書/ログ共有に含めない。
+## 05 運用条件と設定
+対象 USDJPY, MXNJPY, AUDJPY, AUDUSD。JPYデモ口座 RakutenSecurities-Demo。現在仮想元本150,000円/研究book、予算3,000円/月、追加精密AIレビューOFF、デモ発注OFF、研究ON。設定値とコード既定値を区別する。config.Settings既定: risk_per_trade_pct 1.0、max_risk 5.0、daily_loss_limit 3.0、max_drawdown 8.0、max_spread 2.5pip、min_confidence .72、SL ATR1.8、TP ATR2.7、min_RR1.3、max_open_positions1、cooldown180分（30–1440整数）、monitor5秒、AI cooldown15分、swing7日、portfolio leverage cap5。画面で確認された取引リスク1.51%は現行設定観測値であり全通貨・戦略の実効リスクを保証しない。各経路により厳しい上限がある。USDJPYのSettings.symbolは主口座設定であり4通貨観測を否定しない。
+## 06 MT4連携
+Bridge USDJPY、Observer MXNJPY/AUDJPY/AUDUSD、別USDJPYチャートに Fx_II_DemoExecutor 1.020（EnableDemoExecution=false, PollSeconds=2）。既存チャート上書き禁止。MT4プロファイル Fx_II_ForwardTest を保存し再起動時に全EAを確認。Executorのheartbeatは demo_v040/executor.csv。15秒以内のmtime/UTC時刻、8列、主口座ID/server/currency一致、主snapshot35秒以内等を検証。read_executor_heartbeatは共有違反のみ50/100/200/400ms再試行、書込/発注は再試行しない。enabled/trade_allowedがfalseでも接続可能。価格・ポジションは別証拠で確認。通常監視のquote120秒以内、主/observerの鮮度・ID・単位を確認。実際のポジションと仮想bookを混同しない。
+## 07 テクニカル
+必須5足 M5/M15/H1/H4/D1、Phase II追加 W1/MN1（任意追加、未取得でも必須5足のreadyを変更しない）。閉じた足のみ、150本まで、追加長期足は65以上連続・現行期間除外・broker clock/ID/freshness確認。EMA20/50, RSI, ATR, MACD, Bollinger, ADX等、Phase IIはEMA傾き/ATR、MACD histogram差/ATR、RSI差、band幅比、支持抵抗距離。未確定足・欠損値を捏造しない。実行時刻は multi_engine/next_policy/market の現行イベント・鮮度・cooldown制御に従い、旧固定スロット説明を採用しない。週末は予定された閉場ギャップのみ許容。
+## 08 ファンダメンタル
+公式RSS/承認済み集約RSS、通貨別関連性・鮮度・カバレッジ、経済カレンダー、許可済み構造化マクロ。4通貨共通batch、通常/重要イベントと予算・cooldown制御。休場はニュースpoll1800秒、テクニカル停止、ファンダメンタルは条件付き（休場中のAPIゼロを保証しない）。情報欠損はUNKNOWN、推測値の捏造禁止。BLS 403 は許可されたローカル公式ICSのみ代替可能、アクセス制限回避禁止。外部データ利用権・時刻・改訂・遅延の確認を要す。
+## 09 AI分析
+モデル gpt-4.1-mini、ローカル固定料金表入力0.40/出力1.60 USD/百万tokens、為替下限180円、安全係数1.5、予約15円/回、max_input_chars12500（設定既定、最新外部価格ではない）。予算配分 technical60%, fundamental30%, shared10%、総額・共有枠超過不可。追加精密レビューは別枠検証で現在OFF。Phase II追加は既存リクエスト内、呼出頻度は増やさずtoken増はあり得る。既存action BUY/SELL/HOLD/KEEP/CLOSEと独立したmarket_direction/assessmentを区別。矛盾した既知enumはHOLD/UNKNOWN, confidence0等に安全側正規化。risk_codes_v2: Lv1明示記述観測、Lv2未解決/未知、Lv3重大。未知コードはOTHER_UNRESOLVED、勝手な部分一致禁止。5予測 horizon 15,60,240,1440,10080分、BUY/SELL/NEUTRAL/UNKNOWN と0–1 confidence、無効/欠損はUNKNOWN0。confidenceは未校正方向正解推定で勝率ではない。phase2 metadata ai_quality_phase2_v1、旧 quality_policy を互換維持。optional enrichは制限内で削減しcore JSONを切断しない。通貨biasは同一batchのペア方向からの派生投票で独立検証済み強弱指標ではない。
+## 10 先行予測
+H1時刻完全一致のlead/lag、1/4/24/168h、chronological split、重複ラベルpurge、holdout非重複、基準zero/学習meanへのMAE5%改善、方向55%以上等の実験ゲート。local_model_qualityはlogistic/boosted stumps/ensemble/cross-FXと固定momentum/reversion baseline比較、accuracy/Brierを満たさないモデルは利用不可。鮮度と利用可否を区別。外部H1観測は許可された正確なcloseと時刻のみ、遡及入力・補間禁止。Twelve Data collectorは任意・未稼働、権利/設定/単一scheduler必要。相関は因果証明ではない。
+## 11 売買研究
+strategy_research.py の6独立book、60秒研究周期、各book一建玉、4ペアBUY/SELL候補、既存bookと履歴を維持。全新規候補にfresh AI context、日次basis手入力swap、quote/identity/risk/spread/cooldown/損失上限等。価格損益ベースequityで sizing、正の仮想swapを資金に加えない。仮想margin 5% ask notional、broker確認済みではない。advisory2をpair/volatility/config上限で制限、MXNJPYは特に低い上限。独自scoreは比較可能な期待値ではない。
+- A_TREND: H1/H4 EMA方向一致、両AI sufficient方向一致、confidence max(trial,settings)以上、未解決riskなし。通常SL/TP scenario。
+- B_LEAD: 有効で鮮度内の1h予測方向・正のstress、期限1h、日次carry0扱いでも負carry予約。
+- C_REVERSAL: H1 RSI<=35/ >=65かつband外、M15変化とMACD転換確認、中央bandへの半分（H1 ATR上限）、24h期限。
+- D_CARRY: 静穏range（H1/H4 ADX<25、EMA差<=ATR）、正carry必要、0.25 H1 ATR逆行、正carry半減stress、設定swing期限。
+- E_ROLLOVER: longのみ、火〜金JST、名目DST対応cutoff前90–30分。仮定1日credit、0.1ATR逆行/最低1pip往復/tick reserve、cutoff+30分spread<=1pipでexit、+90分fresh tradable quoteで期限。SL/TP優先、曖昧な決済に仮想creditなし。
+- F_PULLBACK: D1/H4 EMA・傾き、H4 ADX>=20、H1押目/戻りRSIとband、M15 adverse histogram縮小。AI方向非反対・confidence床、quote移動<=0.35 H1 ATR、M15 signal bar dedup、24h。H1 middle band/1.5ATR上限、半move stress。F2/F3未実装。
+B/C/D/E/Fは高volatility/strong adverse/未解決risk/opposing macro等の門番を維持。現行研究 entry policy independent_context_v2、F trend_pullback_early_v1、risk_codes_v2。Phase II horizon統合は診断のみで実際のentryに未採用。legacy paper/comparisonは独立経路。B〜Eは両AIの同方向自体を必須とせず、反対macro confidence>=.65等を拒否する。新研究 G〜L（単独AI・時間軸分離・乖離転換・情報伝播・動的選択）は既存6bookと分離して実装。運用反映待ち。方向条件の検証と重大risk/資金/データ安全gateの維持を区別する。
+## 12 決済
+primary TR-20 (target_trailing_v1) を保持。新規cohortに TP-00, TR-10/20/30/40/ATR, TR-10F/20F/30F/40F/ATRF の11方式、6×11=66理論比較、独立66口座ではない。TP-00固定、TRは目標到達でarmしピーク利益距離から10/20/30/40%戻りまたはentry ATRでexit。F系 target_floor_trailing_v1 は保持距離 max(元TP距離, TR保持距離)、初回target到達は継続、次観測以降lineに達すればexit。BUY bid / SELL ask、SL優先、期限/E条件維持。観測quoteで決済しgap時にline価格を捏造しない。floor未達決済も記録。旧cohortに追加trialの遡及生成禁止。比較は同一entry/lot/SL/targetの完全cohortのみ。brokerのTPは別経路、F系未採用。
+## 13 資金・リスク
+決定論的コードがlot、pip/tick、quote-to-JPY、SL/TP、risk、証拠金、gross exposure等を計算。AIが直接注文量を決定しない。JPYペアとAUDUSDの換算を区別。各経路の実装上限・最小lot・lot grid・負swap予約を守る。positive carryで損失枠を増やさない。仮想損益は実約定・commission・gap/slippageを完全再現しない。複利成長と破綻リスクは今後の評価対象。実口座移行・リスク引上げ・自動昇格は別途承認。目標未達を理由に制約を解除しない。
+## 14 スワップ
+manual_swap.py、4通貨native quote currency/10,000units、BUY/SELL、JST日付、account/server結合、basis unknown/assume_daily/confirmed_daily。48h有効。unknownは日次推計不可、欠損はnullでzero扱いしない。日次basis切れで新規研究候補を止める（既存exit観測維持）。MT4 raw、公式表示、手入力仮定、実付与を別管理。公式自動収集は明示許可取得までOFF。丸め、実換算、曜日/休日/複数日、balance adjustmentを独立照合。未確認をverifiedにしない。仮想swapは実付与ではない。
+## 15 UI
+全ページ共通4通貨カード、合計損益/lotは全証拠一致時のみ、欠損ならnull。価格/スプレッド/AI confidence、ローソク足・指標・カーソル追従日時価格（明るい黄色、JST推定/srv fallback）、選択足OHLC/指標、実際の決定履歴timeline tech/fund別、24h/7d/30d/all・最大500/kind・打切明記。取引履歴ALL/4ペア100/page、実約定履歴・order journal別、終了理由は推定で断定しない。AI品質、仮想戦略、swap、resource、journal、通知設定画面。次回UI要求: entry三角形BUY/SELLに明るい灰色細枠 #D1D5DB 1–1.2px（予定、現行未実装）。
+## 16 通知
+Gmail通常120分集約（空送信なし、最大10最新詳細+件数、発報日時JST）、重要news/異常/復旧/positionは即時経路、SMTP acceptance≠受信。Fx_II独自Gmail日月件数capなし、provider制約あり。LINEはbroker-owned positionの実変化のみ、初回baseline、P/L変動/拒否/unknownは対象外、manual test無効。Windows HKCU Environmentの既存9設定と明示確認済みLINE bot pinを使用、秘密復元/上書き禁止。重複抑制・backoff・不明送信自動再送禁止。詳細 notification-policy.md。
+## 17 データ・API
+SQLite fxii.sqlite3。store.py DDL/migrationが正確なschema原本。pair_samples, pair_trades, balance_adjustments, decisions, ledger, events, demo_transport, ai_quality_quotes, strategy_trades, strategy_exit_trials, strategy_evaluations, strategy_cycles 等。時刻epoch/JST表示を区別。DBの削除・履歴書換・リセット禁止。読み取り評価はread-only接続、共有時redact。localhost bootstrap token→X-FXII-Token、GET /api/status, /portfolio, /execution/demo, /execution/paper, /strategy-research, /ai-quality, /settlement-evidence, /swap-reference, /journal, /trade-history, /research, /resources（すべて/api配下）。POST設定/発注/停止/登録は明示目的・承認のみ。SSE/stream。実装のroute/payloadはwebapp.pyで都度確認する。API tokenは出力しない。
+## 18 安全
+実口座拒否。MT4デモ発注はprocess opt-in、EA input、MT4 trade_allowed、UI consent、fresh verified account/margin/carry/quote、lease、risk、flat/未解決注文なし等全条件。短期lease、重複排除、consume-before-send、ACK照合、unknown隔離、即時再送/自動rearm禁止。既存実注文のSL/TPを勝手に変更しない。未接続/異常時fail closed。発注停止でもExecutor heartbeatは動作。position-safe deploymentは事前証拠→graceful stop→DB backup/integrity→fast-forward→restart off→事後同ticketまたは照合済みclose確認。失敗時自動rollbackや強制注文なし。安全確認の手動操作は例外として必要。
+## 19 評価
+実測期間、停止、休場、active session、データ欠損と分母明示。旧/新AI phase/risk/exit/sizing cohort分離、同条件paired、遡及backfillなし。ai_quality_quotesは実観測1/min、始終点実quote・許容120秒、gap>180秒で経路指標除外。方向hit≠取引勝率、spread控除方向収益別。Phase II horizon別、same-request baselineとpaired方向比較、因果A/Bではない。confidence calibrationはchronological 70/30、bucket別最低30 train+30 holdoutかつ全体最低sample条件、非重複、holdout Brier改善確認、auto採用なし。strategy/horizon診断はfresh origin alignment、両AI sufficient/同方向/min confidence .65/risk<2、lead使用時も一致、entry未接続。評価API上限（最新500/30日等）によるサンプル制約確認。PF、期待値、最大DD、回復期間、日次幾何収益、risk調整後収益、破綻推計、コスト、容量制約を追加予定。小標本は評価不能を明記。
+## 20 開発・文書管理規則（必須）
+**仕様変更が発生した場合は都度仕様書を更新する。実装のみ変更して文書を旧状態に残すことは禁止。** 仕様・実装・運用・評価状態を区別し、承認された要求をROADMAP、恒久仕様を本書、検証結果をVALIDATION_HISTORY、稼働状態をCURRENT_STATUS、変更理由・対象commit・試験結果をCHANGELOG、最新引継ぎをHANDOVERへ反映する。関連する既存詳細文書も更新。仕様変更と実装を同一変更単位でレビューし、文書だけ先行する場合は「予定/未実装」と明記。時刻・branch・SHA・根拠・未解決を残す。全ての変更で文書影響有無を確認し、影響なしならその理由を記録。文書とコードが矛盾する場合は安全側の実装を維持して差異を明示し是正、目標を実装事実にすり替えない。
+作業はGitHub private、現行HEAD確認→feature branch→実装/テスト/文書→CI→Windows隔離試験→position-safe deploy。既存CI Windows Python3.12、PowerShell parser、node --check、node --test、pytest。CI緑はWindows MT4実動作や収益性の証明ではない。Windows操作は原則一括PowerShell、手動修正不要、必要な安全承認・MT4操作のみ例外。着手した実装は中断せず可能な範囲で検証まで、Windows実行は操作者に委ねる。失敗を隠さず実行ログを確認。未追跡ファイルを勝手に削除/commitしない。動作中の評価期間は不要な再起動・改修を避ける。旧ブランチ前提のdeploy scriptを無条件再利用せずallowlist/HEAD/差分を確認。文書専用branchは実装deployを要求しない。
+## 21 実装と検証状態
+[CURRENT_STATUS.md](CURRENT_STATUS.md) 参照。Phase II実装済み、精度の向上は未証明。仮想研究とbroker実注文を区別。
+## 22 改修予定
+[ROADMAP.md](ROADMAP.md)。要求の消失防止。評価に基づく次期設計、未実装UI要求、swap・外部feed・モデル・複利評価。
+## 23 履歴
+[CHANGELOG.md](CHANGELOG.md) と既存v0.2.0/v0.3.0/v0.4.0等。旧記述は当時の仕様であり最新保証ではない。
+## 24 引継ぎ
+[NEW_CHAT_HANDOVER.md](NEW_CHAT_HANDOVER.md) の起動文を新チャットへ。最新実装SHAと稼働状態を確認してから作業。会話記憶を唯一の根拠としない。
+
+## 根拠と限界
+照合対象: README、docs/ai-quality-phase2.md, strategy-research.md, v0.4.0.md, chart-timeline.md, notification-policy.md, official-swap-audit.md、config/multi_engine/strategy_research/profit_trailing/quality_phase2/demo_transport/manual_swap/budget/webapp、Executor、CI/start script、2026-12-04までの運用報告。全ソース・全DB列・全試験の逐行監査ではない。詳細な数式、schema、例外条件の最終確認は対応モジュールとtestを参照。未確認事項は推定で確定しない。
+
+## 早期実装（2026-12-07、CI・Windows検証待ち）
+G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIVERGENCE 同一60m整合・乖離縮小0.2以上、K_PROPAGATION 先行モデルまたはfund更新代理（価格反応0.25ATR以内）、L_ADAPTIVE train30/holdout20の局面別選択（不足時待機）を独立仮想bookに追加。既存6book/48候補と新6book/48候補はAPIで分離（shadow_research）。新規全bookは同一既存TR20主方式・11比較、追加PRE-BE（0.5ATRで建値）/PRE-ATR（1ATRでpeak-ATR）/PRE-50（1ATRでpeak半分保持）は別tableで将来entryのみ比較、SL/TP優先・観測quote決済。gate診断は独立評価可能な条件とfirst reasonを記録、依存数値判定は未評価を明示。共通60分反実仮想はhour単位重複除去、実観測bid/ask・追加1pip stress、欠損はmissing、取引成績とは別。CTRL_AGREE_60は方向一致の診断対照で独立bookなし。新戦略は両contextの安全性・鮮度・重大risk、swap、損失/lot/cooldown上限を維持し、方向一致を戦略別に変更。H1 ATRの半分をstress幅仮説とし予測値とは区別、risk枠の20%を費用予約、負swap1日と追加1pipを合算確認、正swapを期待値に加えない。予測元時刻の期限で決済。Kはニュース配信時刻ではなくAI更新代理、因果未証明。Lは未成熟なら選択なし、固定最初30件と共通時刻cutoff後20件、固定TP試行のcost後Rを比較、train winnerをholdoutで反証しrunner-upへ後付け変更しない。API追加なし、MT4/発注経路変更なし。既存DB履歴は維持、追加tableのみ。UIに独立研究と薄灰entry枠。運用反映はCIとWindows安全配備後。閾値は固定探索仮説で収益性未証明。

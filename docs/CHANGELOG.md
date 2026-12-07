@@ -1,0 +1,33 @@
+# Fx_II 変更履歴（引継ぎ用）
+初版 2026-12-04。過去履歴はGitと既存docsを原本とし、ここでは主要変更を要約。短縮SHAは特定のための手掛かり、実作業時は完全SHAを取得する。
+| JST | commit | 内容・検証 |
+|---|---|---|
+| 12-03 11:30 | a1c5ffc | 評価基準、F_PULLBACK追加で6戦略、旧6決済方式 |
+| 12-03 | a726b656 | 資産/ペアグラフ、全4証拠の含み損益、実履歴とbalance adjustment分離 |
+| 12-03 | a1e4b46 | 通知詳細 |
+| 12-04 | d3b655d | dashboard details、カーソル日付価格/選択指標、共通4カード、取引履歴、Gmail発報日時。168 focused/406 full/14JS |
+| 12-04 | b279c28 | fixed TP floor trailing追加、11 exit variants、primary TR20維持。旧cohort遡及なし |
+| 12-04 | 063b75a85d793516a1137f23e165085020f86d75 | Phase II-A risk registry/5 horizon schema、CI47249070654 success |
+| 12-04 | d5bb6bf69370e40a69e1adb7d7a85d7dc51770b1 | Phase II-B 7足/特徴/通貨evidence、CI47249264910 success |
+| 12-04 | 8999dd4c0e0b0bd716f306ba70c6a48bc86a1695 | Phase II-C cohorts/calibration/integration診断、CI47249565072 success |
+| 12-04 | 46c408a20e6f2b88bd2f5fdfe718654f048c97ce | Phase II hardening、CI47249856899 success、442Python/14JS、Windows実動確認、精度未証明 |
+| 12-04 | 変更なし | Windows Update、MT4 EA復旧、発注停止維持 |
+| 12-04 | 文書専用branch develop/v0.4.0-specification | 仕様詳細・状態・roadmap・評価履歴・変更履歴・引継ぎ・新チャット手順の初版、仕様変更時の文書更新義務。コード/DB/運用変更なし |
+以後は仕様変更ごとに同時更新。日時、変更理由、要求ID、対象path、親/実装SHA、CI/Windows試験、実装/検証/未解決の区別、運用反映日、文書影響を記録する。初版文書自身のSHAはGitで確認（自己参照不可）。
+
+## 2026-12-07
+文書専用branchに93.93h経過評価、最新状態、次期研究提案、引継ぎを追記。運用コード・恒久仕様・DB・設定変更なし。仕様変更なしのためSPECIFICATION本文は維持。根拠はVALIDATION_HISTORY。文書CIは当該commitのActionsで確認。
+
+### 2026-12-07 スワップ復旧追記
+操作者報告の再診断を状態・評価履歴・引継ぎ・計画に反映。期限12-09 09:57:27 JST、assume_daily、ready/eligible true、swap除外0。仕様・運用コード・DB変更なし。通知/UI改善は提案のみ。
+
+### 2026-12-07 AI方向乖離・取引機会拡大研究
+ユーザー承認に基づきAI-004/STR-004/VAL-004を正式研究対象に追加。SPECIFICATION 1.1、ROADMAP、CURRENT_STATUS、HANDOVER、NEW_CHAT_HANDOVER、詳細 ai-disagreement-research.md を更新。G〜L・検証設計は提案、未実装。現行ソース46c408aの方向gateを照合。運用コード/設定/DB/実発注/現行評価期間は変更なし。文書CIは当該commitで確認。
+
+## 12-07 早期並行研究方針
+12-10評価を待たずG〜Kの独立shadowを段階的に実装・検証する方針。既存A〜F/11決済方式、DB、評価開始時刻、発注OFF、予算・安全上限を維持。新研究は独立開始時刻と共通期間対照を記録。Lは独立検証後。必要な安全配備停止は記録し、CI・Windows検証前に稼働済みとしない。現時点は文書方針のみ、コード未変更。
+
+## 早期実装（2026-12-07、CI・Windows検証待ち）
+G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIVERGENCE 同一60m整合・乖離縮小0.2以上、K_PROPAGATION 先行モデルまたはfund更新代理（価格反応0.25ATR以内）、L_ADAPTIVE train30/holdout20の局面別選択（不足時待機）を独立仮想bookに追加。既存6book/48候補と新6book/48候補はAPIで分離（shadow_research）。新規全bookは同一既存TR20主方式・11比較、追加PRE-BE（0.5ATRで建値）/PRE-ATR（1ATRでpeak-ATR）/PRE-50（1ATRでpeak半分保持）は別tableで将来entryのみ比較、SL/TP優先・観測quote決済。gate診断は独立評価可能な条件とfirst reasonを記録、依存数値判定は未評価を明示。共通60分反実仮想はhour単位重複除去、実観測bid/ask・追加1pip stress、欠損はmissing、取引成績とは別。CTRL_AGREE_60は方向一致の診断対照で独立bookなし。新戦略は両contextの安全性・鮮度・重大risk、swap、損失/lot/cooldown上限を維持し、方向一致を戦略別に変更。H1 ATRの半分をstress幅仮説とし予測値とは区別、risk枠の20%を費用予約、負swap1日と追加1pipを合算確認、正swapを期待値に加えない。予測元時刻の期限で決済。Kはニュース配信時刻ではなくAI更新代理、因果未証明。Lは未成熟なら選択なし、固定最初30件と共通時刻cutoff後20件、固定TP試行のcost後Rを比較、train winnerをholdoutで反証しrunner-upへ後付け変更しない。API追加なし、MT4/発注経路変更なし。既存DB履歴は維持、追加tableのみ。UIに独立研究と薄灰entry枠。運用反映はCIとWindows安全配備後。閾値は固定探索仮説で収益性未証明。
+
+中間CI ac5b8f8087836fe87c81171f26c5ef302b1e8d43 run47729475532: Python448 pass/1既知警告、JS14 pass、PowerShell parser成功。後続の追加比較・統合試験は最終commitのCIで確認。
