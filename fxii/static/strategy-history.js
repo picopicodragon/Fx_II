@@ -1,6 +1,33 @@
 'use strict';
 // No order controls or external requests. Historical values are read-only.
 const SH_IDS=["A_TREND","B_LEAD","C_REVERSAL","D_CARRY","E_ROLLOVER","F_PULLBACK","G_FUND","H_TECH","I_HORIZON","J_DIVERGENCE","K_PROPAGATION","L_ADAPTIVE"],SH_NAMES=["A トレンド","B 先行予測","C 反転","D キャリー","E ロールオーバー","F 押し目・戻り","G ファンダメンタル","H テクニカル","I 時間軸差","J 判断乖離","K 情報伝播","L 動的選択"],SH_COLORS=["#68b4ff","#47d6b3","#f9c876","#ff838a","#bd9af5","#9ed26b","#40d9e7","#ffad68","#e58bc7","#a9b4c3","#e2e56b","#8295ff"];
+const SH_HELP=Object.freeze({"A_TREND":"ファンダメンタルとテクニカルの方向が一致し、1時間足・4時間足のEMAも同方向の場合に、トレンドの継続を狙う。","B_LEAD":"検証済みの先行予測モデルが示す1時間先の方向と変動幅を利用し、価格変動を先回りできるか研究する。","C_REVERSAL":"RSIとボリンジャーバンドで買われ過ぎ・売られ過ぎを検出し、15分足の反転確認後に平均方向への戻りを狙う（24時間想定）。","D_CARRY":"方向性の弱い相場でプラスのスワップを狙う。為替の逆行やスワップ半減を想定しても利益が残る候補に限定する。","E_ROLLOVER":"ロールオーバー前の短時間に買い、通過後に決済する仮説。プラススワップが想定スプレッド・逆行等の費用を上回る場合のみ研究する。","F_PULLBACK":"4時間足・日足のトレンドを確認し、押し目・戻り局面でRSI回復とMACDの逆行勢い減衰を検出。クロス前のトレンド再開を狙う（24時間想定）。","G_FUND":"ファンダメンタルAIの4時間先予測を主軸に売買方向を選ぶ。テクニカルとの方向一致は必須とせず、両方の情報の安全性は確認する。","H_TECH":"テクニカルAIの1時間先予測を主軸に売買方向を選ぶ。ファンダメンタルとの方向一致は必須とせず、両方の情報の安全性は確認する。","I_HORIZON":"ファンダメンタル4時間先とテクニカル1時間先の方向差を利用。短期方向への取引、または15分先予測が長期方向に戻った場合の回復取引を研究する。","J_DIVERGENCE":"同じ1時間先を予測する両AIの過去の方向不一致が、新しい判断で縮小し方向が明確になる局面を狙う。","K_PROPAGATION":"検証済みの通貨間先行予測、またはファンダメンタル判断が先に変化し、価格とテクニカルにまだ十分反映されていない局面を研究する（1時間想定）。","L_ADAPTIVE":"相場状態別にG～Kから戦略を選ぶ。各戦略の学習30件・独立検証20件以上と収益性条件を満たすまで待機する。"});
+let shHelpTarget=null;
+function shHelpName(i){return '<button type="button" class="sh-help-name" data-sh-help="'+i+'">'+SH_NAMES[i]+'</button>'}
+function shHideHelp(){
+ if(shHelpTarget)shHelpTarget.removeAttribute('aria-describedby');
+ shHelpTarget=null;el('shHelpTooltip').hidden=true;
+}
+function shOpenHelp(target){
+ const i=Number(target.dataset.shHelp),body=SH_HELP[SH_IDS[i]];
+ if(!Number.isInteger(i)||!body)return;
+ shHideHelp();shHelpTarget=target;
+ el('shHelpTitle').textContent=SH_NAMES[i];el('shHelpTitle').style.color=SH_COLORS[i];el('shHelpBody').textContent=body;
+ const tip=el('shHelpTooltip');tip.hidden=false;target.setAttribute('aria-describedby','shHelpTooltip');
+ const r=target.getBoundingClientRect(),p=tooltipPosition(r.right,r.top,window.innerWidth,window.innerHeight,tip.offsetWidth,tip.offsetHeight);
+ tip.style.left=p.left+'px';tip.style.top=p.top+'px';
+}
+function shHelpEvent(e){
+ const target=e.target.closest?.('[data-sh-help]');if(!target)return;
+ if(e.type==='pointerout'||e.type==='focusout'){
+  if(target===shHelpTarget&&!target.contains(e.relatedTarget))shHideHelp();
+ }else if(e.type==='keydown'){
+  if(e.key==='Escape'&&target===shHelpTarget){shHideHelp();e.preventDefault()}
+ }else if(target!==shHelpTarget)shOpenHelp(target);
+}
+for(const id of ['shLegend','shSummary'])for(const event of ['pointerover','pointerout','focusin','focusout','click','keydown'])el(id).addEventListener(event,shHelpEvent);
+window.addEventListener('resize',shHideHelp);window.addEventListener('scroll',shHideHelp,true);
+window.addEventListener('pointerdown',e=>{if(shHelpTarget&&!shHelpTarget.contains(e.target))shHideHelp()});
 const SH_METRICS={pnl:{key:'price_pnl',unit:'円'},return:{key:'return_pct',unit:'%'},count:{key:'closed',unit:'件'},win:{key:'win_rate',unit:'%'},dd:{key:'drawdown_pct',unit:'%'},activity:{key:'eligible_hours',unit:'時間'}};
 let shData=null,shSeq=0,shBusy=false;
 const shGeometry=new Map();
@@ -68,9 +95,10 @@ function shHover(metric,event){
 function shRender(){
  const d=shData,selected=shSelected();
  for(const metric of Object.keys(SH_METRICS))shDraw(metric);
+ if(shHelpTarget&&el('shSummary').contains(shHelpTarget))shHideHelp();
  el('shSummary').innerHTML=(d?.books||[]).map(b=>{
   const i=SH_IDS.indexOf(b.strategy),s=b.summary,a=b.activity||[],observed=a.reduce((n,r)=>n+r.observed_hours,0),eligible=a.reduce((n,r)=>n+r.eligible_hours,0);
-  const head='<tr><th class="sh-color-'+i+'">'+esc(SH_NAMES[i])+'</th>';
+  const head='<tr><th class="sh-color-'+i+'">'+shHelpName(i)+'</th>';
   if(!s)return head+'<td colspan="12">'+(b.status==='invalid_history'?'履歴不整合':'未開始')+'</td></tr>';
   return head+'<td>'+fullJst(s.started)+'</td>'+[num(s.capital,0),num(s.price_pnl),num(s.hypothetical_swap),num(s.hypothetical_net),num(s.return_pct),s.closed,s.open,num(s.win_rate),num(s.realized_max_dd),num(s.observed_max_dd),observed?eligible+'/'+observed:'未観測'].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>';
  }).join('');

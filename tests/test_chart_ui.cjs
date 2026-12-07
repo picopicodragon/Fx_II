@@ -130,7 +130,7 @@ test('strategy history tab follows assets and charts use actual step values',()=
  assert.match(html,/data-tab="assets"[^>]*>資産・損益<\/button><button data-tab="strategy-history"/);
  for(const id of ['pnl','return','count','win','dd','activity'])assert.ok(html.includes('id="sh-'+id+'"')&&html.includes('id="sh-'+id+'CursorLabel"'));
  sandbox.window={addEventListener(){}};
- vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/strategy-history.js'),'utf8')+'\nthis.sh={shAt,shSeries,shDay,SH_IDS};',sandbox);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../fxii/static/strategy-history.js'),'utf8')+'\nthis.sh={shAt,shSeries,shDay,SH_IDS,SH_HELP,SH_NAMES,shHelpName,shHelpEvent,shHideHelp};',sandbox);
  const sh=sandbox.sh;
  assert.equal(sh.SH_IDS.length,12);
  const p=[{at:10,value:0},{at:20,value:5},{at:20,value:6},{at:30,value:6}];
@@ -142,4 +142,32 @@ test('strategy history tab follows assets and charts use actual step values',()=
  d.books[0].activity=[{date:'2026-12-07',last_at:12345,eligible_hours:0,observed_hours:1,partial_hours:0}];
  assert.equal(sh.shSeries(d,['G_FUND'],'activity','price_pnl')[0].points[0].at,12345);
  assert.equal(sh.shDay('2026-12-07'),Date.UTC(2026,11,6,15)/1000);
+});
+
+test('all twelve strategy names have independent hover help in legend and summary',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
+ const css=fs.readFileSync(path.join(__dirname,'../fxii/static/style.css'),'utf8');
+ const js=fs.readFileSync(path.join(__dirname,'../fxii/static/strategy-history.js'),'utf8');
+ const sh=sandbox.sh;
+ assert.equal(Object.keys(sh.SH_HELP).length,12);
+ for(let i=0;i<12;i++){
+  assert.ok(sh.SH_HELP[sh.SH_IDS[i]].length>20);
+  assert.ok(html.includes('id="shSelect'+i+'" aria-label="'));
+  assert.ok(html.includes(sh.shHelpName(i)));
+ }
+ assert.match(js,/shHelpName\(i\)\+'<\/th>/);
+ assert.match(html,/id="shHelpTooltip"[^>]*role="tooltip" hidden/);
+ assert.match(css,/\.sh-help-tooltip\[hidden\]\{display:none\}/);
+ sandbox.window.innerWidth=800;sandbox.window.innerHeight=600;
+ const tip=el('shHelpTooltip');tip.offsetWidth=360;tip.offsetHeight=160;
+ const attrs={};const target={dataset:{shHelp:'6'},closest(){return this},contains(v){return v===this},setAttribute(k,v){attrs[k]=v},removeAttribute(k){delete attrs[k]},getBoundingClientRect(){return {right:790,top:580}}};
+ el('shSelect6').checked=true;
+ sh.shHelpEvent({type:'pointerover',target});
+ assert.equal(tip.hidden,false);assert.equal(el('shHelpTitle').textContent,'G ファンダメンタル');assert.match(el('shHelpBody').textContent,/4時間先/);
+ assert.equal(attrs['aria-describedby'],'shHelpTooltip');assert.ok(parseInt(tip.style.left)+360<=800);assert.ok(parseInt(tip.style.top)+160<=600);
+ assert.equal(el('shSelect6').checked,true);
+ sh.shHelpEvent({type:'pointerout',target,relatedTarget:null});assert.equal(tip.hidden,true);assert.equal(attrs['aria-describedby'],undefined);
+ sh.shHelpEvent({type:'focusin',target});assert.equal(tip.hidden,false);
+ sh.shHelpEvent({type:'keydown',key:'Escape',target,preventDefault(){}});assert.equal(tip.hidden,true);
+ sh.shHelpEvent({type:'click',target});assert.equal(tip.hidden,false);sh.shHideHelp();
 });
