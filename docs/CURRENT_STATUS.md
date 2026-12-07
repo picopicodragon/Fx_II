@@ -1,9 +1,9 @@
 # Fx_II 現行状態
-更新: 2026-12-04 JST。仕様原本 [SPECIFICATION.md](SPECIFICATION.md)。以下は最終報告時点でありリアルタイム監視ではない。
+更新: 2026-12-07 JST。仕様原本 [SPECIFICATION.md](SPECIFICATION.md)。以下は最終報告時点でありリアルタイム監視ではない。
 ## 実装基準
 運用 branch develop/v0.4.0、稼働報告SHA 46c408a20e6f2b88bd2f5fdfe718654f048c97ce、Phase II branch develop/v0.4.0-ai-quality-phase2。CI run 47249856899 success、Python 442 passed/1 StarletteDeprecationWarning、JS14 pass、Windows focused204/full442、ユーザー報告。文書専用branch develop/v0.4.0-specification はこの実装を親とする。運用PCのHEADを変更しない。GitHub private。
 ## 運用
-- 全体評価開始 2026-12-03 11:30 JST、Phase II 12-04 11:30頃。次回 12-07 09:00以降。評価基準リセット禁止。
+- 全体評価開始 2026-12-03 11:30 JST、Phase II 12-04 11:30頃。12-07 09:25:47評価完了。次回12-10 11:30基準。評価基準リセット禁止。
 - 4通貨 ready 4/4（再起動復旧時の画面）。研究ON、6books、11方式、66理論比較、primary TR20。デモ自動発注OFF、process opt-in false、追加精密レビューOFF、3,000円/月、仮想元本15万円。
 - Windows Update 12-04午後、MT4未連携→価格4/4復旧→Executor用EA未割当を目視、別USDJPYへ再割当、最終診断 ExecutorConnected=true、orders0、enabled=false、trade_allowed=false、v1.020。3サンプルheartbeat経過1.36/0.37/1.37秒。最後の証拠はユーザー提示。長時間正常性未検証。MT4プロファイル保存を案内、保存完了の明示報告なし。
 - 再起動後画面の使用額283.63円（予約込み得る、後続未確認）、メモリ41.6%（再起動前95.5%）。残高表示5,000,597円、最終注文数0。最新swap期限は画面報告12-06 11:47頃、API再確認必要。12-07評価時更新。期限切れは研究の新規候補を制限し得る。
@@ -13,5 +13,7 @@
 ## 安全と未解決
 実MT4 order送信なし、実口座禁止。公式swap自動取得未許可・実付与未確認。手入力swapは仮定。外部feed未稼働、BLS 403、model16 usable0（評価時点、永続判定ではない）。Phase II統合は診断のみ。短期統合鮮度の制約、500件/30日report制約の検証が必要。
 Windows保護backup: LOCALAPPDATA/Fx_II/StrategyValidation/20261204_112925_6a0b1593/production_backup（報告）。同階層 position_before.json。未追跡 api_results_20261130_104229.txt と "bject -FilePath" は内容未確認、削除・commit禁止。原始ログはPC側、ここに秘密や生口座情報を保存しない。
+## 12-07 09:25:47 最新実測（上記12-04記述に優先）
+4/4 ready、Executor true/0/false/false、発注OFF、研究ON、premium OFF、budget361.72272/3000円、RAM50.7%。swap期限切れ（manual_swap_ready=false）、settlement4621、実付与未検証。全4同時2717/2735=99.34%、計画停止13分除外99.82%。ERROR0。新AI233/旧161、全4 tech/fund更新、W1/MN1確認済み。統合68中有効0（origin56/鮮度12）、校正0、lead16/local4 usable0。A6 closed -1085.9148円、D2 closed +721円/open1 MXNJPY .37、新11方式比較未完。実MT4 flat、残高5000597円、新規注文なし。現在候補0/48（swap40/F evidence8）。詳細VALIDATION_HISTORY。
 ## 次の行動
-現状を変更せず12-07まで稼働。評価時に実際のHEAD、DB、4通貨/Executor、研究/発注flags、swap期限、API予算・実測更新を確認。評価後に設計決定。[ROADMAP.md](ROADMAP.md) と [HANDOVER.md](HANDOVER.md) 参照。
+手入力swapの最新公式値を確認更新（推定値禁止）、再診断。発注OFF、研究ON、DB/評価基準維持。12-10評価まで不要な改修/再起動を避ける。次期設計はROADMAP、未承認の提案は実装しない。[ROADMAP.md](ROADMAP.md) と [HANDOVER.md](HANDOVER.md) 参照。

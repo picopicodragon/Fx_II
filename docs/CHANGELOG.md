@@ -14,3 +14,6 @@
 | 12-04 | 変更なし | Windows Update、MT4 EA復旧、発注停止維持 |
 | 12-04 | 文書専用branch develop/v0.4.0-specification | 仕様詳細・状態・roadmap・評価履歴・変更履歴・引継ぎ・新チャット手順の初版、仕様変更時の文書更新義務。コード/DB/運用変更なし |
 以後は仕様変更ごとに同時更新。日時、変更理由、要求ID、対象path、親/実装SHA、CI/Windows試験、実装/検証/未解決の区別、運用反映日、文書影響を記録する。初版文書自身のSHAはGitで確認（自己参照不可）。
+
+## 2026-12-07
+文書専用branchに93.93h経過評価、最新状態、次期研究提案、引継ぎを追記。運用コード・恒久仕様・DB・設定変更なし。仕様変更なしのためSPECIFICATION本文は維持。根拠はVALIDATION_HISTORY。文書CIは当該commitのActionsで確認。
