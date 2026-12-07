@@ -18,6 +18,8 @@ function shOpenHelp(target){
  tip.style.left=p.left+'px';tip.style.top=p.top+'px';
 }
 function shHelpEvent(e){
+ // Touch has no persistent hover; click/focus opens and an outside tap dismisses.
+ if(e.pointerType==='touch'&&(e.type==='pointerover'||e.type==='pointerout'))return;
  const target=e.target.closest?.('[data-sh-help]');if(!target)return;
  if(e.type==='pointerout'||e.type==='focusout'){
   if(target===shHelpTarget&&!target.contains(e.relatedTarget))shHideHelp();

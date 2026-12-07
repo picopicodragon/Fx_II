@@ -169,5 +169,7 @@ test('all twelve strategy names have independent hover help in legend and summar
  sh.shHelpEvent({type:'pointerout',target,relatedTarget:null});assert.equal(tip.hidden,true);assert.equal(attrs['aria-describedby'],undefined);
  sh.shHelpEvent({type:'focusin',target});assert.equal(tip.hidden,false);
  sh.shHelpEvent({type:'keydown',key:'Escape',target,preventDefault(){}});assert.equal(tip.hidden,true);
- sh.shHelpEvent({type:'click',target});assert.equal(tip.hidden,false);sh.shHideHelp();
+ sh.shHelpEvent({type:'pointerover',pointerType:'touch',target});assert.equal(tip.hidden,true);
+ sh.shHelpEvent({type:'click',target});assert.equal(tip.hidden,false);
+ sh.shHelpEvent({type:'pointerout',pointerType:'touch',target,relatedTarget:null});assert.equal(tip.hidden,false);sh.shHideHelp();
 });
