@@ -143,7 +143,8 @@ class Store:
         from pathlib import Path
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
-            conn.executescript(SCHEMA)
+            from .disagreement_research import SCHEMA as DISAGREEMENT_SCHEMA
+            conn.executescript(SCHEMA + DISAGREEMENT_SCHEMA)
 
     @contextmanager
     def connect(self):

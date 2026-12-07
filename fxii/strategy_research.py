@@ -12,6 +12,7 @@ from .demo_rank import scenario,SWAP_WEIGHT
 from .research_quotes import feeds,PAPER_MARGIN_RATE
 from . import profit_trailing as exits
 from . import pullback_strategy as pullback
+from . import disagreement_research as shadow
 
 STRATEGIES=('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER','F_PULLBACK')
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
@@ -177,7 +178,8 @@ def ai_context(store,primary,state,symbol,now):
         except ValueError:
             mc=dict(market_direction='UNKNOWN',market_assessment='insufficient')
         result[kind]=dict(signal=row['signal'],direction=mc['market_direction'],assessment=mc['market_assessment'],
-                          confidence=row['confidence'],leverage=meta.get('suggested_leverage'),risk_flags=meta.get('risk_flags',[]))
+                          confidence=row['confidence'],leverage=meta.get('suggested_leverage'),risk_flags=meta.get('risk_flags',[]),
+                          at=row['at'],decision_id=row['id'],quality_phase=meta.get('quality_phase'),horizon_forecasts=meta.get('horizon_forecasts'))
     return result
 
 def hypothesis(strategy,side,p,ctx,model):
@@ -338,12 +340,14 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
         with store.connect() as db:
             opened=db.execute('SELECT 1 FROM strategy_trades WHERE account=? AND server=? AND closed IS NULL',key).fetchone()
             trials=db.execute('SELECT 1 FROM strategy_exit_trials v JOIN strategy_trades t ON t.id=v.trade_id WHERE t.account=? AND t.server=? AND v.closed IS NULL LIMIT 1',key).fetchone()
-        if opened or trials:
+            pre=db.execute('SELECT 1 FROM disagreement_pre_exits v JOIN strategy_trades t ON t.id=v.trade_id WHERE t.account=? AND t.server=? AND v.closed IS NULL LIMIT 1',key).fetchone()
+        if opened or trials or pre:
             marks,_=feeds(engine,primary)
             day=datetime.fromtimestamp(now,JST).date().isoformat()
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 exits.mark(db,key,marks,mode,now)
+                shadow.mark_pre(db,key,marks,mode,now)
                 for book in db.execute('SELECT * FROM strategy_books WHERE account=? AND server=?',key).fetchall():
                     mark_book(db,(*key,book['strategy']),book,marks,mode,now,day)
         return
@@ -375,7 +379,14 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
             try:contexts[s]=ai_context(store,primary,state,s,now)
             except (ValueError,KeyError,TypeError,ArithmeticError):pass
     pullback_prior=pullback.evidence(engine,primary,pairs,now) if mode=='open' and hist else {}
-    candidates=[]
+    candidates=[];shadow_candidates=[]
+    previous_cycle=json.loads(previous[0]) if previous else {}
+    prior_contexts={}
+    for s,ctx in contexts.items():
+        old=previous_cycle.get('directions',{}).get(s,{})
+        if old and any(ctx[k].get('decision_id')!=old.get(k,{}).get('decision_id') for k in ('fundamental','technical')):
+            prior_contexts[s]=dict(old,observed_at=previous_cycle.get('at'))
+        elif s in previous_cycle.get('shadow_prior',{}):prior_contexts[s]=previous_cycle['shadow_prior'][s]
     day=datetime.fromtimestamp(now,JST).date().isoformat()
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -392,7 +403,9 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                                (*key,m['symbol'],m['bar'],m['horizon'],now,hist[m['symbol']][m['bar']],m['predicted_bp'],json.dumps(m,allow_nan=False)))
         else:external=[]
         exits.mark(db,key,marks,mode,now)
-        for strategy in STRATEGIES:
+        shadow.mark_pre(db,key,marks,mode,now)
+        choices=shadow.selection(db,key,now) if enabled and mode=='open' else {}
+        for strategy in STRATEGIES+shadow.STRATEGIES:
             bkey=(*key,strategy)
             book=db.execute('SELECT * FROM strategy_books WHERE account=? AND server=? AND strategy=?',bkey).fetchone()
             if not book and enabled and settings.virtual_capital_jpy in (100000,150000):
@@ -418,9 +431,22 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                     elif strategy=='F_PULLBACK' and s not in pullback_prior:row['reason']='Pullback closed-bar evidence unavailable'
                     else:
                         pair=dict(pairs[s],pullback_prior=pullback_prior[s]) if strategy=='F_PULLBACK' else pairs[s]
-                        row=evaluate(strategy,s,side,pair,contracts[s],contexts[s],lookup.get((s,1)),ref,primary,settings,limits,now)
+                        if strategy in shadow.STRATEGIES:
+                            prior=prior_contexts.get(s,{})
+                            anchor=None;selected=None
+                            if strategy in ('K_PROPAGATION','L_ADAPTIVE'):
+                                try:anchor=shadow.quote_after(db,key,s,contexts[s]['fundamental']['at'],now)
+                                except (ValueError,KeyError,TypeError,ArithmeticError):pass
+                            if strategy=='L_ADAPTIVE':
+                                try:selected=choices.get(shadow.regime(pair),{}).get('strategy')
+                                except (ValueError,KeyError,TypeError,ArithmeticError):pass
+                            row=shadow.candidate(strategy,s,side,pair,contexts[s],prior,lookup.get((s,1)),contracts[s],ref,primary,settings,limits,now,anchor,selected)
+                        else:row=evaluate(strategy,s,side,pair,contracts[s],contexts[s],lookup.get((s,1)),ref,primary,settings,limits,now)
                     if row['eligible'] and db.execute('SELECT 1 FROM strategy_trades WHERE account=? AND server=? AND strategy=? AND symbol=? AND side=? AND bar=?',(*bkey,s,side,row['bar'])).fetchone():
                         row.update(eligible=False,reason='Signal already simulated')
+                    if strategy in STRATEGIES:
+                        row['audit']=shadow.audit(row,mode,marks,hist,contracts,contexts,ref,limits,settings,openrow,mark_available,enabled,last_trade,now,pairs.get(s),pullback_prior.get(s),lookup.get((s,1)))
+                    else:row.update(policy=shadow.POLICY,execution_enabled=False)
                     local.append(row)
             if enabled and book and not openrow and mark_available and mode=='open' and (not last_trade or now-last_trade>=settings.min_minutes_between_trades*60):
                 eligible=[x for x in local if x['eligible']]
@@ -428,15 +454,18 @@ def tick(engine,primary,pairs,state,settings,mode,now=None):
                     x=max(eligible,key=lambda v:(v['score_jpy'],v['symbol'],v['side']));c=contracts[x['symbol']];r=x['plan']
                     detail=dict(x,exit_policy=exits.POLICY,risk_policy=RISK_POLICY)
                     trade=db.execute('INSERT INTO strategy_trades(account,server,strategy,symbol,side,bar,opened,deadline,entry,lots,size,sl,tp,daily_swap,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                               (*bkey,x['symbol'],x['side'],x['bar'],now,(x['prediction']['close_utc']+3600 if x['prediction'] else x.get('exit_target',now+x['hours']*3600)),c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(detail,allow_nan=False)))
-                    exits.register(db,trade.lastrowid,pairs[x['symbol']]['frames']['H1']['atr'])
-            candidates.extend(local)
+                               (*bkey,x['symbol'],x['side'],x['bar'],now,(x['prediction']['close_utc']+3600 if x.get('prediction') else x.get('exit_target',now+x['hours']*3600)),c.ask if x['side']=='BUY' else c.bid,r['lots'],c.size,r['sl'],r['tp'],x['daily_swap'],json.dumps(detail,allow_nan=False)))
+                    atr=pairs[x['symbol']]['frames']['H1']['atr']
+                    exits.register(db,trade.lastrowid,atr)
+                    shadow.register_pre(db,trade.lastrowid,atr)
+            (shadow_candidates if strategy in shadow.STRATEGIES else candidates).extend(local)
+        shadow.observe_events(db,key,candidates+shadow_candidates,marks,now,enabled,mode)
         if mode=='open' and hist:
             hour=int(now//3600)*3600
-            db.execute('INSERT OR IGNORE INTO strategy_evaluations VALUES(?,?,?,?,?)',(*key,hour,now,json.dumps(dict(candidates=candidates,directions=contexts),allow_nan=False)))
+            db.execute('INSERT OR IGNORE INTO strategy_evaluations VALUES(?,?,?,?,?)',(*key,hour,now,json.dumps(dict(candidates=candidates,shadow_candidates=shadow_candidates,directions=contexts),allow_nan=False)))
         # Persist latest complete candidate set; books/trades/forecasts keep longitudinal history.
         db.execute('INSERT INTO strategy_cycles VALUES(?,?,?,?) ON CONFLICT(account,server) DO UPDATE SET at=excluded.at,data=excluded.data',
-                   (*key,now,json.dumps(dict(at=now,candidates=candidates,models=models+external,local_model_research=local_models,market=mode,directions=contexts,local_external_input=local_input,paper_margin_model=dict(rate=PAPER_MARGIN_RATE,broker_verified=False,account_free_margin_used=False),cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
+                   (*key,now,json.dumps(dict(at=now,candidates=candidates,shadow_candidates=shadow_candidates,shadow_selection=choices,shadow_prior=prior_contexts,models=models+external,local_model_research=local_models,market=mode,directions=contexts,local_external_input=local_input,paper_margin_model=dict(rate=PAPER_MARGIN_RATE,broker_verified=False,account_free_margin_used=False),cross_fx=cross_features(pairs),positions={s:('FLAT' if p.get('positions')==[] else 'LONG' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='BUY' else 'SHORT' if len(p.get('positions') or [])==1 and p['positions'][0]['side']=='SELL' else 'UNKNOWN') for s,p in pairs.items()}),allow_nan=False)))
 
 def advisory(books,now):
     """A deliberately conservative research comparison, never an order permission."""
@@ -470,7 +499,7 @@ def report(store,primary):
     with store.connect() as db:
         from .strategy_external import summary as external_summary
         out['external']=external_summary(db,key)
-        out['exit_research']=exits.report(db,key)
+        out['exit_research']=exits.report(db,key,STRATEGIES)
         out['pullback_research']=pullback.timing_report(db,key,time.time())
         out['external_status']='prospective_inputs_only'
         out['evaluation_hours']=db.execute('SELECT COUNT(*) FROM strategy_evaluations WHERE account=? AND server=?',key).fetchone()[0]
@@ -484,7 +513,7 @@ def report(store,primary):
             policies={row[0] or 'legacy' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
             exit_policies={row[0] or 'fixed_tp_legacy' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.exit_policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
             risk_policies={row[0] or 'risk_codes_v1' for row in db.execute("SELECT DISTINCT json_extract(detail,'$.risk_policy') FROM strategy_trades WHERE account=? AND server=? AND strategy=?",(*key,b['strategy']))}
-            out['books'].append(dict(risk_policies=sorted(risk_policies),exit_policies=sorted(exit_policies),mixed_exit_policy=len(exit_policies)>1,mixed_policy=bool(policies- {pullback.POLICY if b['strategy']=='F_PULLBACK' else RESEARCH_POLICY}),policies=sorted(policies),strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
+            out['books'].append(dict(risk_policies=sorted(risk_policies),exit_policies=sorted(exit_policies),mixed_exit_policy=len(exit_policies)>1,mixed_policy=bool(policies- {shadow.POLICY if b['strategy'] in shadow.STRATEGIES else pullback.POLICY if b['strategy']=='F_PULLBACK' else RESEARCH_POLICY}),policies=sorted(policies),strategy=b['strategy'],capital=b['capital'],started=b['started'],closed=closed,open=opened,price_pnl=pnl,hypothetical_swap=swap,hypothetical_net=pnl+swap,return_pct_price_only=100*pnl/b['capital'],win_rate=100*wins/closed if closed else None,max_dd=b['max_dd'],observed_hours_30d=counts.get(b['strategy'],(0,0))[0],wait_hours_30d=counts.get(b['strategy'],(0,0))[1],settlement_verified=False))
         out['risk_policy_history']=[dict(row) for row in db.execute("SELECT strategy,COALESCE(json_extract(detail,'$.risk_policy'),'risk_codes_v1') AS risk_policy,COUNT(closed) AS closed,COUNT(*)-COUNT(closed) AS open,COALESCE(SUM(pnl),0) AS price_pnl FROM strategy_trades WHERE account=? AND server=? GROUP BY strategy,risk_policy ORDER BY strategy,risk_policy",key)]
         out['exit_policy_history']=[dict(row) for row in db.execute("""SELECT strategy,COALESCE(json_extract(detail,'$.exit_policy'),'fixed_tp_legacy') AS exit_policy,COALESCE(json_extract(detail,'$.policy'),'legacy') AS entry_policy,COUNT(closed) AS closed,COUNT(*)-COUNT(closed) AS open,COALESCE(SUM(pnl),0) AS price_pnl,COALESCE(SUM(hypothetical_swap),0) AS hypothetical_swap FROM strategy_trades WHERE account=? AND server=? GROUP BY strategy,exit_policy,entry_policy ORDER BY strategy,exit_policy,entry_policy""",key)]
         out['recent_trades']=[dict(row) for row in db.execute("SELECT strategy,symbol,side,lots,opened,entry,sl,tp,closed,exit,pnl,hypothetical_swap,reason,COALESCE(json_extract(detail,'$.policy'),'legacy') AS policy,COALESCE(json_extract(detail,'$.exit_policy'),'fixed_tp_legacy') AS exit_policy FROM strategy_trades WHERE account=? AND server=? ORDER BY id DESC LIMIT 20",key)]
@@ -494,5 +523,7 @@ def report(store,primary):
                 out['forecasts'].append(dict(symbol=s,horizon=h,family='MT4_FX',count=n,mae_bp=mae,hit_pct=hit))
         for row in db.execute("SELECT symbol,horizon,family,COUNT(*) AS n,AVG(ABS(predicted-actual)) AS mae,AVG(CASE WHEN predicted*actual>0 THEN 100.0 ELSE 0.0 END) AS hit FROM strategy_external_forecasts WHERE account=? AND server=? AND status='observed' GROUP BY symbol,horizon,family",key):
             out['forecasts'].append(dict(symbol=row['symbol'],horizon=row['horizon'],family=row['family'],count=row['n'],mae_bp=row['mae'],hit_pct=row['hit']))
+        out['shadow_research']=shadow.report(db,key,out['latest'] or {},out['books'],time.time())
+        out['books']=[b for b in out['books'] if b['strategy'] in STRATEGIES]
     out['selection']=advisory(out['books'],time.time())
     return out

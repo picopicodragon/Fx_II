@@ -73,11 +73,12 @@ def mark(db,key,marks,mode,now):
                            (int(armed),peak,line,r['id'],r['variant']))
         except (ValueError,KeyError,TypeError,ArithmeticError):continue
 
-def report(db,key):
+def report(db,key,strategies=None):
     rows=[dict(r) for r in db.execute("""SELECT t.strategy,t.symbol,t.side,t.id AS cohort,t.opened,t.entry,t.tp AS target,t.sl,
             v.variant,v.armed,v.peak,v.trail_price,v.closed,v.exit,v.pnl,v.hypothetical_swap,v.reason
         FROM strategy_exit_trials v JOIN strategy_trades t ON t.id=v.trade_id
         WHERE t.account=? AND t.server=? ORDER BY t.id,v.variant""",key)]
+    if strategies is not None:rows=[r for r in rows if r['strategy'] in strategies]
     cohorts={}
     for r in rows:cohorts.setdefault(r['cohort'],[]).append(r)
     # Keep historical six-way comparisons on their original cohort basis.
