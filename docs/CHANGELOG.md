@@ -20,3 +20,6 @@
 
 ### 2026-12-07 スワップ復旧追記
 操作者報告の再診断を状態・評価履歴・引継ぎ・計画に反映。期限12-09 09:57:27 JST、assume_daily、ready/eligible true、swap除外0。仕様・運用コード・DB変更なし。通知/UI改善は提案のみ。
+
+### 2026-12-07 AI方向乖離・取引機会拡大研究
+ユーザー承認に基づきAI-004/STR-004/VAL-004を正式研究対象に追加。SPECIFICATION 1.1、ROADMAP、CURRENT_STATUS、HANDOVER、NEW_CHAT_HANDOVER、詳細 ai-disagreement-research.md を更新。G〜L・検証設計は提案、未実装。現行ソース46c408aの方向gateを照合。運用コード/設定/DB/実発注/現行評価期間は変更なし。文書CIは当該commitで確認。

@@ -1,9 +1,9 @@
 # Fx_II 仕様詳細
-版: 1.0 / 策定日: 2026-12-04 JST / 対応実装: 46c408a20e6f2b88bd2f5fdfe718654f048c97ce
+版: 1.1（研究方針追記・運用実装不変） / 策定日: 2026-12-04 JST / 更新: 2026-12-07 JST / 対応実装: 46c408a20e6f2b88bd2f5fdfe718654f048c97ce
 本書は恒久仕様と研究開発方針の原本。稼働状態は [CURRENT_STATUS.md](CURRENT_STATUS.md)、予定は [ROADMAP.md](ROADMAP.md)、評価は [VALIDATION_HISTORY.md](VALIDATION_HISTORY.md)、変更は [CHANGELOG.md](CHANGELOG.md)、引継ぎは [HANDOVER.md](HANDOVER.md) と [NEW_CHAT_HANDOVER.md](NEW_CHAT_HANDOVER.md)。過去の設計文書は履歴として残す。旧READMEの初期USDJPY専用・固定時刻等の説明を現行4通貨スケジューラにそのまま適用しない。
 
 ## 01 開発理念
-人類の蓄積した金融工学、統計、情報理論、制御、複雑系、行動経済、機械学習等を横断し、既存手法を限界とせず独自仮説を構築・反証・再設計する。目標に妥協せず、検証に妥協せず、事実に誠実である。失敗や見送りも研究対象。市場の予測可能性やAI能力を前提として保証しない。過剰レバレッジ、過学習、評価の選別で見かけの収益を作らない。
+人類の蓄積した金融工学、統計、情報理論、制御、複雑系、行動経済、機械学習等を横断し、既存手法を限界とせず独自仮説を構築・反証・再設計する。目標に妥協せず、検証に妥協せず、事実に誠実である。失敗や見送りも研究対象。2026-12-07承認: AI方向不一致を一律に危険とせず、時間軸差・相場転換・情報伝播として利用できるかを正式研究対象にする。安全制約下で取引機会の増加と費用控除後の収益性を同時に検証する。既存金融理論を限界とせず新仮説を試す。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)（研究要求承認済み、設計案・未実装）。市場の予測可能性やAI能力を前提として保証しない。過剰レバレッジ、過学習、評価の選別で見かけの収益を作らない。
 ## 02 開発目標
 必達開発目標: 年間複利収益率10,000%（資産101倍）。上位目標100,000%（1001倍）。元本150,000円の場合、それぞれ15,150,000円、150,150,000円。252取引日仮定の必要幾何平均日利は約1.85%、2.78%。利益再投資・税前の数学上の目標であり、現行実装の収益予測・保証ではない。未達時は仮説と実装を改善し、安全制約を緩める理由としない。短期年率換算のみで達成判定しない。資産保全を制約条件とする。将来実口座は別途検証・承認が必要で現状禁止。
 ## 03 構成
@@ -30,7 +30,7 @@ strategy_research.py の6独立book、60秒研究周期、各book一建玉、4�
 - D_CARRY: 静穏range（H1/H4 ADX<25、EMA差<=ATR）、正carry必要、0.25 H1 ATR逆行、正carry半減stress、設定swing期限。
 - E_ROLLOVER: longのみ、火〜金JST、名目DST対応cutoff前90–30分。仮定1日credit、0.1ATR逆行/最低1pip往復/tick reserve、cutoff+30分spread<=1pipでexit、+90分fresh tradable quoteで期限。SL/TP優先、曖昧な決済に仮想creditなし。
 - F_PULLBACK: D1/H4 EMA・傾き、H4 ADX>=20、H1押目/戻りRSIとband、M15 adverse histogram縮小。AI方向非反対・confidence床、quote移動<=0.35 H1 ATR、M15 signal bar dedup、24h。H1 middle band/1.5ATR上限、半move stress。F2/F3未実装。
-B/C/D/E/Fは高volatility/strong adverse/未解決risk/opposing macro等の門番を維持。現行研究 entry policy independent_context_v2、F trend_pullback_early_v1、risk_codes_v2。Phase II horizon統合は診断のみで実際のentryに未採用。legacy paper/comparisonは独立経路。
+B/C/D/E/Fは高volatility/strong adverse/未解決risk/opposing macro等の門番を維持。現行研究 entry policy independent_context_v2、F trend_pullback_early_v1、risk_codes_v2。Phase II horizon統合は診断のみで実際のentryに未採用。legacy paper/comparisonは独立経路。B〜Eは両AIの同方向自体を必須とせず、反対macro confidence>=.65等を拒否する。新研究 G〜L（仮称、単独AI・時間軸分離・乖離転換・情報伝播・動的選択）は既存6bookと分離する設計案であり未実装。方向条件の検証と重大risk/資金/データ安全gateの維持を区別する。
 ## 12 決済
 primary TR-20 (target_trailing_v1) を保持。新規cohortに TP-00, TR-10/20/30/40/ATR, TR-10F/20F/30F/40F/ATRF の11方式、6×11=66理論比較、独立66口座ではない。TP-00固定、TRは目標到達でarmしピーク利益距離から10/20/30/40%戻りまたはentry ATRでexit。F系 target_floor_trailing_v1 は保持距離 max(元TP距離, TR保持距離)、初回target到達は継続、次観測以降lineに達すればexit。BUY bid / SELL ask、SL優先、期限/E条件維持。観測quoteで決済しgap時にline価格を捏造しない。floor未達決済も記録。旧cohortに追加trialの遡及生成禁止。比較は同一entry/lot/SL/targetの完全cohortのみ。brokerのTPは別経路、F系未採用。
 ## 13 資金・リスク

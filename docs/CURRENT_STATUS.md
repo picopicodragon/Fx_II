@@ -17,5 +17,7 @@ Windows保護backup: LOCALAPPDATA/Fx_II/StrategyValidation/20261204_112925_6a0b1
 4/4 ready、Executor true/0/false/false、発注OFF、研究ON、premium OFF、budget361.72272/3000円、RAM50.7%。swap期限切れ（manual_swap_ready=false）、settlement4621、実付与未検証。全4同時2717/2735=99.34%、計画停止13分除外99.82%。ERROR0。新AI233/旧161、全4 tech/fund更新、W1/MN1確認済み。統合68中有効0（origin56/鮮度12）、校正0、lead16/local4 usable0。A6 closed -1085.9148円、D2 closed +721円/open1 MXNJPY .37、新11方式比較未完。実MT4 flat、残高5000597円、新規注文なし。現在候補0/48（swap40/F evidence8）。詳細VALIDATION_HISTORY。
 ## 12-07 スワップ更新後の追跡確認（09:57:27登録、操作者提示API結果）
 初回更新は期限12-09 09:47:29にもかかわらずready=false。現行manual_swap.py/demo_transport.pyの条件を確認し、日数前提を再登録。最終manual_swap_ready=true、basis=assume_daily、date=2026-12-07、expiry=2026-12-09T09:57:27.293143+09:00、swap eligible=true。1日分仮定であり公式1日分確認・実付与検証ではない。研究ON、発注OFF、opt-in false。候補48/eligible0、context26/adverse8/F closed-bar8/AI-EMA6、swap除外0。候補の最初の除外理由であり全gate集計ではない。09:25評価値は履歴として維持。
+## 12-07 新研究要求承認
+AI方向不一致の時間軸差・転換兆候としての利用、取引機会拡大、独創的仮説を正式研究対象へ追加。G〜Lは仮称・設計案、未実装。既存6戦略/11方式・発注OFF・予算/リスク・DB維持。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。
 ## 次の行動
 12-09 09:57:27 JSTの失効前に最新公式値と付与日数を確認し更新。日数不明なら無理に1日分としない。発注OFF、研究ON、DB/評価基準維持。12-10評価まで不要な改修/再起動を避ける。次期設計はROADMAP、未承認の提案は実装しない。[ROADMAP.md](ROADMAP.md) と [HANDOVER.md](HANDOVER.md) 参照。

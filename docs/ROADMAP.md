@@ -8,6 +8,9 @@
 | AI-001 | 高 | 全4更新確認・精度未証明 | Phase II全4ペアtech/fund更新、horizon品質、riskコード、paired/calibration、currency vote検証。精度改善を断定しない。 |
 | AI-002 | 高 | 調査 | 短期horizon origin alignmentとfund cadence、report500/30日と校正標本制約。必要時に拡張設計、追加費用を検証。 |
 | AI-003 | 高 | 予定 | 方向に加え変動幅・転換時期・分布・コスト控除後期待値の予測、相場局面/通貨相関、未使用データの比較。現行schemaには変動幅予測の保証なし。 |
+| AI-004 | 高 | 研究対象承認済・未実装 | 方向乖離・時間軸差・情報伝播の検証。詳細 [ai-disagreement-research.md](ai-disagreement-research.md)。 |
+| STR-004 | 高 | 研究対象承認済・未実装 | G〜L仮称の独立shadow、単独AI/時間軸/乖離/伝播/動的選択。既存6戦略と対照比較。 |
+| VAL-004 | 高 | 研究対象承認済・未実装 | 取引機会と費用控除後期待値を同時評価。重複除去、全gate、時点整合、holdout、リスク不変。 |
 | STR-001 | 高 | 実装済・検証待ち | 6book/11方式新cohort比較。旧6方式と分離、floor shortfall、gap、primary TR20の選定根拠。 |
 | STR-002 | 高 | 予定 | 検証に基づく戦略追加/改善・F2確認/F3 scale-inの安全設計、戦略動的選択・複利管理。Phase II統合entryは別検証。 |
 | SWAP-001 | 高 | 12-07復旧確認・恒久対策未実装 | 12/9 09:57:27 JST失効前更新、実付与・balance adjustment・day basis・換算照合。公式poll許可前OFF。 |
@@ -24,3 +27,6 @@
 - SWAP-001: 期限切れが全戦略の共通gateを止めることを現行コードで確認。公式値更新と期限通知、データの帰属・単位・日数の確認を優先。未検証値で代替しない。
 
 - SWAP-001追記: 期限と日数basisの適格性を別表示し、利用不可の具体的理由と全6戦略への影響を明示。24h/6h/失効時通知案（未承認・未実装）。日数不明を無条件にdailyへ変更しない。
+
+## 12-07 承認された新研究要求
+AI-004/STR-004/VAL-004: 方向不一致を時間軸差・転換・情報伝播として研究し、安全性を維持しつつ取引機会を増やす。独創的な反証可能仮説を試す。G〜Lの具体案・受入試験は [ai-disagreement-research.md](ai-disagreement-research.md)。設計詳細は提案、未実装。既存テスト継続。上記の他の未承認提案を一括承認とみなさない。
