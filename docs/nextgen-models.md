@@ -9,14 +9,17 @@
 - 既存12戦略の eligible 判定後に追加条件を検証する独立研究ルール26件、独立指標ルール18件。A/L=ADX、B/H=MACD、C=RSI逆張り、D/E=ATR低下、F=BB押し戻し、G/K=EMA差、I=TimesFMモデル別、J=Stochastic逆張り。既存68件と合わせ新規DBは112件。既存DBが120件枠に近い場合は既存仮説を保持し、枠内だけ追加。既存戦略の実取引・決済・注文経路は変更しない。前向き検証の期間・コスト・補正はv1準拠。モデル精度は未確定、独立AI討論は保留。
 
 ## クラウド制御
-- 初期OFF。課金有効Google Cloudプロジェクト、BigQuery API、実行権限、ADCが必要。ローカル設定ファイル `nextgen-models.json` にプロジェクト・リージョン・モデル・有効フラグのみ保持。認証情報はADCに委ねる。
+- 初期OFF。課金有効Google Cloudプロジェクト、BigQuery API、実行権限、ADCが必要。ローカル設定ファイル `nextgen-models.json` にリージョン・モデル・有効フラグのみ保持し、プロジェクトIDはユーザー環境変数から取得。認証情報はADCに委ねる。
 - 1 UTC時間に最大1ジョブ、UTC日24件 / UTC月400件、口座・プロジェクト変更をまたいで共有。ジョブ予約は送信前に永続化、失敗・未確定もカウント、自動再試行なし。最大スキャン64MiB/ジョブ、サーバー45秒目標、クライアントタイムアウト、可能な場合取消。金額のハード上限ではなく、BigQuery のモデル使用料等はOpenAI予算外で別途発生し得る。Google Cloud 側で予算・課金監視を設定する。
 - クラウド障害・TA-Lib未導入は研究データ欠損として扱い、既存戦略は継続。ネットワーク呼び出しは独立研究スレッド、SQLite書込トランザクション外。
 - UI「次世代研究」にTA-Lib最新値、TimesFM稼働・日月ジョブ数、予測比較、区間・実測・欠損を表示。ファクター比較にも指標を追加。無効状態は予測未取得と明示。
  
 ## 配備・運用
-既存 Windows PowerShell の安全配備スクリプトを利用。対象ブランチ develop/v0.4.0-nextgen-models の固定SHAを検証して取得し、`scripts/deploy-nextgen.ps1 -Root <root> -Expected <SHA> -PositionSafe`。TA-Lib等の依存3種のバイナリをインストールし、隔離回帰試験を実施。MT4建玉保持を検証後、既存プロセス停止、DBバックアップ、fast-forward、起動、API・UI確認、GitHub同期。発注を自動再許可しない。
+既存 Windows PowerShell の安全配備スクリプトを利用。対象ブランチ develop/v0.4.0-nextgen-project-env の固定SHAを検証して取得し、`scripts/deploy-nextgen.ps1 -Root <root> -Expected <SHA> -PositionSafe`。TA-Lib等の依存3種のバイナリをインストールし、隔離回帰試験を実施。MT4建玉保持を検証後、既存プロセス停止、DBバックアップ、fast-forward、起動、API・UI確認、GitHub同期。発注を自動再許可しない。
  
-Google Cloud SDK を使う場合、課金有効プロジェクトの管理者が BigQuery API を有効にし、アカウントに BigQuery Job User / Service Usage Consumer 等の必要権限を設定する。Windowsで `gcloud auth application-default login` と `gcloud auth application-default set-quota-project PROJECT_ID` を実行。配備後 `.venv\Scripts\python.exe -m fxii.nextgen_models --project PROJECT_ID --location US --model "TimesFM 2.5" --enable`。停止は同コマンドから `--enable` を除外。設定は次回観測で反映。BigQuery本番接続は Windows 上の正規の認証で確認する（CIでは外部課金なし）。
+Google Cloud SDK を使う場合、課金有効プロジェクトの管理者が BigQuery API を有効にし、アカウントに BigQuery Job User / Service Usage Consumer 等の必要権限を設定する。Windowsで `gcloud auth application-default login` と `gcloud auth application-default set-quota-project $([Environment]::GetEnvironmentVariable('GOOGLE_CLOUD_PROJECT_ID','User'))` を実行。配備後 `.venv\Scripts\python.exe -m fxii.nextgen_models --location US --model "TimesFM 2.5" --enable`。停止は同コマンドから `--enable` を除外。設定は次回観測で反映。BigQuery本番接続は Windows 上の正規の認証で確認する（CIでは外部課金なし）。
  
 参照: https://cloud.google.com/bigquery/docs/reference/standard-sql/bigqueryml-syntax-ai-forecast / https://cloud.google.com/bigquery/pricing / https://github.com/TA-Lib/ta-lib-python
+
+## 2026-12-08 TimesFM プロジェクトID取得元の変更（次回Windows配備予定）
+ユーザー環境変数 `GOOGLE_CLOUD_PROJECT_ID` を唯一のプロジェクトID取得元とする。Windowsは現在の実行ユーザーの永続環境変数（HKCU\\Environment）を読み取り、古いプロセス環境やシステム環境、旧JSONのproject値にはフォールバックしない。非Windowsは同名の環境変数を使用する。未設定・不正値の場合はクラウド予測を実効停止し、TA-Libと既存研究・データは維持。新規設定JSONはprojectを保持しない。既存JSONのmodel/location/enabledはそのまま互換読込する。認証・課金はADCの既存設定を維持し、プロジェクト変更時はADC quota projectも合わせること。CLIは `python -m fxii.nextgen_models --location US --model "TimesFM 2.5" --enable`（旧--projectは環境変数との一致確認のみ）。次回配備ブランチ `develop/v0.4.0-nextgen-project-env`。本変更のWindows反映は次回作業と同時に行い、現在稼働中の本番は変更しない。

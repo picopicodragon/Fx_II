@@ -1,5 +1,5 @@
 """Optional BigQuery forecasting and local TA-Lib; research only."""
-import argparse,json,math,os,re,time,hashlib
+import argparse,json,math,os,re,time,hashlib,sys
 from pathlib import Path
 from datetime import datetime,timezone
 MODELS=('TimesFM 2.5','TimesFM 3.0')
@@ -22,8 +22,25 @@ FROM AI.FORECAST(
  data_col=>'price',timestamp_col=>'ts',id_cols=>['symbol'],model=>@model,
  context_window=>128,horizon=>1,confidence_level=>0.90)"""
 
+PROJECT_ENV='GOOGLE_CLOUD_PROJECT_ID'
+
+def project_id():
+    # Read the current Windows user's persistent variable, not an inherited
+    # process/machine value that may be stale or belong to a different project.
+    try:
+        if sys.platform=='win32':
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,'Environment',0,winreg.KEY_READ) as key:
+                value,kind=winreg.QueryValueEx(key,PROJECT_ENV)
+            if kind not in (winreg.REG_SZ,winreg.REG_EXPAND_SZ):return None
+        else:
+            value=os.environ.get(PROJECT_ENV)
+        value=value.strip() if isinstance(value,str) else ''
+        return value if re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]',value) else None
+    except (OSError,ValueError,ImportError):return None
+
 def valid_config(v):
-    return type(v.get('enabled')) is bool and v.get('model') in MODELS and re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]',v.get('project','')) and re.fullmatch(r'[A-Za-z0-9-]{2,40}',v.get('location',''))
+    return type(v.get('enabled')) is bool and v.get('model') in MODELS and re.fullmatch(r'[A-Za-z0-9-]{2,40}',v.get('location',''))
 
 def cfg(path):
     p=Path(path).with_name('nextgen-models.json')
@@ -31,13 +48,20 @@ def cfg(path):
     try:
         v=json.loads(p.read_text(encoding='utf-8'))
         if not valid_config(v):raise ValueError()
-        return dict(v,status='configured' if v['enabled'] else 'disabled')
+        # Legacy JSON may contain project; never use it for new cloud jobs.
+        c={k:v[k] for k in ('enabled','model','location')}
+        if not c['enabled']:return dict(c,status='disabled')
+        project=project_id()
+        if not project:return dict(c,enabled=False,status=PROJECT_ENV+' missing or invalid')
+        return dict(c,project=project,status='configured')
     except (ValueError,TypeError,OSError,AttributeError):return {'enabled':False,'status':'invalid configuration','model':MODELS[0]}
 
-def configure(path,project,location,model,enabled):
-    p=Path(path).with_name('nextgen-models.json');p.parent.mkdir(parents=True,exist_ok=True)
-    v=dict(project=project,location=location,model=model,enabled=enabled)
+def configure(path,location,model,enabled):
+    p=Path(path).with_name('nextgen-models.json')
+    v=dict(location=location,model=model,enabled=enabled)
     if not valid_config(v):raise ValueError('Invalid cloud configuration')
+    if enabled and not project_id():raise ValueError(PROJECT_ENV+' missing or invalid')
+    p.parent.mkdir(parents=True,exist_ok=True)
     tmp=p.with_suffix('.tmp');tmp.write_text(json.dumps(v),encoding='utf-8');os.replace(tmp,p)
 
 def closed_bars(engine,primary,now):
@@ -190,9 +214,11 @@ def summary(db,key,path):
 def main():
     from .config import home
     p=argparse.ArgumentParser(description='Configure research-only BigQuery forecasting; charges may apply')
-    p.add_argument('--project',required=True);p.add_argument('--location',default='US');p.add_argument('--model',choices=MODELS,default=MODELS[0]);p.add_argument('--enable',action='store_true')
+    p.add_argument('--project',help='Deprecated: if supplied, must match '+PROJECT_ENV+'; never overrides it');p.add_argument('--location',default='US');p.add_argument('--model',choices=MODELS,default=MODELS[0]);p.add_argument('--enable',action='store_true')
     a=p.parse_args()
-    configure(home()/'nextgen-research.sqlite3',a.project,a.location,a.model,a.enable)
+    if a.project is not None and a.project!=project_id():p.error('--project must match '+PROJECT_ENV)
+    try:configure(home()/'nextgen-research.sqlite3',a.location,a.model,a.enable)
+    except ValueError as exc:p.error(str(exc))
     print('TimesFM '+('enabled' if a.enable else 'disabled')+' (research only)')
 
 if __name__=='__main__':main()
