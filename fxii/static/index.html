@@ -33,9 +33,9 @@
 <h3>要因評価（通貨別・1時間後変化との相関）</h3><div class="scroll"><table><thead><tr><th>通貨</th><th>要因</th><th>件数</th><th>相関</th></tr></thead><tbody id="ngFactors"></tbody></table></div>
 <h3>数値予測比較（1時間後・観測ベース）</h3><div class="scroll"><table><thead><tr><th>通貨</th><th>モデル</th><th>件数</th><th>MAE bp</th><th>ゼロ予測 MAE</th><th>方向一致率</th></tr></thead><tbody id="ngForecast"></tbody></table></div>
 <h3>Polymarket 市場期待分析（ローカル研究専用）</h3><p id="ngPMStatus"></p>
-<div class="scroll"><table><thead><tr><th>通貨</th><th>政策イベント</th><th>価格 %</th><th>1h変化 pp</th><th>スプレッド pp</th><th>24h出来高</th><th>取得 JST</th></tr></thead><tbody id="ngPMMarkets"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>通貨</th><th>イベント</th><th>分類</th><th>価格 %</th><th>5m pp</th><th>1h pp</th><th>4h pp</th><th>24h pp</th><th>建玉（API値）</th><th>建玉取得 JST</th><th>スプレッド pp</th><th>24h出来高</th><th>取得 JST</th></tr></thead><tbody id="ngPMMarkets"></tbody></table></div>
 <div class="scroll"><table><thead><tr><th>通貨ペア</th><th>相対政策変動 pp</th><th>急変 pp</th><th>情報数</th></tr></thead><tbody id="ngPMPairs"></tbody></table></div>
-<h3>Polymarket有無の比較（同一候補・価格のみ）</h3><div class="scroll"><table><thead><tr><th>戦略</th><th>通貨</th><th>決済数</th><th>採用数</th><th>欠損 / 待機</th><th>基準 bp</th><th>追加条件 bp</th><th>ストレス差 bp</th><th>状態</th></tr></thead><tbody id="ngPMCompare"></tbody></table></div>
+<h3>Polymarket有無の比較（同一候補・価格のみ）</h3><div class="scroll"><table><thead><tr><th>戦略</th><th>通貨</th><th>決済数</th><th>採用数</th><th>欠損 / 待機</th><th>基準 bp</th><th>追加条件 bp</th><th>ストレス差 bp</th><th>PF 基準/追加</th><th>DD 基準/追加</th><th>後半30% 基準/追加 bp</th><th>状態</th></tr></thead><tbody id="ngPMCompare"></tbody></table></div><h3>過去価格による探索的再検証（選択バイアスあり・発注不可）</h3><p id="ngPMHistory"></p><div class="scroll"><table><thead><tr><th>戦略</th><th>通貨</th><th>基準件数</th><th>追加件数</th><th>基準 bp</th><th>追加 bp</th><th>ストレス差 bp</th></tr></thead><tbody id="ngPMRetro"></tbody></table></div>
 <h3>TA-Lib（確定H1・研究専用）</h3><p id="ngModelStatus"></p><p id="ngCloudBudget"></p>
 <div class="scroll"><table><thead><tr><th>通貨</th><th>確定日時 JST</th><th>RSI14</th><th>ADX14</th><th>MACD差 bp</th><th>EMA20–50 bp</th><th>ATR14 bp</th><th>BB位置</th><th>Stoch K</th></tr></thead><tbody id="ngTalib"></tbody></table></div>
 <h3>TimesFM（BigQuery・1時間先）</h3><p>同一の予測対象に対する誤差比較。実測は対象時刻から120秒以内の最初の仲値。予測は発注に使用しません。</p>
