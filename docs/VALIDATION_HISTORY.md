@@ -96,3 +96,6 @@ CFTC本番APIでJPY・AUD・MXN各6週を取得。CME公式PDFの自動取得は
 ## 2026-12-08 次世代研究基盤 v1 CI確定
 
 候補 develop/v0.4.0-nextgen-research @ 8613f26759bf2e82eb71214fe681f9b2c727a168。初回 CI 47955000631 は Windows 一時SQLite接続の後処理3件のみ失敗（462件成功）、テストfixtureを明示 close に修正。再CI [47955380103](https://github.com/picopicodragon/Fx_II/actions/runs/47955380103) / job 147103892440 completed/success、Python 465 passed（既知警告1件）、JS 20 pass、PowerShell構文成功。旧運用SHA 8258a826f5ede1fb0c7215153b9c005c79d0ea06 との差分に MT4・発注・ブリッジ・既存戦略実装なし。Windows実機配備待ち。新研究DBは独立、AIは初期OFF、共有予算内の明示許可が必要。実測精度・収益性は未確認。
+
+## 2026-12-08 次世代研究モデル統合
+TimesFM 2.5（BigQuery AI.FORECAST、3.0選択可）と TA-Lib 0.6.8 の実ライブラリ接続を実装。既存12戦略に研究専用の追加条件26件、独立指標18件、計112初期仮説。既存データ・発注経路は不変。クラウド初期OFF、ADC認証と課金有効プロジェクトが必要。1時間1ジョブ、日24/月400、64MiBスキャン制限、金額の上限ではない。予測精度・費用は実測蓄積後に評価。独立AI討論は保留。配備ブランチ develop/v0.4.0-nextgen-models、Windows隔離試験・MT4安全確認・本番接続は別途必要。詳細は [nextgen-models.md](nextgen-models.md)。旧記述の未導入・依存追加なしはこの統合版では更新された。
