@@ -105,3 +105,6 @@ TimesFM 2.5（BigQuery AI.FORECAST、3.0選択可）と TA-Lib 0.6.8 の実ラ�
 
 ## 2026-12-08 TimesFM プロジェクトID取得元の変更（次回Windows配備予定）
 ユーザー環境変数 `GOOGLE_CLOUD_PROJECT_ID` を唯一のプロジェクトID取得元とする。Windowsは現在の実行ユーザーの永続環境変数（HKCU\\Environment）を読み取り、古いプロセス環境やシステム環境、旧JSONのproject値にはフォールバックしない。非Windowsは同名の環境変数を使用する。未設定・不正値の場合はクラウド予測を実効停止し、TA-Libと既存研究・データは維持。新規設定JSONはprojectを保持しない。既存JSONのmodel/location/enabledはそのまま互換読込する。認証・課金はADCの既存設定を維持し、プロジェクト変更時はADC quota projectも合わせること。CLIは `python -m fxii.nextgen_models --location US --model "TimesFM 2.5" --enable`（旧--projectは環境変数との一致確認のみ）。次回配備ブランチ `develop/v0.4.0-nextgen-project-env`。本変更のWindows反映は次回作業と同時に行い、現在稼働中の本番は変更しない。
+
+### 環境変数対応 Windows CI（2026-12-08）
+対象 95c50e18663a9d30bc2f9c03204389ae79ff83c3 / Actions run 47969128588: Python 474件合格（1警告）、JavaScript 20件合格、PowerShell構文検査合格。旧JSON互換、ユーザー環境優先、無効値時クラウド呼出し禁止を確認。Windows実機配備はユーザー指示により次回作業と同時に実施する。
