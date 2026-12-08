@@ -32,7 +32,7 @@
 <div class="scroll"><table><thead><tr><th>戦略／ルール</th><th>方向／時間</th><th>作成元</th><th>学習 件／bp</th><th>保留 件／bp</th><th>前向き 件／bp</th><th>ストレス bp</th><th>最大DD bp</th><th>補正p</th><th>欠損／待ち</th><th>状態</th></tr></thead><tbody id="ngRules"></tbody></table></div>
 <h3>要因評価（通貨別・1時間後変化との相関）</h3><div class="scroll"><table><thead><tr><th>通貨</th><th>要因</th><th>件数</th><th>相関</th></tr></thead><tbody id="ngFactors"></tbody></table></div>
 <h3>数値予測比較（1時間後・観測ベース）</h3><div class="scroll"><table><thead><tr><th>通貨</th><th>モデル</th><th>件数</th><th>MAE bp</th><th>ゼロ予測 MAE</th><th>方向一致率</th></tr></thead><tbody id="ngForecast"></tbody></table></div>
-<h3>TA-Lib（確定H1・研究専用）</h3><p id="ngModelStatus"></p>
+<h3>TA-Lib（確定H1・研究専用）</h3><p id="ngModelStatus"></p><p id="ngCloudBudget"></p>
 <div class="scroll"><table><thead><tr><th>通貨</th><th>確定日時 JST</th><th>RSI14</th><th>ADX14</th><th>MACD差 bp</th><th>EMA20–50 bp</th><th>ATR14 bp</th><th>BB位置</th><th>Stoch K</th></tr></thead><tbody id="ngTalib"></tbody></table></div>
 <h3>TimesFM（BigQuery・1時間先）</h3><p>同一の予測対象に対する誤差比較。実測は対象時刻から120秒以内の最初の仲値。予測は発注に使用しません。</p>
 <div class="scroll"><table><thead><tr><th>通貨</th><th>モデル</th><th>評価件数</th><th>欠損 / 待機</th><th>MAE bp</th><th>横ばい MAE</th><th>モメンタム MAE</th><th>方向一致率</th><th>90%区間内率</th></tr></thead><tbody id="ngTimesMetrics"></tbody></table></div>
@@ -46,7 +46,7 @@
 </div><div class="stack">
 <section class="panel"><div class="panelhead"><h2>緊急操作と手動注文</h2></div><div class="control"><span>自動新規注文</span><button id="toggleAuto" class="warning">読み込み中</button></div><p class="footnote">停止しても保有ポジションのSL/TPはブローカー側に残ります。</p><div class="manual"><button id="buyBtn" class="buy">手動 BUY</button><button id="sellBtn" class="sell">手動 SELL</button></div><p class="footnote">手動注文も証拠金・スプレッド・損失上限・保有数の制限対象です。注文時に確認します。</p><div id="pending" class="pending" hidden></div><button id="resolve" class="secondary hidden">MT4履歴確認済みとして未応答を解除</button></section>
 <section class="panel"><div class="panelhead"><h2>設定</h2><span class="muted">ローカル保存</span></div><form id="settingsForm" class="settings">
-<label>API月間予算 (円)<input type="number" id="monthly_api_budget_jpy" min="100" max="100000" step="100"></label>
+<label>OpenAI API月間予算 (円)<input type="number" id="monthly_api_budget_jpy" min="100" max="100000" step="100"></label>
 <label>1取引リスク (%)<input type="number" id="risk_per_trade_pct" min="0.01" max="5" step="0.01"></label>
 <label>スプレッド上限 (pips)<input type="number" id="max_spread_pips" min="0.1" max="10" step="0.1"></label>
 <label>AI信頼度閾値<input type="number" id="min_confidence" min="0.5" max="0.95" step="0.01"></label>
