@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 from . import nextgen_models as models
+from . import polymarket as pm
 
 SYMBOLS = ('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 STRATEGIES = ('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER','F_PULLBACK',
@@ -31,7 +32,7 @@ CREATE TABLE IF NOT EXISTS outcomes(account INTEGER,server TEXT,symbol TEXT,hour
 CREATE TABLE IF NOT EXISTS state(account INTEGER,server TEXT,name TEXT,value TEXT,PRIMARY KEY(account,server,name));
 CREATE TABLE IF NOT EXISTS proposals(account INTEGER,server TEXT,at REAL,source TEXT,status TEXT,detail TEXT,PRIMARY KEY(account,server,at,source));
 '''
-SCHEMA += models.SCHEMA
+SCHEMA += models.SCHEMA + pm.RESEARCH_SCHEMA
 JST = timezone(timedelta(hours=9))
 
 def finite(value):
@@ -161,7 +162,7 @@ def mature(db,src,key,now):
             vals=('closed','price only; swap excluded',a['at'],b['at'],raw-1,raw-spread-2)
         db.execute('UPDATE trials SET status=?,reason=?,entry_at=?,exit_at=?,net_bp=?,stress_bp=? WHERE account=? AND server=? AND rule=? AND symbol=? AND at=?',(*vals,*key,r['rule'],r['symbol'],r['at']))
 
-def capture(db,src,key,now,model_inputs=None):
+def capture(db,src,key,now,model_inputs=None,market_inputs=None):
     row=src.execute('SELECT at,data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
     if not row or not 0<=now-row['at']<=180:return 'stale cycle'
     cycle=json.loads(row['data'])
@@ -177,6 +178,7 @@ def capture(db,src,key,now,model_inputs=None):
         if not recent or not 0<recent['bid']<=recent['ask']:continue
         eligible=sorted({(x['strategy'],x['side']) for x in cycle.get('candidates',[])+cycle.get('shadow_candidates',[]) if x.get('symbol')==symbol and x.get('eligible') is True and x.get('strategy') in STRATEGIES and x.get('side') in ('BUY','SELL')})
         if not db.execute('INSERT OR IGNORE INTO samples VALUES(?,?,?,?,?,?,?)',(*key,symbol,int(now//3600),now,dump(f),dump(eligible))).rowcount:continue
+        pm.capture(db,key,symbol,now,market_inputs or {})
         for r in rules:
             if r['strategy']!='DISCOVERY' and (r['strategy'],r['side']) not in eligible:continue
             v=f.get(r['feature'])
@@ -277,6 +279,7 @@ def report(path,source,key):
                     ai_status=state(db,key,'ai_status','disabled'),execution_enabled=False,
                     samples=db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=?',key).fetchone()[0],
                     rules=rules,legacy=legacy(src,key),factors=factors,predictions=predictions,proposals=[dict(r) for r in db.execute('SELECT at,source,status,detail FROM proposals WHERE account=? AND server=? ORDER BY at DESC LIMIT 10',key)],
+                    polymarket=dict(pm.snapshot(Path(path).parent,time.time()),comparison=pm.compare(db,key)),
                     models=models.summary(db,key,path),policy='prospective_v1; price-only, no swap, research screening not proof')
 
 class Worker:
@@ -299,7 +302,7 @@ class Worker:
                 if key_for(self.engine.bridge.snapshot())!=key:continue
                 with connect(self.path) as db,connect(self.engine.store.path,True) as src:
                     db.execute('BEGIN IMMEDIATE');seed(db,key,now);seed_models(db,key,now);mature(db,src,key,now);models.settle(db,src,key,now)
-                    set_state(db,key,'status',capture(db,src,key,now,inputs));set_state(db,key,'updated',now)
+                    set_state(db,key,'status',capture(db,src,key,now,inputs,pm.snapshot(Path(self.path).parent,now)));set_state(db,key,'updated',now)
                     ranking=rules_report(db,key);evolve(db,key,now,ranking)
                     enabled=state(db,key,'ai_enabled',False)
                 if enabled and not self.stop_event.is_set():
