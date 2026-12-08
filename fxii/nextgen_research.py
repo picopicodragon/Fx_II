@@ -310,6 +310,19 @@ def report(path,source,key):
                     polymarket=dict(pm.snapshot(Path(path).parent,time.time()),comparison=pm.compare(db,key),retrospective=pm.retrospective(db,key,Path(path).parent)),
                     models=models.summary(db,key,path),lab=lab.report(db,key),policy='prospective_v1; price-only, no swap, research screening not proof')
 
+def offline_cycle(path,source,now):
+    """Only previously registered Rakuten demo accounts; no creation or network."""
+    with connect(path) as db,connect(source,True) as src:
+        db.execute('BEGIN IMMEDIATE')
+        keys=db.execute("SELECT DISTINCT account,server FROM rules WHERE account>0 AND server='RakutenSecurities-Demo'").fetchall()
+        for row in keys:
+            key=tuple(row)
+            mature(db,src,key,now);models.settle(db,src,key,now)
+            ranking=rules_report(db,key)
+            lab.daily_cycle(db,src,key,ranking,now,quote)
+            evolve(db,key,now,ranking)
+            set_state(db,key,'status','offline: archived research only')
+
 class Worker:
     def __init__(self,engine,path):
         self.engine=engine;self.path=path;self.stop_event=threading.Event()
@@ -341,7 +354,10 @@ class Worker:
             except Exception as exc:
                 # Failure is isolated from existing engine; don't expose secrets.
                 try:
-                    with connect(self.path) as db:
-                        if key:set_state(db,key,'status','research error: '+type(exc).__name__)
+                    if key is None:
+                        offline_cycle(self.path,self.engine.store.path,time.time())
+                    else:
+                        with connect(self.path) as db:
+                            set_state(db,key,'status','research error: '+type(exc).__name__)
                 except Exception:pass
             self.stop_event.wait(120)
