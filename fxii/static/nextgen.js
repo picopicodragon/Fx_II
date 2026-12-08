@@ -28,9 +28,11 @@ function ngRender(){
  ngRows('ngTimesRecent',(m.recent||[]).map(r=>[r.symbol,r.model,jst(r.origin),jst(r.target),price(r.base),price(r.predicted),price(r.lo),price(r.hi),price(r.actual),r.status]));
  const pm=d.polymarket||{};
  el('ngPMStatus').textContent='月額予算 0 円 / 使用額 0 円 / '+(pm.status||'待機')+' / 最終成功 '+jst(pm.last_success)+' / 外部AI '+(pm.external_ai_enabled?'ON':'OFF')+' / 発注不可';
- ngRows('ngPMMarkets',(pm.markets||[]).map(r=>[r.currency,r.question,ngFmt(r.prob*100),ngFmt(r.change_1h),ngFmt(r.spread*100),ngFmt(r.volume),jst(r.at)]));
+ ngRows('ngPMMarkets',(pm.markets||[]).map(r=>[r.currency,r.question,r.category,ngFmt(r.prob*100),ngFmt(r.change_5m),ngFmt(r.change_1h),ngFmt(r.change_4h),ngFmt(r.change_24h),ngFmt(r.oi),jst(r.oi_at),ngFmt(r.spread*100),ngFmt(r.volume),jst(r.at)]));
  ngRows('ngPMPairs',Object.entries(pm.pairs||{}).map(([s,r])=>[s,ngFmt(r.score),ngFmt(r.risk),r.coverage]));
- ngRows('ngPMCompare',(pm.comparison||[]).map(r=>[r.strategy,r.symbol,r.n,r.selected,r.missing+' / '+r.pending,ngFmt(r.baseline_bp),ngFmt(r.filtered_bp),ngFmt(r.stress_delta_bp),r.status]));
+ ngRows('ngPMCompare',(pm.comparison||[]).map(r=>[r.strategy,r.symbol,r.n,r.selected,r.missing+' / '+r.pending,ngFmt(r.baseline_bp),ngFmt(r.filtered_bp),ngFmt(r.stress_delta_bp),ngFmt(r.baseline_metrics?.profit_factor)+" / "+ngFmt(r.filtered_metrics?.profit_factor),ngFmt(r.baseline_metrics?.drawdown)+" / "+ngFmt(r.filtered_metrics?.drawdown),ngFmt(r.holdout_baseline?.net)+" / "+ngFmt(r.holdout_filtered?.net),r.status]));
+ el('ngPMHistory').textContent='履歴 '+(pm.history_points??0)+' 点 / '+(pm.backfilled_markets??0)+' 市場（取得時点を区別）';
+ ngRows('ngPMRetro',(pm.retrospective||[]).map(r=>[r.strategy,r.symbol,r.baseline.n,r.filtered.n,ngFmt(r.baseline.net),ngFmt(r.filtered.net),ngFmt(r.stress_delta_bp)]));
  const box=el('ngProposals');box.replaceChildren();
  for(const p of d.proposals||[]){const pre=document.createElement('pre');let x;try{x=JSON.parse(p.detail)}catch{x={}}pre.textContent=new Date(p.at*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+' JST / '+p.status+' / '+(x.model||'')+'\n買い: '+(x.bull_case||'―')+'\n売り: '+(x.bear_case||'―')+'\nリスク: '+(x.risk_case||'―')+'\n採用仮説: '+(x.accepted??0)+' / 費用: '+ngFmt(x.cost_jpy)+' 円';box.append(pre)}
 }
