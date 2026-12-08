@@ -37,3 +37,10 @@ Above screen tabs, all managed four pairs with BUY/SELL lots, price floating P/L
 
 ## Dashboard detail update
 The selected quote stat moves to four responsive live pair cards below the existing top statistics; top stat becomes complete-only aggregate P/L and lots. Cards show validated bid/ask/spread, MT4 lots/P&L, independently scoped latest AI signal/confidence/time (older than 7200s marked old). No implied win probability. Candle hover retains pointer price and adds same-bar OHLC and only enabled indicator values, missing warmup values remain unavailable. New authenticated read-only trade-history page with independent paged MT4 acquired closes and demo order requests, symbol filter, known response details and scoped linked decision explanation. No inferred closure cause, no mixing of paper/real orders, no history replay or order changes. Current clock offsets are estimates; broker times displayed when unavailable.
+
+## グラフ間縦カーソル連動（2026-12-08）
+
+- チャート画面の価格・ティックボリューム・MACD・RSI・ATR・ADX・AI判断時系列、資産・損益画面の口座全体5グラフと通貨別3グラフ、戦略履歴推移画面の6グラフで、同一画面内の任意のグラフから縦の点線を同期する。機器負荷履歴も共通処理対象（概要画面は当該1グラフのみ）。
+- 横線および日時・値のツールチップは操作元のみ。同期先には時刻の縦線のみ描画し、各グラフの縦軸・系列・表示期間・データを変更しない。
+- 同じ時刻を各グラフ固有の横軸に変換する。実時間軸はその経過時間で位置を算出、ローソク足と下段指標は対応する確定足に合わせる。MT4時刻とUTCの照合は既存のserver clock_offsetを用いる推定で、過去の夏時間は未補正。時差未取得時は異なる時刻基準間で同期しない。対象時刻が表示範囲外・確定足の欠落区間、データ無しで軸未描画、非表示のグラフには線を描かない。実時間軸の観測欠測区間は時刻のみ表示し値を補間しない。
+- 描画は操作を遮らない縦線の重ね表示。カーソルが範囲外に出る、leave/cancel、タブ・通貨ペア・時間足・表示期間や指標の設定を変更する際は関連する縦線を消去。自動更新時には有効なカーソル位置を再計算する。静的UIのみ変更し、売買・戦略・DB・API・設定に変更なし。
