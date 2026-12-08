@@ -92,3 +92,5 @@ Before enabling automatic orders, check these **on the target Windows machine**:
 - [MQL4 demo account verification](https://docs.mql4.com/account/accountinfointeger)
 - [OpenAI GPT-4.1 mini model / prices](https://developers.openai.com/api/docs/models/gpt-4.1-mini)
 - [OpenAI Responses API structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs)
+### Polymarket研究拡張（2026-12-08）
+建玉、履歴バックフィル、5m/1h/4h/24h変動、マクロ分類、全12戦略の候補比較と探索的過去検証、専用UIを追加。0円、外部AI・発注の許可は独立。詳細・限界・設定は docs/polymarket.md を参照。実データ・Windows検証は配置後。
