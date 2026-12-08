@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from . import nextgen_models as models
 from . import polymarket as pm
+from . import research_lab as lab
 
 SYMBOLS = ('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 STRATEGIES = ('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER','F_PULLBACK',
@@ -20,9 +21,10 @@ FEATURES = {'h1_bp':(-1000,1000),'h4_bp':(-2000,2000),'d1_bp':(-5000,5000),
             'oi_expanding':(0,1),'cot':(-2,2),'technical':(-1,1),'fundamental':(-1,1),
             'forecast_bp':(-2000,2000)}
 FEATURES.update(models.INDICATORS)
+FEATURES.update(pm_score=(-100,100),pm_risk=(0,100))
 HORIZONS = (1,4,24)
 MIN_GROUP = 30
-MAX_RULES = 120
+MAX_RULES = 240
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS rules(account INTEGER,server TEXT,id TEXT,created REAL,source TEXT,strategy TEXT,feature TEXT,op TEXT,threshold REAL,side TEXT,horizon INTEGER,parent TEXT,note TEXT,PRIMARY KEY(account,server,id));
 CREATE TABLE IF NOT EXISTS samples(account INTEGER,server TEXT,symbol TEXT,hour INTEGER,at REAL,features TEXT,eligible TEXT,PRIMARY KEY(account,server,symbol,hour));
@@ -32,7 +34,7 @@ CREATE TABLE IF NOT EXISTS outcomes(account INTEGER,server TEXT,symbol TEXT,hour
 CREATE TABLE IF NOT EXISTS state(account INTEGER,server TEXT,name TEXT,value TEXT,PRIMARY KEY(account,server,name));
 CREATE TABLE IF NOT EXISTS proposals(account INTEGER,server TEXT,at REAL,source TEXT,status TEXT,detail TEXT,PRIMARY KEY(account,server,at,source));
 '''
-SCHEMA += models.SCHEMA + pm.RESEARCH_SCHEMA
+SCHEMA += models.SCHEMA + pm.RESEARCH_SCHEMA + lab.SCHEMA
 JST = timezone(timedelta(hours=9))
 
 def finite(value):
@@ -79,16 +81,23 @@ def features(cycle,symbol,extra=None):
     return {k:v if (v:=finite(f.get(k))) is not None and bounds[0]<=v<=bounds[1] else None for k,bounds in FEATURES.items()}
 
 def add_rule(db,key,now,source,strategy,feature,op,threshold,side,horizon,parent='',note=''):
+    spec=dict(strategy=strategy,feature=feature,op=op,threshold=threshold if finite(threshold) is not None else None,side=side,horizon=horizon,parent=parent,note=str(note)[:500])
+    def reject(message):
+        lab.audit(db,key,now,source,'','invalid',dict(reason=message,spec=spec))
+        raise ValueError(message)
     if strategy not in (*STRATEGIES,'DISCOVERY') or side not in ('BUY','SELL') or type(horizon) is not int or horizon not in HORIZONS:
-        raise ValueError('Invalid strategy/side/horizon')
+        reject('Invalid strategy/side/horizon')
     if feature=='baseline':
-        if strategy not in STRATEGIES or source!='seed' or op!='always' or threshold!=0:raise ValueError('Invalid baseline')
+        if strategy not in (*STRATEGIES,'DISCOVERY') or source!='seed' or op!='always' or threshold!=0:reject('Invalid baseline')
     elif feature not in FEATURES or op not in ('ge','le') or finite(threshold) is None or not FEATURES[feature][0]<=threshold<=FEATURES[feature][1]:
-        raise ValueError('Invalid bounded rule')
-    if db.execute('SELECT COUNT(*) FROM rules WHERE account=? AND server=?',key).fetchone()[0]>=MAX_RULES:return False
+        reject('Invalid bounded rule')
     ident=hashlib.sha256(dump([strategy,feature,op,float(threshold),side,horizon]).encode()).hexdigest()[:16]
-    return bool(db.execute('INSERT OR IGNORE INTO rules VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    if db.execute('SELECT COUNT(*) FROM rules r WHERE account=? AND server=? AND NOT EXISTS (SELECT 1 FROM lab_retired x WHERE x.account=r.account AND x.server=r.server AND x.rule=r.id)',key).fetchone()[0]>=MAX_RULES:
+        lab.audit(db,key,now,source,ident,'capacity',spec);return False
+    inserted=bool(db.execute('INSERT OR IGNORE INTO rules VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (*key,ident,now,source,strategy,feature,op,float(threshold),side,horizon,str(parent)[:40],str(note)[:500])).rowcount)
+    lab.audit(db,key,now,source,ident,'accepted' if inserted else 'duplicate',spec)
+    return inserted
 
 def seed(db,key,now):
     if db.execute('SELECT 1 FROM rules WHERE account=? AND server=? LIMIT 1',key).fetchone():return
@@ -134,6 +143,17 @@ def seed_models(db,key,now):
         add_rule(db,key,now,'model_seed','I_HORIZON','timesfm3_bp',op,threshold,side,1)
     set_state(db,key,'model_seed_v1',True)
 
+def seed_lab_baselines(db,key,now):
+    rows=db.execute("SELECT DISTINCT strategy,side,horizon FROM rules WHERE account=? AND server=?",key).fetchall()
+    if not state(db,key,'lab_pm_seed'):
+        for feature,threshold in [('pm_score',2),('pm_risk',10)]:
+            for side in ('BUY','SELL'):
+                add_rule(db,key,now,'local_seed','DISCOVERY',feature,'ge' if side=='BUY' or feature=='pm_risk' else 'le',threshold if side=='BUY' or feature=='pm_risk' else -threshold,side,4)
+        set_state(db,key,'lab_pm_seed',True)
+    for r in rows:
+        if not db.execute("SELECT 1 FROM rules WHERE account=? AND server=? AND strategy=? AND side=? AND horizon=? AND feature='baseline'",(*key,r['strategy'],r['side'],r['horizon'])).fetchone():
+            add_rule(db,key,now,'seed',r['strategy'],'baseline','always',0,r['side'],r['horizon'])
+
 def quote(src,key,symbol,target,now):
     r=src.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at>=? AND at<=? ORDER BY at LIMIT 1',(*key,symbol,target,min(now,target+120))).fetchone()
     if not r:return None
@@ -167,11 +187,15 @@ def capture(db,src,key,now,model_inputs=None,market_inputs=None):
     if not row or not 0<=now-row['at']<=180:return 'stale cycle'
     cycle=json.loads(row['data'])
     if cycle.get('market')!='open':return 'market closed'
-    rules=db.execute('SELECT * FROM rules WHERE account=? AND server=? AND created<=?',(*key,now)).fetchall()
+    rules=db.execute('SELECT * FROM rules r WHERE account=? AND server=? AND created<=? AND NOT EXISTS (SELECT 1 FROM lab_retired x WHERE x.account=r.account AND x.server=r.server AND x.rule=r.id)',(*key,now)).fetchall()
     for symbol in SYMBOLS:
         extra=(model_inputs or {}).get(symbol,{})
         f=features(cycle,symbol,extra if 0<=now-extra.get("origin",0)<=models.MAX_AGE else None)
         if model_inputs is not None and now%3600<models.MAX_AGE and not extra:continue
+        pair=(market_inputs or {}).get('pairs',{}).get(symbol,{})
+        for field,source in [('pm_score','score'),('pm_risk','risk')]:
+            value=finite(pair.get(source))
+            if value is not None and FEATURES[field][0]<=value<=FEATURES[field][1]:f[field]=value
         if f['h1_bp'] is None or f['adx'] is None:continue
         # Current minute quote must already have been received; entry uses next strictly prospective quote.
         recent=src.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1',(*key,symbol,now-120,now)).fetchone()
@@ -196,7 +220,7 @@ def metrics(rows):
         equity+=v;peak=max(peak,equity);dd=max(dd,peak-equity)
     return dict(n=len(values),mean=round(statistics.mean(values),4),stress=round(statistics.mean(stress),4),win=round(sum(v>0 for v in values)/len(values),4),drawdown=round(dd,4))
 
-def evaluate(rows,created):
+def evaluate(rows,created,search_count=MAX_RULES):
     # Frozen calendar cohorts; never reassign observations as data accumulates.
     valid=[r for r in rows if r['status']=='closed']
     train=[r for r in valid if r['at']<created+14*86400-24*3600]
@@ -212,7 +236,7 @@ def evaluate(rows,created):
     # One-sided sign test on day-clustered stressed returns; Bonferroni over the
     # entire bounded search family. Independence of days is an assumption.
     p_raw=sum(math.exp(math.lgamma(len(daily)+1)-math.lgamma(k+1)-math.lgamma(len(daily)-k+1)-len(daily)*math.log(2)) for k in range(wins,len(daily)+1)) if daily else None
-    p_adj=min(1,p_raw*MAX_RULES) if p_raw is not None else None
+    p_adj=min(1,p_raw*search_count) if p_raw is not None else None
     if any(x['n']<MIN_GROUP for x in groups) or len(daily)<20:status='collecting'
     elif missing/resolved>.10 or any(x['stress']<=0 for x in groups) or wins/len(daily)<.65 or p_adj>.05 or any(x['drawdown']>200 for x in groups):status='failed'
     else:status='research_candidate'
@@ -220,9 +244,10 @@ def evaluate(rows,created):
 
 def rules_report(db,key):
     out=[]
+    count=max(MAX_RULES,db.execute('SELECT COUNT(*) FROM rules WHERE account=? AND server=?',key).fetchone()[0])
     for r in db.execute('SELECT * FROM rules WHERE account=? AND server=? ORDER BY created,id',key):
         rows=db.execute('SELECT * FROM trials WHERE account=? AND server=? AND rule=? ORDER BY at,symbol',(*key,r['id'])).fetchall()
-        out.append(dict(r,**evaluate(rows,r['created'])))
+        out.append(dict(r,**evaluate(rows,r['created'],count)))
     return out
 
 def state(db,key,name,default=None):
@@ -238,7 +263,10 @@ def evolve(db,key,now,ranking):
     if state(db,key,'evolve_day')==day:return
     candidates=[r for r in ranking if r['train']['n']>=MIN_GROUP and r['train']['stress']>0 and r['feature']!='baseline']
     if not candidates:return
-    parent=max(candidates,key=lambda r:r['train']['stress'])
+    retired={r[0] for r in db.execute('SELECT rule FROM lab_retired WHERE account=? AND server=?',key)}
+    candidates=[r for r in candidates if r['id'] not in retired]
+    if not candidates:return
+    parent=sorted(candidates,key=lambda r:(-r['train']['stress'],r['id']))[int(now//86400)%len(candidates)]
     lower,upper=FEATURES[parent['feature']]
     t=parent['threshold'];step=max(abs(t)*.15,(upper-lower)*.001)
     for sign in (1,-1):
@@ -280,7 +308,7 @@ def report(path,source,key):
                     samples=db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=?',key).fetchone()[0],
                     rules=rules,legacy=legacy(src,key),factors=factors,predictions=predictions,proposals=[dict(r) for r in db.execute('SELECT at,source,status,detail FROM proposals WHERE account=? AND server=? ORDER BY at DESC LIMIT 10',key)],
                     polymarket=dict(pm.snapshot(Path(path).parent,time.time()),comparison=pm.compare(db,key),retrospective=pm.retrospective(db,key,Path(path).parent)),
-                    models=models.summary(db,key,path),policy='prospective_v1; price-only, no swap, research screening not proof')
+                    models=models.summary(db,key,path),lab=lab.report(db,key),policy='prospective_v1; price-only, no swap, research screening not proof')
 
 class Worker:
     def __init__(self,engine,path):
@@ -301,13 +329,15 @@ class Worker:
                 if self.stop_event.is_set():break
                 if key_for(self.engine.bridge.snapshot())!=key:continue
                 with connect(self.path) as db,connect(self.engine.store.path,True) as src:
-                    db.execute('BEGIN IMMEDIATE');seed(db,key,now);seed_models(db,key,now);mature(db,src,key,now);models.settle(db,src,key,now)
+                    db.execute('BEGIN IMMEDIATE');seed(db,key,now);seed_models(db,key,now);seed_lab_baselines(db,key,now);mature(db,src,key,now);models.settle(db,src,key,now)
                     set_state(db,key,'status',capture(db,src,key,now,inputs,pm.snapshot(Path(self.path).parent,now)));set_state(db,key,'updated',now)
                     ranking=rules_report(db,key);evolve(db,key,now,ranking)
+                    lab.daily_cycle(db,src,key,ranking,now,quote)
                     enabled=state(db,key,'ai_enabled',False)
                 if enabled and not self.stop_event.is_set():
-                    from .nextgen_ai import propose
-                    propose(self.path,self.engine.store,primary,key,ranking)
+                    from .nextgen_ai import propose,validate_candidate
+                    if int(time.time()//86400)%2==0 or not validate_candidate(self.path,self.engine.store,primary,key,ranking):
+                        propose(self.path,self.engine.store,primary,key,ranking)
             except Exception as exc:
                 # Failure is isolated from existing engine; don't expose secrets.
                 try:
