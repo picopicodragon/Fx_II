@@ -26,6 +26,11 @@ function ngRender(){
  ngRows('ngTalib',Object.entries(st.latest_indicators||{}).map(([s,r])=>[s,jst(r.origin),...['talib_rsi','talib_adx','talib_macd_bp','talib_ema_gap_bp','talib_atr_bp','talib_bb_position','talib_stoch'].map(k=>ngFmt(r[k]))]));
  ngRows('ngTimesMetrics',(m.metrics||[]).map(r=>[r.symbol,r.model,r.n,r.missing+' / '+r.pending,ngFmt(r.mae),ngFmt(r.zero_mae),ngFmt(r.momentum_mae),pct(r.direction_hit),pct(r.coverage)]));
  ngRows('ngTimesRecent',(m.recent||[]).map(r=>[r.symbol,r.model,jst(r.origin),jst(r.target),price(r.base),price(r.predicted),price(r.lo),price(r.hi),price(r.actual),r.status]));
+ const pm=d.polymarket||{};
+ el('ngPMStatus').textContent='月額予算 0 円 / 使用額 0 円 / '+(pm.status||'待機')+' / 最終成功 '+jst(pm.last_success)+' / 外部AI '+(pm.external_ai_enabled?'ON':'OFF')+' / 発注不可';
+ ngRows('ngPMMarkets',(pm.markets||[]).map(r=>[r.currency,r.question,ngFmt(r.prob*100),ngFmt(r.change_1h),ngFmt(r.spread*100),ngFmt(r.volume),jst(r.at)]));
+ ngRows('ngPMPairs',Object.entries(pm.pairs||{}).map(([s,r])=>[s,ngFmt(r.score),ngFmt(r.risk),r.coverage]));
+ ngRows('ngPMCompare',(pm.comparison||[]).map(r=>[r.strategy,r.symbol,r.n,r.selected,r.missing+' / '+r.pending,ngFmt(r.baseline_bp),ngFmt(r.filtered_bp),ngFmt(r.stress_delta_bp),r.status]));
  const box=el('ngProposals');box.replaceChildren();
  for(const p of d.proposals||[]){const pre=document.createElement('pre');let x;try{x=JSON.parse(p.detail)}catch{x={}}pre.textContent=new Date(p.at*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+' JST / '+p.status+' / '+(x.model||'')+'\n買い: '+(x.bull_case||'―')+'\n売り: '+(x.bear_case||'―')+'\nリスク: '+(x.risk_case||'―')+'\n採用仮説: '+(x.accepted??0)+' / 費用: '+ngFmt(x.cost_jpy)+' 円';box.append(pre)}
 }
