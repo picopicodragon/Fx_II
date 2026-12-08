@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $ValidateOnly -and -not $PositionSafe -and -not $UnattendedFlat) { throw 'Use -PositionSafe or -UnattendedFlat for nextgen rollout' }
 $env:GIT_PAGER = 'cat'
 $production = 'develop/v0.4.0'
-$branch = 'develop/v0.4.0-nextgen-project-env'
+$branch = 'develop/v0.4.0-nextgen-budget'
 $url = 'http://127.0.0.1:8765'
 Set-Location $Root
 $python = Join-Path $Root '.venv\Scripts\python.exe'
