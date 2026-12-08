@@ -17,6 +17,14 @@ function ngRender(){
  r.strategy+' / '+r.feature+' '+r.op+' '+r.threshold,r.side+' / '+r.horizon+'h',r.source,metric(r.train),metric(r.holdout),metric(r.forward),ngFmt(r.aggregate.stress),ngFmt(r.aggregate.drawdown),ngFmt(r.sign_p_adjusted),r.missing+' / '+r.pending,ngStatusNames[r.status]||r.status]));
  ngRows('ngFactors',(d.factors||[]).map(r=>[r.symbol,r.feature,r.n,ngFmt(r.pearson)]));
  ngRows('ngForecast',(d.predictions||[]).map(r=>[r.symbol,r.model,r.n,ngFmt(r.mae),ngFmt(r.zero_mae),ngFmt(r.direction_hit*100)+'%']));
+ const m=d.models||{},st=m.status||{};
+ const jst=t=>typeof t==='number'?new Date(t*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'―';
+ const pct=v=>typeof v==='number'?ngFmt(v*100)+'%':'―';
+ const price=v=>typeof v==='number'?v.toLocaleString('ja-JP',{maximumFractionDigits:6}):'―';
+ el('ngModelStatus').textContent='TA-Lib: '+(st.talib||'待機')+' / TimesFM: '+(m.enabled?'ON':'OFF')+' '+(m.model||'')+' / '+(m.config_status||'―')+' / '+(st.timesfm||'待機')+' / 更新 '+jst(st.at)+' / UTC 日次 '+(m.day_jobs??0)+'/'+(m.day_cap??24)+' / 月次 '+(m.month_jobs??0)+'/'+(m.month_cap??400)+'（課金上限額ではありません）';
+ ngRows('ngTalib',Object.entries(st.latest_indicators||{}).map(([s,r])=>[s,jst(r.origin),...['talib_rsi','talib_adx','talib_macd_bp','talib_ema_gap_bp','talib_atr_bp','talib_bb_position','talib_stoch'].map(k=>ngFmt(r[k]))]));
+ ngRows('ngTimesMetrics',(m.metrics||[]).map(r=>[r.symbol,r.model,r.n,r.missing+' / '+r.pending,ngFmt(r.mae),ngFmt(r.zero_mae),ngFmt(r.momentum_mae),pct(r.direction_hit),pct(r.coverage)]));
+ ngRows('ngTimesRecent',(m.recent||[]).map(r=>[r.symbol,r.model,jst(r.origin),jst(r.target),price(r.base),price(r.predicted),price(r.lo),price(r.hi),price(r.actual),r.status]));
  const box=el('ngProposals');box.replaceChildren();
  for(const p of d.proposals||[]){const pre=document.createElement('pre');let x;try{x=JSON.parse(p.detail)}catch{x={}}pre.textContent=new Date(p.at*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+' JST / '+p.status+' / '+(x.model||'')+'\n買い: '+(x.bull_case||'―')+'\n売り: '+(x.bear_case||'―')+'\nリスク: '+(x.risk_case||'―')+'\n採用仮説: '+(x.accepted??0)+' / 費用: '+ngFmt(x.cost_jpy)+' 円';box.append(pre)}
 }

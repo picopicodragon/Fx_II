@@ -9,6 +9,7 @@ import statistics
 import threading
 import time
 from pathlib import Path
+from . import nextgen_models as models
 
 SYMBOLS = ('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 STRATEGIES = ('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER','F_PULLBACK',
@@ -17,6 +18,7 @@ FEATURES = {'h1_bp':(-1000,1000),'h4_bp':(-2000,2000),'d1_bp':(-5000,5000),
             'adx':(0,100),'trend':(-1,1),'tick_ratio':(0,100),'volume_ratio':(0,100),
             'oi_expanding':(0,1),'cot':(-2,2),'technical':(-1,1),'fundamental':(-1,1),
             'forecast_bp':(-2000,2000)}
+FEATURES.update(models.INDICATORS)
 HORIZONS = (1,4,24)
 MIN_GROUP = 30
 MAX_RULES = 120
@@ -29,6 +31,7 @@ CREATE TABLE IF NOT EXISTS outcomes(account INTEGER,server TEXT,symbol TEXT,hour
 CREATE TABLE IF NOT EXISTS state(account INTEGER,server TEXT,name TEXT,value TEXT,PRIMARY KEY(account,server,name));
 CREATE TABLE IF NOT EXISTS proposals(account INTEGER,server TEXT,at REAL,source TEXT,status TEXT,detail TEXT,PRIMARY KEY(account,server,at,source));
 '''
+SCHEMA += models.SCHEMA
 JST = timezone(timedelta(hours=9))
 
 def finite(value):
@@ -55,7 +58,7 @@ def key_for(primary):
     from .manual_swap import identity
     return (identity(primary),primary['server'])
 
-def features(cycle,symbol):
+def features(cycle,symbol,extra=None):
     frames=cycle.get('cross_fx',{}).get(symbol,{})
     h=frames.get('H1',{})
     a=cycle.get('participation_inputs',{}).get(symbol,{})
@@ -71,6 +74,7 @@ def features(cycle,symbol):
     for m in cycle.get('models',[]):
         if m.get('symbol')==symbol and m.get('family')=='MT4_FX' and m.get('horizon')==1 and m.get('usable') is True:
             f['forecast_bp']=m.get('predicted_bp');break
+    f.update({k:v for k,v in (extra or {}).items() if k in models.INDICATORS})
     return {k:v if (v:=finite(f.get(k))) is not None and bounds[0]<=v<=bounds[1] else None for k,bounds in FEATURES.items()}
 
 def add_rule(db,key,now,source,strategy,feature,op,threshold,side,horizon,parent='',note=''):
@@ -103,6 +107,32 @@ def seed(db,key,now):
     for feature,threshold in [('tick_ratio',1.2),('volume_ratio',1.1),('oi_expanding',1)]:
         for side in ('BUY','SELL'):add_rule(db,key,now,'seed','DISCOVERY',feature,'ge',threshold,side,4)
 
+def seed_models(db,key,now):
+    if state(db,key,'model_seed_v1'):return
+    for name,buy,sell in [('talib_rsi',55,45),('talib_adx',25,25),('talib_macd_bp',1,-1),('talib_ema_gap_bp',5,-5),('talib_atr_bp',10,10),('talib_bb_position',.8,.2),('talib_stoch',70,30),('timesfm_bp',5,-5),('timesfm3_bp',5,-5)]:
+        for side,op,threshold in [('BUY','ge',buy),('SELL','ge' if name in ('talib_adx','talib_atr_bp') else 'le',sell)]:
+            add_rule(db,key,now,'model_seed','DISCOVERY',name,op,threshold,side,1 if name.startswith('timesfm') else 4)
+    mappings={
+        'A_TREND':('talib_adx',25,25,'ge','ge'),
+        'B_LEAD':('talib_macd_bp',1,-1,'ge','le'),
+        'C_REVERSAL':('talib_rsi',30,70,'le','ge'),
+        'D_CARRY':('talib_atr_bp',15,15,'le','le'),
+        'E_ROLLOVER':('talib_atr_bp',15,15,'le','le'),
+        'F_PULLBACK':('talib_bb_position',.4,.6,'le','ge'),
+        'G_FUND':('talib_ema_gap_bp',5,-5,'ge','le'),
+        'H_TECH':('talib_macd_bp',1,-1,'ge','le'),
+        'I_HORIZON':('timesfm_bp',5,-5,'ge','le'),
+        'J_DIVERGENCE':('talib_stoch',30,70,'le','ge'),
+        'K_PROPAGATION':('talib_ema_gap_bp',5,-5,'ge','le'),
+        'L_ADAPTIVE':('talib_adx',25,25,'ge','ge')}
+    for strategy,(name,buy,sell,bop,sop) in mappings.items():
+        horizon=1 if strategy=='I_HORIZON' else 24 if strategy in ('D_CARRY','E_ROLLOVER') else 4
+        for side,op,threshold in [('BUY',bop,buy),('SELL',sop,sell)]:
+            add_rule(db,key,now,'model_seed',strategy,name,op,threshold,side,horizon)
+    for side,op,threshold in [('BUY','ge',5),('SELL','le',-5)]:
+        add_rule(db,key,now,'model_seed','I_HORIZON','timesfm3_bp',op,threshold,side,1)
+    set_state(db,key,'model_seed_v1',True)
+
 def quote(src,key,symbol,target,now):
     r=src.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at>=? AND at<=? ORDER BY at LIMIT 1',(*key,symbol,target,min(now,target+120))).fetchone()
     if not r:return None
@@ -131,14 +161,16 @@ def mature(db,src,key,now):
             vals=('closed','price only; swap excluded',a['at'],b['at'],raw-1,raw-spread-2)
         db.execute('UPDATE trials SET status=?,reason=?,entry_at=?,exit_at=?,net_bp=?,stress_bp=? WHERE account=? AND server=? AND rule=? AND symbol=? AND at=?',(*vals,*key,r['rule'],r['symbol'],r['at']))
 
-def capture(db,src,key,now):
+def capture(db,src,key,now,model_inputs=None):
     row=src.execute('SELECT at,data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
     if not row or not 0<=now-row['at']<=180:return 'stale cycle'
     cycle=json.loads(row['data'])
     if cycle.get('market')!='open':return 'market closed'
     rules=db.execute('SELECT * FROM rules WHERE account=? AND server=? AND created<=?',(*key,now)).fetchall()
     for symbol in SYMBOLS:
-        f=features(cycle,symbol)
+        extra=(model_inputs or {}).get(symbol,{})
+        f=features(cycle,symbol,extra if 0<=now-extra.get("origin",0)<=models.MAX_AGE else None)
+        if model_inputs is not None and now%3600<models.MAX_AGE and not extra:continue
         if f['h1_bp'] is None or f['adx'] is None:continue
         # Current minute quote must already have been received; entry uses next strictly prospective quote.
         recent=src.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1',(*key,symbol,now-120,now)).fetchone()
@@ -245,7 +277,7 @@ def report(path,source,key):
                     ai_status=state(db,key,'ai_status','disabled'),execution_enabled=False,
                     samples=db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=?',key).fetchone()[0],
                     rules=rules,legacy=legacy(src,key),factors=factors,predictions=predictions,proposals=[dict(r) for r in db.execute('SELECT at,source,status,detail FROM proposals WHERE account=? AND server=? ORDER BY at DESC LIMIT 10',key)],
-                    policy='prospective_v1; price-only, no swap, research screening not proof')
+                    models=models.summary(db,key,path),policy='prospective_v1; price-only, no swap, research screening not proof')
 
 class Worker:
     def __init__(self,engine,path):
@@ -259,8 +291,15 @@ class Worker:
             try:
                 primary=self.engine.bridge.snapshot();key=key_for(primary);now=time.time()
                 with connect(self.path) as db,connect(self.engine.store.path,True) as src:
-                    db.execute('BEGIN IMMEDIATE');seed(db,key,now);mature(db,src,key,now)
-                    set_state(db,key,'status',capture(db,src,key,now));set_state(db,key,'updated',now)
+                    row=src.execute('SELECT at,data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
+                    due=row and 0<=now-row['at']<=180 and json.loads(row['data']).get('market')=='open' and db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=? AND hour=?',(*key,int(now//3600))).fetchone()[0]<len(SYMBOLS)
+                inputs=models.prepare(self.path,self.engine,primary,key,now) if due else {}
+                now=time.time()
+                if self.stop_event.is_set():break
+                if key_for(self.engine.bridge.snapshot())!=key:continue
+                with connect(self.path) as db,connect(self.engine.store.path,True) as src:
+                    db.execute('BEGIN IMMEDIATE');seed(db,key,now);seed_models(db,key,now);mature(db,src,key,now);models.settle(db,src,key,now)
+                    set_state(db,key,'status',capture(db,src,key,now,inputs));set_state(db,key,'updated',now)
                     ranking=rules_report(db,key);evolve(db,key,now,ranking)
                     enabled=state(db,key,'ai_enabled',False)
                 if enabled and not self.stop_event.is_set():
