@@ -21,6 +21,7 @@ function ngRender(){
  const jst=t=>typeof t==='number'?new Date(t*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'―';
  const pct=v=>typeof v==='number'?ngFmt(v*100)+'%':'―';
  const price=v=>typeof v==='number'?v.toLocaleString('ja-JP',{maximumFractionDigits:6}):'―';
+ el('ngCloudBudget').textContent='Google Cloud 独立月間予算：'+ngFmt(m.cloud_budget_jpy)+' 円 / 運用予約 '+ngFmt(m.cloud_reserved_jpy)+' 円 / 残り '+ngFmt(m.cloud_remaining_jpy)+' 円（UTC月、実請求額は未取得。OpenAI予算とは別枠）';
  el('ngModelStatus').textContent='TA-Lib: '+(st.talib||'待機')+' / TimesFM: '+(m.enabled?'ON':'OFF')+' '+(m.model||'')+' / '+(m.config_status||'―')+' / '+(st.timesfm||'待機')+' / 更新 '+jst(st.at)+' / UTC 日次 '+(m.day_jobs??0)+'/'+(m.day_cap??24)+' / 月次 '+(m.month_jobs??0)+'/'+(m.month_cap??400)+'（課金上限額ではありません）';
  ngRows('ngTalib',Object.entries(st.latest_indicators||{}).map(([s,r])=>[s,jst(r.origin),...['talib_rsi','talib_adx','talib_macd_bp','talib_ema_gap_bp','talib_atr_bp','talib_bb_position','talib_stoch'].map(k=>ngFmt(r[k]))]));
  ngRows('ngTimesMetrics',(m.metrics||[]).map(r=>[r.symbol,r.model,r.n,r.missing+' / '+r.pending,ngFmt(r.mae),ngFmt(r.zero_mae),ngFmt(r.momentum_mae),pct(r.direction_hit),pct(r.coverage)]));
@@ -36,7 +37,7 @@ el('ngRefresh').addEventListener('click',refreshNextgen);
 el('ngFilter').addEventListener('change',ngRender);
 el('ngAI').addEventListener('click',async()=>{
  if(!ngData)return;const enable=!ngData.ai_enabled;
- if(enable&&!window.confirm('AI戦略提案を許可しますか？ API費用は既存月額予算の共有枠内（最大300円）、1日最大1回です。発注機能はありません。'))return;
+ if(enable&&!window.confirm('AI戦略提案を許可しますか？ API費用はOpenAI月額予算の共有枠内（Google Cloudとは別枠）（最大300円）、1日最大1回です。発注機能はありません。'))return;
  el('ngAI').disabled=true;
  try{await api('nextgen-research/ai','POST',{enabled:enable,confirmation:'NEXTGEN RESEARCH ONLY'});await refreshNextgen()}catch(e){el('ngStatus').textContent='設定失敗: '+e.message;el('ngAI').disabled=false}
 });
