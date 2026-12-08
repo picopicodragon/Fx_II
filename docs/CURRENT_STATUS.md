@@ -69,3 +69,7 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 ## 2026-12-08 同一画面内グラフ縦カーソル連動
 
 チャート・資産/損益・戦略履歴推移の縦点線を時刻基準で同期。操作元の横線・ツールチップは従来通り。範囲外・非表示・時差不明時の異なる時刻基準間は非描画。詳細は [仕様](SPECIFICATION.md)。静的JS/CSSのみの機能差分、売買・データ・設定の変更なし。Node UI試験20/20成功（既存18＋新規2）。Windows実表示とCIは未確認。静的ファイル更新とブラウザ強制再読込で反映、サービス・MT4再起動不要。
+
+## 2026-12-08 縦カーソル連動 CI確認
+
+配備候補 develop/v0.4.0-linked-crosshair @ 8258a826f5ede1fb0c7215153b9c005c79d0ea06。CI run [47950349121](https://github.com/picopicodragon/Fx_II/actions/runs/47950349121) / job 147086514257 completed/success。Python 460 pass（既知警告1件）、JS 20 pass / 0 fail、PowerShell構文成功。旧運用ref fafdc1004ad405e06891099389b10d1630cb773d との差分は静的JS/CSS3・UI試験1・文書8のみ。Windowsの静的ファイル反映と実ブラウザ描画確認待ち。再起動不要、売買・DB・設定は未変更。
