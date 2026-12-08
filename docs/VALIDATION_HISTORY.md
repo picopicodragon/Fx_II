@@ -98,3 +98,5 @@ TimesFM 2.5（BigQuery AI.FORECAST、3.0選択可）と TA-Lib 0.6.8 の実ラ�
 
 ### 自律戦略研究ラボ v1（2026-12-08）
 DSR、固定6区間・学習限定walk-forward、別モデル反証、全試行記録、研究Champion/Challenger、保存時点の実Bid/Askによる再現、HAC・多重検定・ブロックbootstrap、相場環境別・名目Swap・品質評価、縮小volatility/Kelly研究、段階管理、日次API/UIを追加。既存12戦略・予算・発注制御を維持。制約、全16機能、検証基準、運用は docs/autonomous-research-lab.md 参照。統計的優位性・実決済・Windows配置は別途確認。
+
+自律ラボ変更の開発環境検証：研究ラボ9件、既存次世代研究5件、Polymarket8件、モデル関連9件（TA-Lib実体試験を除外）、グラフUI20件の計51件が成功。TA-Lib実体確認は開発環境のライブラリ未導入のため未完。Windows配備時に依存導入・全pytest・UI回帰（Node利用可能時）・MT4読み取り検証を実行する。独立AIの試験はモックによる別モデル・別呼出し・将来データ非開示の確認であり、実APIの疎通または収益性を証明しない。
