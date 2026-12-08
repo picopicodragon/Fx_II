@@ -22,6 +22,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS pm_observation(token TEXT,at REAL,source_at REAL,currency TEXT,direction INTEGER,
  question TEXT,prob REAL,spread REAL,volume REAL,liquidity REAL,expiry REAL, PRIMARY KEY(token,at));
 CREATE INDEX IF NOT EXISTS pm_time ON pm_observation(at);
+CREATE TABLE IF NOT EXISTS pm_meta(token TEXT PRIMARY KEY, condition_id TEXT, currency TEXT, direction INTEGER, category TEXT, first_seen REAL, expiry REAL);
+CREATE TABLE IF NOT EXISTS pm_oi(token TEXT,at REAL,value REAL,PRIMARY KEY(token,at));
+CREATE TABLE IF NOT EXISTS pm_history(token TEXT,at REAL,prob REAL,retrieved REAL,PRIMARY KEY(token,at));
+CREATE TABLE IF NOT EXISTS pm_backfill(token TEXT PRIMARY KEY,at REAL,status TEXT);
 CREATE TABLE IF NOT EXISTS pm_state(name TEXT PRIMARY KEY,value TEXT);
 """
 RESEARCH_SCHEMA = """
@@ -42,7 +46,7 @@ def config(root):
 
 def enabled(root):
     c=config(root)
-    return c.get('local_research') is True and c.get('free_api_scope_confirmed') is True and type(c.get('budget_jpy')) is int and c['budget_jpy']==0
+    return c.get('local_research') is True and (c.get('free_api_scope_confirmed') is True or c.get('public_research_opt_in') is True) and type(c.get('budget_jpy')) is int and c['budget_jpy']==0
 
 def number(x):
     try:
@@ -64,19 +68,30 @@ def classify(q):
     if up==down or not re.search(r'\b(?:rate|rates|interest)\b',q):return None
     return currencies[0],1 if up else -1
 
+def macro_classify(q):
+    policy=classify(q)
+    if policy:return (*policy,'policy')
+    q=q.lower()
+    if re.search(r'\b(?:inflation|cpi|pce)\b',q):category='inflation'
+    elif re.search(r'\b(?:unemployment|payrolls|jobs report)\b',q):category='employment'
+    elif re.search(r'\b(?:ceasefire|invasion|military strike|war)\b',q):return 'GLOBAL',0,'geopolitics'
+    else:return None
+    currencies=[c for c,pattern in {'USD':r'us|u\.s\.|united states|fed','JPY':r'japan|japanese','AUD':r'australia|australian','MXN':r'mexico|mexican'}.items() if re.search(r'\b(?:'+pattern+r')\b',q)]
+    return (currencies[0],0,category) if len(currencies)==1 else None
+
 def array(x):
     return json.loads(x) if isinstance(x,str) else x
 
 def normalize(m,now):
     try:
-        q=m['question']; kind=classify(q)
+        q=m['question']; kind=macro_classify(q)
         exp=stamp(m.get('endDate')); updated=stamp(m.get('updatedAt'))
         if not kind or not m.get('active') or m.get('closed') or not exp or exp<=now or updated is None or not 0<=now-updated<=MAX_AGE:return None
         outcomes=array(m['outcomes']);tokens=array(m['clobTokenIds'])
         if outcomes!=['Yes','No'] or len(tokens)!=2 or not re.fullmatch(r'\d{1,80}',str(tokens[0])):return None
         vol=number(m.get('volume24hr'));liq=number(m.get('liquidityNum'))
         if vol is None or liq is None or vol<1000 or liq<1000:return None
-        return dict(token=str(tokens[0]),currency=kind[0],direction=kind[1],question=q[:300],volume=vol,liquidity=liq,expiry=exp)
+        return dict(token=str(tokens[0]),currency=kind[0],direction=kind[1],question=q[:300],volume=vol,liquidity=liq,expiry=exp,category=kind[2],condition_id=str(m.get('conditionId','')))
     except (KeyError,TypeError,ValueError,AttributeError):return None
 
 class NoRedirect(HTTPRedirectHandler):
@@ -92,6 +107,7 @@ def get_json(host,path,params):
     return json.loads(raw)
 
 def book(value,now):
+    if not isinstance(value,dict):return None
     t=number(value.get('timestamp'))
     if t is None:return None
     if t>1e12:t/=1000
@@ -124,15 +140,39 @@ def collect(root,fetch=get_json,clock=time.time):
                 markets.extend(x for m in rows if (x:=normalize(m,clock())))
                 if len(rows)<100:break
             selected=[]
-            for currency in BANKS:
-                selected.extend(sorted((m for m in markets if m['currency']==currency),key=lambda m:(m['expiry'],-m['volume']))[:4])
-            observations=[]
+            for currency in (*BANKS,'GLOBAL'):
+                selected.extend(sorted((m for m in markets if m['currency']==currency and m['category']=='policy'),key=lambda m:(m['expiry'],-m['volume']))[:4])
+                selected.extend(sorted((m for m in markets if m['currency']==currency and m['category']!='policy'),key=lambda m:-m['volume'])[:2])
+            def optional(host,path,params):
+                try:return fetch(host,path,params)
+                except HTTPError as e:
+                    if e.code in (401,403,429,451):raise
+                    state(path+'_error',str(e.code));return None
+                except (ValueError,OSError) as e:
+                    state(path+'_error',type(e).__name__);return None
+            observations=[]; metadata=[]; oi=[]; history=[]; backfills=[]
             for m in {m['token']:m for m in selected}.values():
                 if not enabled(root):return 'permission disabled'
-                b=book(fetch('clob.polymarket.com','/book',{'token_id':m['token']}),clock())
+                metadata.append((m['token'],m['condition_id'],m['currency'],m['direction'],m['category'],now,m['expiry']))
+                b=book(optional('clob.polymarket.com','/book',{'token_id':m['token']}),clock())
                 if b:
                     t,p,s=b; observations.append((m['token'],clock(),t,m['currency'],m['direction'],m['question'],p,s,m['volume'],m['liquidity'],m['expiry']))
+                if re.fullmatch(r'0x[0-9a-fA-F]{64}',m['condition_id']):
+                    values=optional('data-api.polymarket.com','/oi',{'market':m['condition_id']})
+                    if isinstance(values,list):
+                        for v in values:
+                            if isinstance(v,dict) and str(v.get('market','')).lower()==m['condition_id'].lower() and (n:=number(v.get('value'))) is not None and n>=0:
+                                oi.append((m['token'],clock(),n));break
+                if len(backfills)<2 and not db.execute("SELECT 1 FROM pm_backfill WHERE token=? AND at>?",(m['token'],now-86400)).fetchone():
+                    response=optional('clob.polymarket.com','/prices-history',{'market':m['token'],'interval':'max','fidelity':60})
+                    points=history_points(response,now,m['expiry'])
+                    history.extend((m['token'],t,p,clock()) for t,p in points)
+                    backfills.append((m['token'],clock(),'received' if points else 'empty'))
             with db:
+                db.executemany('INSERT OR IGNORE INTO pm_meta VALUES(?,?,?,?,?,?,?)',metadata)
+                db.executemany('INSERT OR IGNORE INTO pm_oi VALUES(?,?,?)',oi)
+                db.executemany('INSERT OR IGNORE INTO pm_history VALUES(?,?,?,?)',history)
+                db.executemany('INSERT OR REPLACE INTO pm_backfill VALUES(?,?,?)',backfills)
                 db.executemany('INSERT OR IGNORE INTO pm_observation VALUES(?,?,?,?,?,?,?,?,?,?,?)',observations)
                 state('status','received' if observations else 'no qualified markets');state('success',clock())
             return 'received' if observations else 'no qualified markets'
@@ -143,9 +183,18 @@ def collect(root,fetch=get_json,clock=time.time):
                 state('retry_at',clock()+(86400 if code in (401,403,451) else 1800))
             return 'failed'
 
+def history_points(response,now,expiry):
+    if not isinstance(response,dict) or not isinstance(response.get('history'),list):return []
+    out={}
+    for item in response['history']:
+        if not isinstance(item,dict):continue
+        t,p=number(item.get('t')),number(item.get('p'))
+        if t is not None and p is not None and 0<t<=min(now,expiry) and 0<=p<=1:out[t]=p
+    return sorted(out.items())
+
 def snapshot(root,now):
     result=dict(budget_jpy=0,spent_jpy=0,enabled=enabled(root),execution_enabled=False,
-                external_ai_enabled=enabled(root) and config(root).get('derived_ai_scope_confirmed') is True,status='permission unconfirmed',markets=[],pairs={})
+                external_ai_enabled=enabled(root) and config(root).get('free_api_scope_confirmed') is True and config(root).get('derived_ai_scope_confirmed') is True,status='permission unconfirmed',markets=[],pairs={})
     if not result['enabled']:return result
     try:
         with closing(sqlite3.connect((Path(root)/'polymarket.sqlite3').resolve().as_uri()+'?mode=ro',uri=True)) as db:
@@ -157,14 +206,23 @@ def snapshot(root,now):
             for r in rows:latest.setdefault(r['token'],dict(r))
             scores={c:[] for c in BANKS}
             for r in latest.values():
-                old=db.execute('SELECT prob FROM pm_observation WHERE token=? AND at BETWEEN ? AND ? AND source_at<=? ORDER BY at DESC LIMIT 1',(r['token'],now-4500,now-3600,now-3600)).fetchone()
-                r['change_1h']=None if not old else round((r['prob']-old[0])*100,3)
-                if old:scores[r['currency']].append(r['direction']*r['change_1h'])
+                meta=db.execute('SELECT category FROM pm_meta WHERE token=?',(r['token'],)).fetchone()
+                r['category']=meta[0] if meta else 'policy'
+                oi=db.execute('SELECT at,value FROM pm_oi WHERE token=? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1',(r['token'],now-MAX_AGE,now)).fetchone()
+                r['oi']=oi[1] if oi else None
+                r['oi_at']=oi[0] if oi else None
+                for label,seconds in [('5m',300),('1h',3600),('4h',14400),('24h',86400)]:
+                    target=r['at']-seconds
+                    old=db.execute('SELECT prob FROM pm_observation WHERE token=? AND at BETWEEN ? AND ? AND source_at<=? ORDER BY at DESC LIMIT 1',(r['token'],target-min(seconds,900),target,target)).fetchone()
+                    r['change_'+label]=None if not old else round((r['prob']-old[0])*100,3)
+                if r['direction'] and r['change_1h'] is not None:scores[r['currency']].append(r['direction']*r['change_1h'])
+            result['history_points']=db.execute('SELECT count(*) FROM pm_history').fetchone()[0]
+            result['backfilled_markets']=db.execute("SELECT count(*) FROM pm_backfill WHERE status='received'").fetchone()[0]
             result['markets']=list(latest.values())
             for sym in SYMBOLS:
                 a,b=scores[sym[:3]],scores[sym[3:]]
                 result['pairs'][sym]=dict(score=statistics.mean(a)-statistics.mean(b) if a and b else None,
-                    risk=max(map(abs,a+b)) if a and b else None,coverage=len(a)+len(b))
+                    risk=max([abs(x) for x in a+b]+[abs(r['change_1h']) for r in latest.values() if r['category']!='policy' and r['currency'] in (sym[:3],sym[3:],'GLOBAL') and r['change_1h'] is not None]) if a and b else None,coverage=len(a)+len(b))
     except sqlite3.Error:result['status']='waiting for collector'
     return result
 
@@ -172,6 +230,42 @@ def capture(db,key,symbol,now,pm):
     p=pm.get('pairs',{}).get(symbol,{})
     if p.get('score') is not None and pm.get('enabled'):
         db.execute('INSERT OR IGNORE INTO pm_samples VALUES(?,?,?,?,?,?,?)',(*key,symbol,now,p['score'],p['risk'],p['coverage']))
+
+def performance(rows):
+    values=[r['net_bp'] for r in rows]
+    equity=peak=dd=0
+    for value in values:
+        equity+=value;peak=max(peak,equity);dd=max(dd,peak-equity)
+    gain=sum(v for v in values if v>0); loss=-sum(v for v in values if v<0)
+    return dict(n=len(values),net=sum(values),win_rate=sum(v>0 for v in values)/len(values) if values else None,
+                profit_factor=gain/loss if loss else None,drawdown=dd)
+
+def retrospective(db,key,root):
+    # Retrospective price histories are not contemporaneous quotes. Never use for live decisions.
+    path=Path(root)/'polymarket.sqlite3'
+    if not enabled(root) or not path.exists():return []
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as h:
+        try:
+            metas=h.execute("SELECT token,currency,direction,expiry FROM pm_meta WHERE category='policy'").fetchall()
+            rows=db.execute("""SELECT r.strategy,t.symbol,t.side,t.at,t.net_bp,t.stress_bp
+              FROM trials t JOIN rules r ON r.account=t.account AND r.server=t.server AND r.id=t.rule
+              WHERE t.account=? AND t.server=? AND r.feature='baseline' AND t.status='closed' ORDER BY t.at""",key).fetchall()
+            groups={}
+            for r in rows:
+                scores={r['symbol'][:3]:[],r['symbol'][3:]:[]}
+                for token,currency,direction,expiry in metas:
+                    if currency not in scores or expiry<=r['at']:continue
+                    values=[]
+                    for target in (r['at']-3600,r['at']):
+                        v=h.execute("SELECT prob FROM pm_history WHERE token=? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1",(token,target-3600,target)).fetchone()
+                        if v:values.append(v[0])
+                    if len(values)==2:scores[currency].append(direction*(values[1]-values[0])*100)
+                a,b=scores.values()
+                if not a or not b:continue
+                score=statistics.mean(a)-statistics.mean(b)
+                groups.setdefault((r['strategy'],r['symbol']),[]).append((r,score*(1 if r['side']=='BUY' else -1)))
+            return [dict(strategy=st,symbol=s,baseline=performance([r for r,_ in g]),filtered=performance([r for r,v in g if v>=2]),stress_delta_bp=sum(r['stress_bp'] for r,v in g if v>=2)-sum(r['stress_bp'] for r,_ in g),status='retrospective / selection bias') for (st,s),g in groups.items()]
+        except sqlite3.Error:return []
 
 def compare(db,key):
     # Match the exact baseline candidate and quote outcome; skipped trades count as zero.
@@ -195,12 +289,12 @@ def compare(db,key):
               pending=sum(r['status']=='pending' for r in group),baseline_bp=sum(r['net_bp'] for r in closed) if n else None,
               filtered_bp=sum(r['net_bp'] for r in selected) if n else None,
               stress_delta_bp=sum(r['stress_bp'] for r in selected)-sum(r['stress_bp'] for r in closed) if n else None,
-              status='descriptive only' if n>=30 else 'collecting'))
+              baseline_metrics=performance(closed),filtered_metrics=performance(selected),holdout_baseline=performance(closed[int(n*.7):]),holdout_filtered=performance([r for r in closed[int(n*.7):] if accept(r)]),status='descriptive only' if n>=30 else 'collecting'))
     return out
 
 def ai_payload(pm,root):
     # Explicit independent permission; never raw contracts, prices, IDs or market text.
-    if not enabled(root) or config(root).get('derived_ai_scope_confirmed') is not True:return {}
+    if not enabled(root) or config(root).get('free_api_scope_confirmed') is not True or config(root).get('derived_ai_scope_confirmed') is not True:return {}
     return {s:dict(direction='up' if p['score']>2 else 'down' if p['score']<-2 else 'neutral',
                    risk='high' if p['risk']>=10 else 'normal',coverage=p['coverage'])
             for s,p in pm.get('pairs',{}).items() if p.get('score') is not None}
