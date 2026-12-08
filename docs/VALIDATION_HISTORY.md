@@ -108,3 +108,7 @@ TimesFM 2.5（BigQuery AI.FORECAST、3.0選択可）と TA-Lib 0.6.8 の実ラ�
 
 ### 環境変数対応 Windows CI（2026-12-08）
 対象 95c50e18663a9d30bc2f9c03204389ae79ff83c3 / Actions run 47969128588: Python 474件合格（1警告）、JavaScript 20件合格、PowerShell構文検査合格。旧JSON互換、ユーザー環境優先、無効値時クラウド呼出し禁止を確認。Windows実機配備はユーザー指示により次回作業と同時に実施する。
+
+
+## 2026-12-08 独立予算管理の検証
+実装先 develop/v0.4.0-nextgen-budget、配備対象 ecf7592b6772e0f0f87741efb39d3d325e480a81。関連Python単体3件、既存JS UI20件成功。全体Python回帰は実行環境の依存不足により未確認。Windowsの隔離全体回帰・PositionSafe配備・API予算確認は未確認。OpenAI 3,000円とGoogle Cloud 1,000円を独立管理。Google Cloudは1試行2.5円の運用予約（実請求額ではない）。定期ターミナル問題は未修正。
