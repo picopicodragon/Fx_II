@@ -46,6 +46,17 @@ class LabTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT COUNT(*) FROM lab_reports').fetchone()[0],1)
                 self.assertEqual(len(r['replay']),len(r['diagnostics']))
                 self.assertFalse(r['execution_enabled'])
+    def test_offline_archive_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'r.db';src=Path(d)/'prod.db';Store(src)
+            with n.connect(path) as db:
+                n.seed(db,KEY,NOW)
+                n.seed(db,(2,'Other'),NOW)
+            n.offline_cycle(path,src,NOW)
+            with n.connect(path) as db:
+                self.assertEqual(n.state(db,KEY,'status'),'offline: archived research only')
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM lab_reports').fetchone()[0],1)
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM samples').fetchone()[0],0)
     def test_review_budget_and_blindness(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)/'r.db';store=Store(Path(d)/'prod.db')
