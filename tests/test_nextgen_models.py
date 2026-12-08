@@ -27,6 +27,19 @@ class TestModels(unittest.TestCase):
             self.assertIsNotNone(m.reserve(db,self.key,self.now,c)[0])
             self.assertIsNone(m.reserve(db,(43,'other'),self.now,c)[0])
             self.assertEqual(m.counts(db,self.now),(1,1))
+    def test_cloud_budget_separate(self):
+        m.configure(self.path,'US',m.MODELS[0],True)
+        with r.connect(self.path) as db,patch.object(m,'CLOUD_MONTHLY_BUDGET_JPY',2.5):
+            c=m.cfg(self.path)
+            self.assertIsNotNone(m.reserve(db,self.key,self.now,c)[0])
+            self.assertEqual(m.reserve(db,self.key,self.now+3600,c),(None,'Google Cloud budget reached'))
+            self.assertEqual(m.counts(db,self.now),(1,1))
+            with patch.object(m.time,'time',return_value=self.now):
+                x=m.summary(db,self.key,self.path)
+            self.assertEqual(x['cloud_reserved_jpy'],2.5)
+            self.assertEqual(x['cloud_remaining_jpy'],0)
+            self.assertIsNone(x['cloud_actual_jpy'])
+
     def test_legacy_config_uses_environment_not_json(self):
         p=self.path.with_name('nextgen-models.json')
         p.write_text(json.dumps(dict(enabled=True,project='old-project',location='US',model=m.MODELS[0])),encoding='utf-8')
