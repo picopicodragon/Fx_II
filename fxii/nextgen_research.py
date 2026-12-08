@@ -1,0 +1,275 @@
+"""Prospective, isolated research. Never sends orders or changes existing books."""
+from contextlib import contextmanager
+from datetime import datetime, timezone, timedelta
+import hashlib
+import json
+import math
+import sqlite3
+import statistics
+import threading
+import time
+from pathlib import Path
+
+SYMBOLS = ('USDJPY','MXNJPY','AUDJPY','AUDUSD')
+STRATEGIES = ('A_TREND','B_LEAD','C_REVERSAL','D_CARRY','E_ROLLOVER','F_PULLBACK',
+              'G_FUND','H_TECH','I_HORIZON','J_DIVERGENCE','K_PROPAGATION','L_ADAPTIVE')
+FEATURES = {'h1_bp':(-1000,1000),'h4_bp':(-2000,2000),'d1_bp':(-5000,5000),
+            'adx':(0,100),'trend':(-1,1),'tick_ratio':(0,100),'volume_ratio':(0,100),
+            'oi_expanding':(0,1),'cot':(-2,2),'technical':(-1,1),'fundamental':(-1,1),
+            'forecast_bp':(-2000,2000)}
+HORIZONS = (1,4,24)
+MIN_GROUP = 30
+MAX_RULES = 120
+SCHEMA = '''
+CREATE TABLE IF NOT EXISTS rules(account INTEGER,server TEXT,id TEXT,created REAL,source TEXT,strategy TEXT,feature TEXT,op TEXT,threshold REAL,side TEXT,horizon INTEGER,parent TEXT,note TEXT,PRIMARY KEY(account,server,id));
+CREATE TABLE IF NOT EXISTS samples(account INTEGER,server TEXT,symbol TEXT,hour INTEGER,at REAL,features TEXT,eligible TEXT,PRIMARY KEY(account,server,symbol,hour));
+CREATE TABLE IF NOT EXISTS trials(account INTEGER,server TEXT,rule TEXT,symbol TEXT,at REAL,horizon INTEGER,side TEXT,status TEXT,reason TEXT,entry_at REAL,exit_at REAL,net_bp REAL,stress_bp REAL,PRIMARY KEY(account,server,rule,symbol,at));
+CREATE INDEX IF NOT EXISTS nextgen_pending ON trials(account,server,status,at);
+CREATE TABLE IF NOT EXISTS outcomes(account INTEGER,server TEXT,symbol TEXT,hour INTEGER,status TEXT,return_bp REAL,buy_bp REAL,sell_bp REAL,PRIMARY KEY(account,server,symbol,hour));
+CREATE TABLE IF NOT EXISTS state(account INTEGER,server TEXT,name TEXT,value TEXT,PRIMARY KEY(account,server,name));
+CREATE TABLE IF NOT EXISTS proposals(account INTEGER,server TEXT,at REAL,source TEXT,status TEXT,detail TEXT,PRIMARY KEY(account,server,at,source));
+'''
+JST = timezone(timedelta(hours=9))
+
+def finite(value):
+    return float(value) if type(value) in (float,int) and math.isfinite(value) else None
+
+def dump(value):
+    return json.dumps(value,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+
+@contextmanager
+def connect(path, readonly=False):
+    path=Path(path)
+    if not readonly: path.parent.mkdir(parents=True,exist_ok=True)
+    db=sqlite3.connect(path.resolve().as_uri()+'?mode=ro' if readonly else str(path),uri=readonly,timeout=5)
+    db.row_factory=sqlite3.Row
+    try:
+        if not readonly: db.executescript(SCHEMA)
+        yield db
+        if not readonly: db.commit()
+    except Exception:
+        db.rollback(); raise
+    finally: db.close()
+
+def key_for(primary):
+    from .manual_swap import identity
+    return (identity(primary),primary['server'])
+
+def features(cycle,symbol):
+    frames=cycle.get('cross_fx',{}).get(symbol,{})
+    h=frames.get('H1',{})
+    a=cycle.get('participation_inputs',{}).get(symbol,{})
+    ctx=(cycle.get('directions',{}).get(symbol) or {})
+    def direction(kind):
+        v=ctx.get(kind) or {}
+        return {'BUY':1,'SELL':-1,'NEUTRAL':0}.get(v.get('direction')) if v.get('assessment')=='sufficient' and v.get('server_verified') is True else None
+    f={tf.lower()+'_bp':100*x if (x:=finite(frames.get(tf,{}).get('change_pct'))) is not None else None for tf in ('H1','H4','D1')}
+    f.update(adx=h.get('adx'),trend={'UP':1,'DOWN':-1,'FLAT':0}.get(h.get('ema_direction')),
+             tick_ratio=(a.get('tick') or {}).get('ratio'),volume_ratio=a.get('volume_ratio'),
+             oi_expanding=int(a['oi_expanding']) if type(a.get('oi_expanding')) is bool else None,
+             cot=a.get('cot'),technical=direction('technical'),fundamental=direction('fundamental'),forecast_bp=None)
+    for m in cycle.get('models',[]):
+        if m.get('symbol')==symbol and m.get('family')=='MT4_FX' and m.get('horizon')==1 and m.get('usable') is True:
+            f['forecast_bp']=m.get('predicted_bp');break
+    return {k:v if (v:=finite(f.get(k))) is not None and bounds[0]<=v<=bounds[1] else None for k,bounds in FEATURES.items()}
+
+def add_rule(db,key,now,source,strategy,feature,op,threshold,side,horizon,parent='',note=''):
+    if strategy not in (*STRATEGIES,'DISCOVERY') or side not in ('BUY','SELL') or type(horizon) is not int or horizon not in HORIZONS:
+        raise ValueError('Invalid strategy/side/horizon')
+    if feature=='baseline':
+        if strategy not in STRATEGIES or source!='seed' or op!='always' or threshold!=0:raise ValueError('Invalid baseline')
+    elif feature not in FEATURES or op not in ('ge','le') or finite(threshold) is None or not FEATURES[feature][0]<=threshold<=FEATURES[feature][1]:
+        raise ValueError('Invalid bounded rule')
+    if db.execute('SELECT COUNT(*) FROM rules WHERE account=? AND server=?',key).fetchone()[0]>=MAX_RULES:return False
+    ident=hashlib.sha256(dump([strategy,feature,op,float(threshold),side,horizon]).encode()).hexdigest()[:16]
+    return bool(db.execute('INSERT OR IGNORE INTO rules VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        (*key,ident,now,source,strategy,feature,op,float(threshold),side,horizon,str(parent)[:40],str(note)[:500])).rowcount)
+
+def seed(db,key,now):
+    if db.execute('SELECT 1 FROM rules WHERE account=? AND server=? LIMIT 1',key).fetchone():return
+    for strategy in STRATEGIES:
+        for side in ('BUY','SELL'):
+            horizon=24 if strategy in ('D_CARRY','E_ROLLOVER') else 4
+            add_rule(db,key,now,'seed',strategy,'baseline','always',0,side,horizon)
+            filters={'A_TREND':('adx','ge',25),'B_LEAD':('volume_ratio','ge',1.1),'C_REVERSAL':('tick_ratio','ge',1.2),
+                     'D_CARRY':('tick_ratio','le',.9),'E_ROLLOVER':('tick_ratio','le',.9),'F_PULLBACK':('adx','ge',25),
+                     'G_FUND':('cot','ge' if side=='BUY' else 'le',.05 if side=='BUY' else -.05),
+                     'H_TECH':('tick_ratio','ge',1.2),'I_HORIZON':('forecast_bp','ge' if side=='BUY' else 'le',5 if side=='BUY' else -5),
+                     'J_DIVERGENCE':('tick_ratio','ge',1.2),'K_PROPAGATION':('volume_ratio','ge',1.1),'L_ADAPTIVE':('adx','ge',20)}
+            add_rule(db,key,now,'seed',strategy,*filters[strategy],side,horizon)
+    for feature,threshold in [('h1_bp',5),('h4_bp',10),('trend',1),('cot',.05),('forecast_bp',5),('technical',1),('fundamental',1)]:
+        for side,op,sign in [('BUY','ge',1),('SELL','le',-1)]:
+            add_rule(db,key,now,'seed','DISCOVERY',feature,op,threshold*sign,side,4)
+    for feature,threshold in [('tick_ratio',1.2),('volume_ratio',1.1),('oi_expanding',1)]:
+        for side in ('BUY','SELL'):add_rule(db,key,now,'seed','DISCOVERY',feature,'ge',threshold,side,4)
+
+def quote(src,key,symbol,target,now):
+    r=src.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at>=? AND at<=? ORDER BY at LIMIT 1',(*key,symbol,target,min(now,target+120))).fetchone()
+    if not r:return None
+    b,a=finite(r['bid']),finite(r['ask'])
+    return r if b is not None and a is not None and 0<b<=a else None
+
+def mature(db,src,key,now):
+    for r in db.execute("SELECT s.* FROM samples s LEFT JOIN outcomes o USING(account,server,symbol,hour) WHERE s.account=? AND s.server=? AND o.hour IS NULL AND s.at+3720<=?",(*key,now)).fetchall():
+        a=quote(src,key,r['symbol'],r['at']+0.001,now);b=quote(src,key,r['symbol'],r['at']+3600,now)
+        if a and b:
+            mid=(a['bid']+a['ask'])/2
+            vals=('closed',((b['bid']+b['ask'])/2-mid)/mid*10000,(b['bid']-a['ask'])/mid*10000-1,(a['bid']-b['ask'])/mid*10000-1)
+        else:vals=('missing',None,None,None)
+        db.execute('INSERT INTO outcomes VALUES(?,?,?,?,?,?,?,?)',(*key,r['symbol'],r['hour'],*vals))
+    for r in db.execute("SELECT * FROM trials WHERE account=? AND server=? AND status='pending' AND at+horizon*3600+120<=?",(*key,now)).fetchall():
+        a=quote(src,key,r['symbol'],r['at']+0.001,now)
+        end=r['at']+r['horizon']*3600
+        b=quote(src,key,r['symbol'],end,now)
+        if not a or not b:
+            vals=('missing','entry/exit quote absent within 120s',None,None,None,None)
+        else:
+            mid=(a['bid']+a['ask'])/2
+            raw=((b['bid']-a['ask']) if r['side']=='BUY' else (a['bid']-b['ask']))/mid*10000
+            spread=((a['ask']-a['bid'])+(b['ask']-b['bid']))/2/mid*10000
+            # Extra 1 bp friction; stress doubles observed spread + friction. No swap included.
+            vals=('closed','price only; swap excluded',a['at'],b['at'],raw-1,raw-spread-2)
+        db.execute('UPDATE trials SET status=?,reason=?,entry_at=?,exit_at=?,net_bp=?,stress_bp=? WHERE account=? AND server=? AND rule=? AND symbol=? AND at=?',(*vals,*key,r['rule'],r['symbol'],r['at']))
+
+def capture(db,src,key,now):
+    row=src.execute('SELECT at,data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
+    if not row or not 0<=now-row['at']<=180:return 'stale cycle'
+    cycle=json.loads(row['data'])
+    if cycle.get('market')!='open':return 'market closed'
+    rules=db.execute('SELECT * FROM rules WHERE account=? AND server=? AND created<=?',(*key,now)).fetchall()
+    for symbol in SYMBOLS:
+        f=features(cycle,symbol)
+        if f['h1_bp'] is None or f['adx'] is None:continue
+        # Current minute quote must already have been received; entry uses next strictly prospective quote.
+        recent=src.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1',(*key,symbol,now-120,now)).fetchone()
+        if not recent or not 0<recent['bid']<=recent['ask']:continue
+        eligible=sorted({(x['strategy'],x['side']) for x in cycle.get('candidates',[])+cycle.get('shadow_candidates',[]) if x.get('symbol')==symbol and x.get('eligible') is True and x.get('strategy') in STRATEGIES and x.get('side') in ('BUY','SELL')})
+        if not db.execute('INSERT OR IGNORE INTO samples VALUES(?,?,?,?,?,?,?)',(*key,symbol,int(now//3600),now,dump(f),dump(eligible))).rowcount:continue
+        for r in rules:
+            if r['strategy']!='DISCOVERY' and (r['strategy'],r['side']) not in eligible:continue
+            v=f.get(r['feature'])
+            if r['feature']!='baseline' and (v is None or not (v>=r['threshold'] if r['op']=='ge' else v<=r['threshold'])):continue
+            # No overlapping signals within one rule and pair.
+            if db.execute('SELECT 1 FROM trials WHERE account=? AND server=? AND rule=? AND symbol=? AND at>? LIMIT 1',(*key,r['id'],symbol,now-r['horizon']*3600)).fetchone():continue
+            db.execute("INSERT INTO trials VALUES(?,?,?,?,?,?,?,'pending','',NULL,NULL,NULL,NULL)",(*key,r['id'],symbol,now,r['horizon'],r['side']))
+    return 'observing'
+
+def metrics(rows):
+    values=[r['net_bp'] for r in rows];stress=[r['stress_bp'] for r in rows]
+    if not values:return dict(n=0,mean=None,stress=None,win=None,drawdown=None)
+    peak=equity=dd=0
+    for v in values:
+        equity+=v;peak=max(peak,equity);dd=max(dd,peak-equity)
+    return dict(n=len(values),mean=round(statistics.mean(values),4),stress=round(statistics.mean(stress),4),win=round(sum(v>0 for v in values)/len(values),4),drawdown=round(dd,4))
+
+def evaluate(rows,created):
+    # Frozen calendar cohorts; never reassign observations as data accumulates.
+    valid=[r for r in rows if r['status']=='closed']
+    train=[r for r in valid if r['at']<created+14*86400-24*3600]
+    hold=[r for r in valid if created+14*86400<=r['at']<created+28*86400-24*3600]
+    forward=[r for r in valid if r['at']>=created+28*86400]
+    groups=[metrics(x) for x in (train,hold,forward)]
+    # Cross-pair trades are correlated: aggregate per UTC day before conservative consistency test.
+    byday={}
+    for r in hold+forward:byday.setdefault(int(r['at']//86400),[]).append(r['stress_bp'])
+    daily=[statistics.mean(v) for v in byday.values()]
+    missing=sum(r['status']=='missing' for r in rows); resolved=len(valid)+missing
+    wins=sum(v>0 for v in daily)
+    # One-sided sign test on day-clustered stressed returns; Bonferroni over the
+    # entire bounded search family. Independence of days is an assumption.
+    p_raw=sum(math.exp(math.lgamma(len(daily)+1)-math.lgamma(k+1)-math.lgamma(len(daily)-k+1)-len(daily)*math.log(2)) for k in range(wins,len(daily)+1)) if daily else None
+    p_adj=min(1,p_raw*MAX_RULES) if p_raw is not None else None
+    if any(x['n']<MIN_GROUP for x in groups) or len(daily)<20:status='collecting'
+    elif missing/resolved>.10 or any(x['stress']<=0 for x in groups) or wins/len(daily)<.65 or p_adj>.05 or any(x['drawdown']>200 for x in groups):status='failed'
+    else:status='research_candidate'
+    return dict(status=status,train=groups[0],holdout=groups[1],forward=groups[2],missing=missing,pending=sum(r['status']=='pending' for r in rows),positive_days=wins,test_days=len(daily),sign_p_adjusted=p_adj,aggregate=metrics(valid))
+
+def rules_report(db,key):
+    out=[]
+    for r in db.execute('SELECT * FROM rules WHERE account=? AND server=? ORDER BY created,id',key):
+        rows=db.execute('SELECT * FROM trials WHERE account=? AND server=? AND rule=? ORDER BY at,symbol',(*key,r['id'])).fetchall()
+        out.append(dict(r,**evaluate(rows,r['created'])))
+    return out
+
+def state(db,key,name,default=None):
+    r=db.execute('SELECT value FROM state WHERE account=? AND server=? AND name=?',(*key,name)).fetchone()
+    return json.loads(r[0]) if r else default
+
+def set_state(db,key,name,value):
+    db.execute('INSERT OR REPLACE INTO state VALUES(?,?,?,?)',(*key,name,dump(value)))
+
+def evolve(db,key,now,ranking):
+    # Use only training outcomes for proposal generation, never holdout tuning.
+    day=datetime.fromtimestamp(now,JST).date().isoformat()
+    if state(db,key,'evolve_day')==day:return
+    candidates=[r for r in ranking if r['train']['n']>=MIN_GROUP and r['train']['stress']>0 and r['feature']!='baseline']
+    if not candidates:return
+    parent=max(candidates,key=lambda r:r['train']['stress'])
+    lower,upper=FEATURES[parent['feature']]
+    t=parent['threshold'];step=max(abs(t)*.15,(upper-lower)*.001)
+    for sign in (1,-1):
+        threshold=round(max(lower,min(upper,t+sign*step)),6)
+        if add_rule(db,key,now,'local_search',parent['strategy'],parent['feature'],parent['op'],threshold,parent['side'],parent['horizon'],parent['id'],'Training-only mutation; fresh independent cohorts'):
+            set_state(db,key,'evolve_day',day);return
+    set_state(db,key,'evolve_day',day)
+
+def legacy(src,key):
+    rows=src.execute('SELECT strategy,COUNT(*) n,SUM(pnl) pnl,SUM(CASE WHEN pnl>0 THEN 1 ELSE 0 END) winners FROM strategy_trades WHERE account=? AND server=? AND closed IS NOT NULL AND pnl IS NOT NULL GROUP BY strategy',key)
+    return [dict(r) for r in rows]
+
+def factor_report(db,key):
+    # Per pair: do not pool currencies or confuse missing data with zero.
+    out=[];predictions=[]
+    for symbol in SYMBOLS:
+        rows=[(json.loads(r['features']),r['return_bp']) for r in db.execute("SELECT s.features,o.return_bp FROM samples s JOIN outcomes o USING(account,server,symbol,hour) WHERE s.account=? AND s.server=? AND s.symbol=? AND o.status='closed' ORDER BY s.at",(*key,symbol))]
+        for name in FEATURES:
+            points=[(f[name],y) for f,y in rows if f.get(name) is not None]
+            corr=None
+            if len(points)>=30:
+                x,y=zip(*points)
+                if statistics.stdev(x)>0 and statistics.stdev(y)>0:corr=round(statistics.correlation(x,y),4)
+            out.append(dict(symbol=symbol,feature=name,n=len(points),pearson=corr))
+        # Same observed targets and sample for baseline and model.
+        for name in ('h1_bp','forecast_bp'):
+            p=[(f[name],y) for f,y in rows if f.get(name) is not None]
+            if p:
+                predictions.append(dict(symbol=symbol,model=name,n=len(p),mae=round(statistics.mean(abs(x-y) for x,y in p),4),
+                    zero_mae=round(statistics.mean(abs(y) for x,y in p),4),direction_hit=round(sum(x*y>0 for x,y in p)/len(p),4)))
+    return out,predictions
+
+def report(path,source,key):
+    with connect(path) as db,connect(source,True) as src:
+        rules=rules_report(db,key)
+        factors,predictions=factor_report(db,key)
+        return dict(status=state(db,key,'status','waiting for observations'),updated=state(db,key,'updated'),ai_enabled=state(db,key,'ai_enabled',False),
+                    ai_status=state(db,key,'ai_status','disabled'),execution_enabled=False,
+                    samples=db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=?',key).fetchone()[0],
+                    rules=rules,legacy=legacy(src,key),factors=factors,predictions=predictions,proposals=[dict(r) for r in db.execute('SELECT at,source,status,detail FROM proposals WHERE account=? AND server=? ORDER BY at DESC LIMIT 10',key)],
+                    policy='prospective_v1; price-only, no swap, research screening not proof')
+
+class Worker:
+    def __init__(self,engine,path):
+        self.engine=engine;self.path=path;self.stop_event=threading.Event()
+        self.thread=threading.Thread(target=self.run,name='nextgen-research',daemon=True)
+    def start(self):self.thread.start()
+    def stop(self):self.stop_event.set();self.thread.join(timeout=2)
+    def run(self):
+        while not self.stop_event.is_set():
+            key=None
+            try:
+                primary=self.engine.bridge.snapshot();key=key_for(primary);now=time.time()
+                with connect(self.path) as db,connect(self.engine.store.path,True) as src:
+                    db.execute('BEGIN IMMEDIATE');seed(db,key,now);mature(db,src,key,now)
+                    set_state(db,key,'status',capture(db,src,key,now));set_state(db,key,'updated',now)
+                    ranking=rules_report(db,key);evolve(db,key,now,ranking)
+                    enabled=state(db,key,'ai_enabled',False)
+                if enabled and not self.stop_event.is_set():
+                    from .nextgen_ai import propose
+                    propose(self.path,self.engine.store,primary,key,ranking)
+            except Exception as exc:
+                # Failure is isolated from existing engine; don't expose secrets.
+                try:
+                    with connect(self.path) as db:
+                        if key:set_state(db,key,'status','research error: '+type(exc).__name__)
+                except Exception:pass
+            self.stop_event.wait(120)

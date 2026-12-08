@@ -24,11 +24,13 @@ async def lifespan(application):
     worker=Worker(engine.store)
     from .resources import ResourceWorker
     resources=ResourceWorker(engine.store)
-    engine.start();worker.start();resources.start()
+    from .nextgen_research import Worker as NextgenWorker
+    nextgen=NextgenWorker(engine,home()/'nextgen-research.sqlite3')
+    engine.start();worker.start();resources.start();nextgen.start()
     try:yield
     finally:
         application.state.stopping=True
-        resources.stop();worker.stop();engine.stop()
+        nextgen.stop();resources.stop();worker.stop();engine.stop()
         engine.store.event('INFO','shutdown','Shutdown requested; workers signalled')
 
 app=FastAPI(title='Fx_II Demo Forward Test',docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
@@ -307,6 +309,27 @@ def strategy_research():
     try:primary=engine.bridge.snapshot()
     except (ValueError,OSError):primary=None
     return report(engine.store,primary)
+
+@app.get('/api/nextgen-research',dependencies=[Depends(auth)])
+def nextgen_report():
+    from .nextgen_research import key_for,report
+    try:key=key_for(engine.bridge.snapshot())
+    except (ValueError,OSError,TypeError,KeyError):
+        return {'status':'demo feed unavailable','execution_enabled':False,'ai_enabled':False,'rules':[],'samples':0}
+    return report(home()/'nextgen-research.sqlite3',engine.store.path,key)
+
+@app.post('/api/nextgen-research/ai',dependencies=[Depends(auth)])
+def nextgen_ai_mode(body:dict):
+    from .nextgen_research import key_for,connect,set_state
+    if type(body.get('enabled')) is not bool or body.get('confirmation')!='NEXTGEN RESEARCH ONLY':
+        raise HTTPException(422,'Explicit research-only confirmation required')
+    try:key=key_for(engine.bridge.snapshot())
+    except (ValueError,OSError,TypeError,KeyError):raise HTTPException(409,'Fresh Rakuten demo feed required')
+    with connect(home()/'nextgen-research.sqlite3') as db:
+        db.execute('BEGIN IMMEDIATE')
+        set_state(db,key,'ai_enabled',body['enabled'])
+        set_state(db,key,'ai_status','waiting' if body['enabled'] else 'disabled')
+    return {'enabled':body['enabled'],'execution_enabled':False}
 
 @app.get('/api/strategy-history',dependencies=[Depends(auth)])
 def strategy_history(days:int=7):
