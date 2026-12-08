@@ -73,3 +73,7 @@ G_FUND 4h、H_TECH 1h、I_HORIZON 1h逆行/4h回復（15m回復確認）、J_DIV
 ## 2026-12-08 縦カーソル連動 CI確認
 
 配備候補 develop/v0.4.0-linked-crosshair @ 8258a826f5ede1fb0c7215153b9c005c79d0ea06。CI run [47950349121](https://github.com/picopicodragon/Fx_II/actions/runs/47950349121) / job 147086514257 completed/success。Python 460 pass（既知警告1件）、JS 20 pass / 0 fail、PowerShell構文成功。旧運用ref fafdc1004ad405e06891099389b10d1630cb773d との差分は静的JS/CSS3・UI試験1・文書8のみ。Windowsの静的ファイル反映と実ブラウザ描画確認待ち。再起動不要、売買・DB・設定は未変更。
+
+## 2026-12-08 縦カーソル連動 Windows実画面確認
+
+ユーザー提示のChrome/localhost:8765 画面3枚で反映を確認。チャート画面はUSDJPYのローソク足・ティックボリューム・MACD・RSIに同じ横位置の縦点線、独立7日時間軸のAI判断時系列にも対応位置の縦点線。資産・損益画面は口座証拠金等・含み損益/注文Swap・ポジション数量・通貨別含み損益に縦線（表示期間が異なる累積実現損益とAPI日別額は当該画面で縦線なし、厳密なカーソル時刻照合は未実施）。戦略履歴推移では累積損益・収益率・決済回数・勝率・DD・日別候補成立時間の6グラフに同じ横位置の縦線。各画像で操作元のみ横線と値表示が見える。非表示ATR/ADX、画面下端で切れたグラフ、全方向の操作、leave/cancel・再描画・タブ変更のWindows実機検証は画像のみでは未確認（自動UIテスト合格）。GitHub運用 develop/v0.4.0 @ 8258a826f5ede1fb0c7215153b9c005c79d0ea06 を直接照合、運用push CI [47951337054](https://github.com/picopicodragon/Fx_II/actions/runs/47951337054) completed/success。先行候補CI 47950349121 success（Python460、JS20）。Windows端末の配備コマンド出力、DB状態・発注設定は今回未提示のため再確認済みとはしない。UIの実表示確認は収益性の証明ではない。なお画面のCME先物出来高・建玉は未取得表示、COT基準日および比率の表示あり。これは縦線連動とは別の取得状況。今回の文書記録のみでサービス再配備・再起動不要。
