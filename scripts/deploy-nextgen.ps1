@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $ValidateOnly -and -not $PositionSafe -and -not $UnattendedFlat) { throw 'Use -PositionSafe or -UnattendedFlat for nextgen rollout' }
 $env:GIT_PAGER = 'cat'
 $production = 'develop/v0.4.0'
-$branch = 'develop/v0.4.0-nextgen-budget'
+$branch = 'develop/v0.4.0-polymarket'
 $url = 'http://127.0.0.1:8765'
 Set-Location $Root
 $python = Join-Path $Root '.venv\Scripts\python.exe'
@@ -52,7 +52,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -ne $Expected -and $current -notin @('3eb41485755e07ac9727a0fd4e4289e1fa03be03','dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e','e91688c54e46f04f0ce608771fb187ef06f24738','a1c5ffce71a4ddf320f9863e525e47ead1888b7a','a726b656b7097192e3c2cf7ab8af8718e11450c4','a1e4b46e8c8fcdaa033449339a477c465e70626c','ad33a620becd922bfcf234943662072db31ee49a','d3b655d23321c9fb435ad2dccc4abc2aa21cfc72','b279c289c73a8313e5a3ac9c7960ce88d0924258','46c408a20e6f2b88bd2f5fdfe718654f048c97ce','69dcf8ccc565c8565e48c94765752165a436d35b','8258a826f5ede1fb0c7215153b9c005c79d0ea06','8613f26759bf2e82eb71214fe681f9b2c727a168','0c1c25fb61c4169f9de35cb5b51b72afbd101e83')) { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -ne $Expected -and $current -notin @('ecf7592b6772e0f0f87741efb39d3d325e480a81','3eb41485755e07ac9727a0fd4e4289e1fa03be03','dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e','e91688c54e46f04f0ce608771fb187ef06f24738','a1c5ffce71a4ddf320f9863e525e47ead1888b7a','a726b656b7097192e3c2cf7ab8af8718e11450c4','a1e4b46e8c8fcdaa033449339a477c465e70626c','ad33a620becd922bfcf234943662072db31ee49a','d3b655d23321c9fb435ad2dccc4abc2aa21cfc72','b279c289c73a8313e5a3ac9c7960ce88d0924258','46c408a20e6f2b88bd2f5fdfe718654f048c97ce','69dcf8ccc565c8565e48c94765752165a436d35b','8258a826f5ede1fb0c7215153b9c005c79d0ea06','8613f26759bf2e82eb71214fe681f9b2c727a168','0c1c25fb61c4169f9de35cb5b51b72afbd101e83')) { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -406,6 +406,19 @@ do {
 if ($nextgen.execution_enabled -ne $false -or @($nextgen.rules).Count -lt 68) { throw 'Nextgen research not verified; keep demo disabled' }
 if ($null -eq $nextgen.models -or $html -notmatch 'id="ngRules"' -or $html -notmatch 'id="ngForecast"' -or $html -notmatch 'id="ngTalib"' -or $html -notmatch 'id="ngTimesMetrics"' -or $html -notmatch 'id="ngTimesRecent"') { throw 'Nextgen UI missing' }
 Write-Host 'NEXTGEN API PASS: RESEARCH ONLY'
+if ($nextgen.polymarket.budget_jpy -ne 0 -or $nextgen.polymarket.execution_enabled -ne $false -or $html -notmatch 'id="ngPMMarkets"') { throw 'Polymarket verification failed' }
+$pythonw = Join-Path $Root '.venv\Scripts\pythonw.exe'
+if (-not (Test-Path $pythonw)) { throw 'pythonw missing' }
+$action=New-ScheduledTaskAction -Execute $pythonw -Argument '-m fxii.polymarket_collect' -WorkingDirectory $Root
+$trigger=New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 4)
+Register-ScheduledTask -TaskName 'Fx_II Polymarket' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
+$existing=Get-ScheduledTask -TaskName 'Fx_II Participation' -ErrorAction SilentlyContinue
+if ($existing) {
+    $pa=New-ScheduledTaskAction -Execute $pythonw -Argument '-m fxii.participation_background' -WorkingDirectory $Root
+    Set-ScheduledTask -TaskName 'Fx_II Participation' -Action $pa | Out-Null
+}
+Start-ScheduledTask -TaskName 'Fx_II Polymarket'
 Write-Host 'STARTUP VERIFICATION PASS'
 
 Write-Host "`n=== 9. GITHUB SYNCHRONIZATION ==="
