@@ -7,6 +7,8 @@ CONTEXT=128
 MAX_BYTES=64*1024*1024
 DAY_CAP=24
 MONTH_CAP=400
+CLOUD_MONTHLY_BUDGET_JPY=1000
+CLOUD_JOB_ALLOWANCE_JPY=2.5  # operational reservation, not actual billing
 MAX_AGE=300
 INDICATORS={'talib_rsi':(0,100),'talib_adx':(0,100),'talib_macd_bp':(-2000,2000),'talib_ema_gap_bp':(-2000,2000),'talib_atr_bp':(0,2000),'talib_bb_position':(-10,10),'talib_stoch':(0,100),'timesfm_bp':(-2000,2000),'timesfm3_bp':(-2000,2000)}
 SCHEMA='''
@@ -101,6 +103,7 @@ def counts(db,now):
 
 def reserve(db,key,now,c):
     d,m=counts(db,now)
+    if (m+1)*CLOUD_JOB_ALLOWANCE_JPY>CLOUD_MONTHLY_BUDGET_JPY:return None,'Google Cloud budget reached'
     if d>=DAY_CAP or m>=MONTH_CAP:return None,'quota reached'
     if db.execute('SELECT 1 FROM model_cloud_jobs WHERE at>=? AND at<?',(int(now//3600)*3600,(int(now//3600)+1)*3600)).fetchone():return None,'hour already attempted'
     ident='fxii_'+hashlib.sha256(f'{int(now//3600)}:{c["project"]}'.encode()).hexdigest()[:32]
@@ -209,7 +212,7 @@ def summary(db,key,path):
             momentum_mae=statistics.mean(abs(r['momentum']-y) for x,y,r in vals) if vals else None,
             direction_hit=sum(x*y>0 for x,y,r in vals)/len(vals) if vals else None,
             coverage=sum(r['lo']<=r['actual']<=r['hi'] for x,y,r in vals)/len(vals) if vals else None))
-    return dict(enabled=c['enabled'],model=c['model'],config_status=c['status'],day_jobs=d,month_jobs=m,day_cap=DAY_CAP,month_cap=MONTH_CAP,max_bytes=MAX_BYTES,status=state(db,key,'model_status',{}),metrics=metrics,recent=records[:40])
+    return dict(enabled=c['enabled'],model=c['model'],config_status=c['status'],cloud_budget_jpy=CLOUD_MONTHLY_BUDGET_JPY,cloud_reserved_jpy=m*CLOUD_JOB_ALLOWANCE_JPY,cloud_remaining_jpy=max(0,CLOUD_MONTHLY_BUDGET_JPY-m*CLOUD_JOB_ALLOWANCE_JPY),cloud_actual_jpy=None,day_jobs=d,month_jobs=m,day_cap=DAY_CAP,month_cap=MONTH_CAP,max_bytes=MAX_BYTES,status=state(db,key,'model_status',{}),metrics=metrics,recent=records[:40])
 
 def main():
     from .config import home
