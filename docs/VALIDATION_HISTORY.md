@@ -91,3 +91,8 @@ CFTC本番APIでJPY・AUD・MXN各6週を取得。CME公式PDFの自動取得は
 
 ## 2026-12-08 次世代研究基盤 v1
 現行12戦略・実行制御と独立する前向き研究、費用・要因・統計検証、AI提案（初期OFF）、学習区間のみの自動閾値探索を追加。配備・検証・制約・未導入機能は [次世代研究仕様](nextgen-research.md) を参照。実測成績とWindows配備は未確認。
+
+
+## 2026-12-08 次世代研究基盤 v1 CI確定
+
+候補 develop/v0.4.0-nextgen-research @ 8613f26759bf2e82eb71214fe681f9b2c727a168。初回 CI 47955000631 は Windows 一時SQLite接続の後処理3件のみ失敗（462件成功）、テストfixtureを明示 close に修正。再CI [47955380103](https://github.com/picopicodragon/Fx_II/actions/runs/47955380103) / job 147103892440 completed/success、Python 465 passed（既知警告1件）、JS 20 pass、PowerShell構文成功。旧運用SHA 8258a826f5ede1fb0c7215153b9c005c79d0ea06 との差分に MT4・発注・ブリッジ・既存戦略実装なし。Windows実機配備待ち。新研究DBは独立、AIは初期OFF、共有予算内の明示許可が必要。実測精度・収益性は未確認。
