@@ -28,4 +28,18 @@ class TestPM(unittest.TestCase):
             self.assertEqual(p.ai_payload(pm,d),{})
             f.write_text(json.dumps(dict(local_research=True,free_api_scope_confirmed=True,budget_jpy=0,derived_ai_scope_confirmed=True)))
             self.assertEqual(p.ai_payload(pm,d)['USDJPY']['direction'],'up')
+    def test_history_validation(self):
+        self.assertEqual(p.history_points({'history':[{'t':10,'p':.2},{'t':20,'p':1.2},{'t':30,'p':.4},{'t':100,'p':.5}]},50,40),[(10,.2),(30,.4)])
+    def test_macro_risk_only(self):
+        self.assertEqual(p.macro_classify('Will US inflation exceed 3%?'),('USD',0,'inflation'))
+        self.assertEqual(p.macro_classify('Will there be a ceasefire?'),('GLOBAL',0,'geopolitics'))
+    def test_research_opt_in_not_external(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d)/'polymarket.json').write_text(json.dumps(dict(local_research=True,public_research_opt_in=True,budget_jpy=0,derived_ai_scope_confirmed=True)))
+            self.assertTrue(p.enabled(d))
+            self.assertEqual(p.ai_payload({'pairs':{}},d),{})
+    def test_metrics(self):
+        m=p.performance([{'net_bp':4},{'net_bp':-2},{'net_bp':1}])
+        self.assertEqual(m['drawdown'],2)
+        self.assertEqual(m['profit_factor'],2.5)
 if __name__=='__main__':unittest.main()
