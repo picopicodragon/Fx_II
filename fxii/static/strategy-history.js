@@ -52,12 +52,12 @@ function shSeries(data,selected,metric,basis){
 function shDraw(metric){
  const id='sh-'+metric,c=el(id),ctx=c.getContext('2d'),w=c.width,h=c.height,left=100,right=w-22,top=16,bottom=h-35;
  ctx.clearRect(0,0,w,h);ctx.textAlign='left';ctx.fillStyle='#10192a';ctx.fillRect(0,0,w,h);
- el(id+'CursorLabel').hidden=true;shGeometry.delete(metric);
+ el(id+'CursorLabel').hidden=true;shGeometry.delete(metric);forgetLinkedAxis(id);
  el(id+'-detail').textContent='カーソル位置の値を表示します。';
  const d=shData,series=shSeries(d,shSelected(),metric,el('shBasis').value),unit=SH_METRICS[metric].unit;
- if(!d?.account_ready||!series.length){ctx.fillStyle='#a9b4c3';ctx.font='14px sans-serif';ctx.fillText('表示対象の履歴なし',left,top+22);return}
+ if(!d?.account_ready||!series.length){clearLinkedTime(id);ctx.fillStyle='#a9b4c3';ctx.font='14px sans-serif';ctx.fillText('表示対象の履歴なし',left,top+22);return}
  const from=d.from,to=Math.max(from+1,d.as_of),values=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite);
- if(!values.length){ctx.fillStyle='#a9b4c3';ctx.font='14px sans-serif';ctx.fillText('観測・決済データなし',left,top+22);return}
+ if(!values.length){clearLinkedTime(id);ctx.fillStyle='#a9b4c3';ctx.font='14px sans-serif';ctx.fillText('観測・決済データなし',left,top+22);return}
  let lo=0,hi=0;for(const v of values){lo=Math.min(lo,v);hi=Math.max(hi,v)}
  if(metric==='win')hi=100;
  if(hi===lo){hi=lo+1;if(metric==='pnl')lo=-1}
@@ -79,20 +79,30 @@ function shDraw(metric){
  }
  ctx.setLineDash([]);ctx.textAlign='left';
  shGeometry.set(metric,{from,to,left,right,top,bottom,series,x,y,unit,image:ctx.getImageData(0,0,w,h)});
+ registerLinkedAxis(id,{from,to,left,right,top,bottom,elapsed:true,broker:false});
+ if(shHoverPoints.has(metric))shDrawCursor(metric,shHoverPoints.get(metric));
 }
-function shHover(metric,event){
- const id='sh-'+metric,c=el(id),g=shGeometry.get(metric),p=pointerPoint(c,event);
- if(!g)return;
+const shHoverPoints=new Map();
+function shHover(metric,event){const p=pointerPoint(el('sh-'+metric),event);shHoverPoints.set(metric,p);shDrawCursor(metric,p)}
+function shDrawCursor(metric,p){
+ const id='sh-'+metric,c=el(id),g=shGeometry.get(metric);
+ if(!g){clearLinkedTime(id);return}
  const ctx=c.getContext('2d');ctx.putImageData(g.image,0,0);el(id+'CursorLabel').hidden=true;
- if(!p||p.x<g.left||p.x>g.right||p.y<g.top||p.y>g.bottom)return;
+ if(!p||p.x<g.left||p.x>g.right||p.y<g.top||p.y>g.bottom){clearLinkedTime(id);return;}
  const t=Math.min(shData.as_of,g.from+(p.x-g.left)/(g.right-g.left)*(g.to-g.from));
  const hits=g.series.map(s=>({s,v:metric==='activity'?s.points.find(v=>v.date===shDate(t)):shAt(s.points,t)}));
  const label=metric==='activity'?shDate(t)+' JST':fullJst(t)+' JST';
  const detail=hits.map(({s,v})=>SH_IDS[s.i][0]+' '+(metric==='activity'?(v?v.value+'/'+v.observed+'時間'+(v.partial?' (部分 '+v.partial+')':''):'未観測'):shValue(v?.value,g.unit)));
  el(id+'-detail').textContent=label+' ｜ '+detail.join(' / ');
  const valid=hits.filter(h=>Number.isFinite(h.v?.value)).sort((a,b)=>Math.abs(g.y(a.v.value)-p.y)-Math.abs(g.y(b.v.value)-p.y));
- crosshair(ctx,p.x,p.y,g.left,g.right,g.top,g.bottom);
+ setLinkedTime(id,t,false);crosshair(ctx,p.x,p.y,g.left,g.right,g.top,g.bottom);
  showChartTooltip(id+'CursorLabel',c,p,label+'\n'+(valid.length?SH_NAMES[valid[0].s.i]+' '+shValue(valid[0].v.value,g.unit):'データなし'));
+}
+function clearStrategyGraphHover(metric){
+ for(const key of metric?[metric]:Object.keys(SH_METRICS)){
+   const id='sh-'+key,g=shGeometry.get(key);shHoverPoints.delete(key);clearLinkedTime(id);
+   if(g)el(id).getContext('2d').putImageData(g.image,0,0);el(id+'CursorLabel').hidden=true;
+ }
 }
 function shRender(){
  const d=shData,selected=shSelected();
@@ -120,14 +130,14 @@ async function refreshStrategyHistory(){
  }catch(e){if(seq===shSeq){shData=null;shRender();el('shStatus').textContent='取得失敗: '+e.message}}
  finally{if(seq===shSeq)shBusy=false}
 }
-function shSet(which){SH_IDS.forEach((s,i)=>el('shSelect'+i).checked=which==='all'||(which==='legacy'&&i<6)||(which==='new'&&i>=6));shRender()}
+function shSet(which){clearStrategyGraphHover();SH_IDS.forEach((s,i)=>el('shSelect'+i).checked=which==='all'||(which==='legacy'&&i<6)||(which==='new'&&i>=6));shRender()}
 el('shAll').onclick=()=>shSet('all');el('shLegacy').onclick=()=>shSet('legacy');el('shNew').onclick=()=>shSet('new');el('shNone').onclick=()=>shSet('none');
-el('shRange').onchange=()=>{shData=null;shRender();void refreshStrategyHistory()};
-el('shBasis').onchange=shRender;el('shRefresh').onclick=()=>void refreshStrategyHistory();
-SH_IDS.forEach((s,i)=>el('shSelect'+i).onchange=shRender);
+el('shRange').onchange=()=>{clearStrategyGraphHover();shData=null;shRender();void refreshStrategyHistory()};
+el('shBasis').onchange=()=>{clearStrategyGraphHover();shRender()};el('shRefresh').onclick=()=>void refreshStrategyHistory();
+SH_IDS.forEach((s,i)=>el('shSelect'+i).onchange=()=>{clearStrategyGraphHover();shRender()});
 for(const metric of Object.keys(SH_METRICS)){
  const id='sh-'+metric;
  el(id).addEventListener('pointermove',e=>shHover(metric,e));
- for(const event of ['pointerleave','pointercancel'])el(id).addEventListener(event,()=>{const g=shGeometry.get(metric);if(g)el(id).getContext('2d').putImageData(g.image,0,0);el(id+'CursorLabel').hidden=true});
+ for(const event of ['pointerleave','pointercancel'])el(id).addEventListener(event,()=>clearStrategyGraphHover(metric));
 }
 window.addEventListener('load',()=>setInterval(()=>{if(token&&!shBusy&&!document.querySelector('[data-page="strategy-history"]').hidden)void refreshStrategyHistory()},60000),{once:true});

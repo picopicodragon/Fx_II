@@ -194,3 +194,60 @@ test('external panel selects legs and distinguishes absent, stale and zero',()=>
  assert.deepEqual(Array.from(rows('USDJPY',sources),r=>r[0]),['JPY']);
  assert.deepEqual(Array.from(rows('AUDUSD',sources),r=>r[0]),['AUD']);
 });
+
+test('linked cursor maps real time, server time, candle intervals and missing periods',()=>{
+ const x=(g,t,broker=false,offset=0)=>sandbox.linkedX(g,{t,broker},offset);
+ const elapsed={elapsed:true,from:100,to:500,left:100,right:900,broker:false};
+ assert.equal(x(elapsed,300),500);
+ assert.equal(x(elapsed,3900,true,3600),500);
+ assert.equal(x(elapsed,3900,true,null),null);
+ assert.equal(x(elapsed,99),null);assert.equal(x(elapsed,501),null);
+ const candles={times:[3600,7200,18000],x:i=>100+i*400,frame:'H1',broker:true};
+ assert.equal(x(candles,3700,false,3600),500);
+ assert.equal(x(candles,9000,true,null),500);
+ assert.equal(x(candles,10800,true),null);
+ assert.equal(x(candles,17999,true),null);
+ assert.equal(x(candles,21599,true),900);
+ assert.equal(x(candles,21600,true),null);
+ assert.equal(x({times:[100],x:()=>100},100),100);
+ assert.equal(x({times:[100],x:()=>100},101),null);
+});
+
+test('linked vertical lines follow the active graph in the same page and clear together',()=>{
+ const chart={hidden:false},assets={hidden:false},history={hidden:false};
+ const bind=(id,page,width=1100,height=200)=>{
+  const c=el(id);Object.assign(c,{hidden:false,width,height,closest:()=>page,parentElement:{hidden:false,children:[],append(v){this.children.push(v)}}});return c;
+ };
+ sandbox.document={createElement:()=>({style:{},setAttribute(){}})};
+ vm.runInContext('researchData={clock_offset:3600};clearLinkedTime()',sandbox);
+ const price=bind('pricechart',chart,1100,320),tick=bind('tickchart',chart),macd=bind('macdchart',chart),decision=bind('decisionchart',chart);
+ const equity=bind('equitychart',assets),pnl=bind('pnlchart',assets);
+ const sh1=bind('sh-pnl',history),sh2=bind('sh-count',history);
+ const candles={times:[3600,7200,10800],x:i=>105+487.5*i,top:30,bottom:175,frame:'H1',broker:true};
+ const time={elapsed:true,from:0,to:7200,left:100,right:900,top:20,bottom:175,broker:false};
+ for(const id of ['pricechart','tickchart','macdchart'])sandbox.registerLinkedAxis(id,candles);
+ for(const id of ['decisionchart','equitychart','pnlchart','sh-pnl','sh-count'])sandbox.registerLinkedAxis(id,time);
+ const line=c=>c.parentElement.children[0];
+ sandbox.setLinkedTime('pricechart',7200,true);
+ assert.equal(line(price),undefined);assert.equal(line(tick).hidden,false);assert.equal(line(macd).hidden,false);
+ assert.equal(parseFloat(line(tick).style.left),100*592.5/1100);
+ assert.equal(parseFloat(line(decision).style.left),100*500/1100);
+ assert.equal(line(equity),undefined);assert.equal(line(sh2),undefined);
+ // Reverse direction, different timeline scale, candle containing the time.
+ sandbox.setLinkedTime('decisionchart',3700,false);
+ assert.equal(line(decision).hidden,true);assert.equal(line(price).hidden,false);
+ assert.equal(line(tick).hidden,false);assert.equal(tick.parentElement.children.length,1);
+ macd.hidden=true;sandbox.setLinkedTime('pricechart',7200,true);assert.equal(line(macd).hidden,true);
+ sandbox.forgetLinkedAxis('tickchart');assert.equal(line(tick).hidden,true);
+ sandbox.registerLinkedAxis('tickchart',candles);assert.equal(line(tick).hidden,false);
+ sandbox.clearLinkedTime('decisionchart');assert.equal(line(tick).hidden,false);
+ sandbox.clearLinkedTime('pricechart');assert.equal(line(tick).hidden,true);assert.equal(line(decision).hidden,true);
+ sandbox.setLinkedTime('equitychart',3000,false);assert.equal(line(pnl).hidden,false);assert.equal(line(tick).hidden,true);
+ sandbox.clearLinkedTime();assert.equal(line(pnl).hidden,true);
+ sandbox.setLinkedTime('sh-pnl',3000,false);assert.equal(line(sh2).hidden,false);assert.equal(line(pnl).hidden,true);
+ sandbox.setLinkedTime('sh-pnl',9000,false);assert.equal(line(sh2).hidden,true);
+ sandbox.clearLinkedTime();
+ const css=fs.readFileSync(path.join(__dirname,'../fxii/static/style.css'),'utf8');
+ assert.match(css,/\.linked-chart-cursor\{[^}]*pointer-events:none[^}]*dashed/);
+ assert.match(css,/\.linked-chart-cursor\[hidden\]\{display:none\}/);
+});

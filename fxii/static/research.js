@@ -51,6 +51,44 @@ let hover=null,priceGeometry=null,pricePlotArgs=null,timelinePoints=[];
 const GRAPH_IDS=['tickchart','macdchart','rsichart','atrchart','adxchart','equitychart','totalpnlchart','totalrealizedchart','totallotchart','budgetchart','pnlchart','realizedchart','lotchart','resourceChart'];
 const graphGeometry=new Map(),graphHover=new Map();
 let timelineGeometry=null,timelineImage=null;
+// A vertical cursor is shared by time, not by the canvas pixel coordinate.
+const linkedAxes=new Map(),linkedLines=new Map();
+let linkedCursor=null;
+const linkedCandleIds=new Set(['pricechart','tickchart','macdchart','rsichart','atrchart','adxchart']);
+function linkedX(g,cursor,offset){
+ let t=cursor.t;
+ if(!Number.isFinite(t))return null;
+ if(!!g.broker!==!!cursor.broker){if(!Number.isFinite(offset))return null;t+=g.broker?offset:-offset}
+ if(g.elapsed){
+   if(t<g.from||t>g.to||!(g.to>g.from))return null;
+   return g.left+(t-g.from)/(g.to-g.from)*(g.right-g.left);
+ }
+ const ts=g.times||[];
+ for(let i=0;i<ts.length;i++){
+   if(t===ts[i]||(g.frame&&ts[i]<=t&&t<Math.min(ts[i+1]??Infinity,candleEnd(ts[i],g.frame))))return g.x(i);
+ }
+ return null;
+}
+function hideLinkedAxis(id){const line=linkedLines.get(id);if(line)line.hidden=true}
+function renderLinkedAxis(id){
+ hideLinkedAxis(id);
+ const g=linkedAxes.get(id),c=el(id),source=linkedCursor&&el(linkedCursor.id);
+ if(!g||!source||id===linkedCursor.id||!c||c.hidden||c.parentElement?.hidden)return;
+ const page=c.closest('[data-page]');if(!page||page.hidden||source.closest('[data-page]')!==page)return;
+ const x=linkedX(g,linkedCursor,researchData?.clock_offset);
+ if(!Number.isFinite(x))return;
+ let line=linkedLines.get(id);
+ if(!line){line=document.createElement('div');line.className='linked-chart-cursor';line.setAttribute('aria-hidden','true');c.parentElement.append(line);linkedLines.set(id,line)}
+ line.style.left=(100*x/c.width)+'%';line.style.top=(100*g.top/c.height)+'%';line.style.height=(100*(g.bottom-g.top)/c.height)+'%';line.hidden=false;
+}
+function registerLinkedAxis(id,g){linkedAxes.set(id,g);renderLinkedAxis(id)}
+function forgetLinkedAxis(id){linkedAxes.delete(id);hideLinkedAxis(id)}
+function clearLinkedTime(id){if(id&&linkedCursor?.id!==id)return;linkedCursor=null;for(const key of linkedLines.keys())hideLinkedAxis(key)}
+function setLinkedTime(id,t,broker){
+ if(!Number.isFinite(t)){clearLinkedTime(id);return}
+ linkedCursor={id,t,broker};for(const key of linkedAxes.keys())renderLinkedAxis(key);
+}
+
 function graphLabel(id){return id+'CursorLabel'}
 function graphFormat(id,v,symbol){
  if(!Number.isFinite(v))return '未取得';
@@ -69,9 +107,9 @@ function seriesCursorAt(point,g){
 }
 function graphCursorText(id,hit,broker,symbol){return chartTime(hit.t,broker)+'\n'+hit.values.map(v=>(hit.values.length>1?v.name+' ':'')+graphFormat(id,v.value,symbol)).join('\n')}
 function crosshair(ctx,x,y,left,right,top,bottom){ctx.save();ctx.strokeStyle='#aab8ca';ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,bottom);ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();ctx.restore()}
-function clearGraphHover(id){graphHover.delete(id);hideChartTooltip(graphLabel(id));const g=graphGeometry.get(id);if(g?.image)el(id).getContext('2d').putImageData(g.image,0,0)}
-function drawGraphCursor(id,point){const g=graphGeometry.get(id),c=el(id);if(!g)return;const ctx=c.getContext('2d');ctx.putImageData(g.image,0,0);hideChartTooltip(graphLabel(id));const hit=seriesCursorAt(point,g);if(!hit){const t=g.elapsed?decisionCursorAt(point,g):null;if(t===null)return;crosshair(ctx,point.x,point.y,g.left,g.right,g.top,g.bottom);showChartTooltip(graphLabel(id),c,point,chartTime(t,g.broker)+'\n観測なし');return}crosshair(ctx,hit.x,point.y,g.left,g.right,g.top,g.bottom);showChartTooltip(graphLabel(id),c,point,graphCursorText(id,hit,g.broker,g.symbol))}
-function clearAllGraphHover(){for(const id of GRAPH_IDS)clearGraphHover(id);clearPriceHover();redrawPrice();clearTimelineHover()}
+function clearGraphHover(id){clearLinkedTime(id);graphHover.delete(id);hideChartTooltip(graphLabel(id));const g=graphGeometry.get(id);if(g?.image)el(id).getContext('2d').putImageData(g.image,0,0)}
+function drawGraphCursor(id,point){const g=graphGeometry.get(id),c=el(id);if(!g){clearLinkedTime(id);return}const ctx=c.getContext('2d');ctx.putImageData(g.image,0,0);hideChartTooltip(graphLabel(id));const hit=seriesCursorAt(point,g);if(!hit){const t=g.elapsed?decisionCursorAt(point,g):null;if(t===null){clearLinkedTime(id);return}setLinkedTime(id,t,g.broker);crosshair(ctx,point.x,point.y,g.left,g.right,g.top,g.bottom);showChartTooltip(graphLabel(id),c,point,chartTime(t,g.broker)+'\n観測なし');return}setLinkedTime(id,hit.t,g.broker);crosshair(ctx,hit.x,point.y,g.left,g.right,g.top,g.bottom);showChartTooltip(graphLabel(id),c,point,graphCursorText(id,hit,g.broker,g.symbol))}
+function clearAllGraphHover(){clearLinkedTime();if(typeof clearStrategyGraphHover==='function')clearStrategyGraphHover();for(const id of GRAPH_IDS)clearGraphHover(id);clearPriceHover();redrawPrice();clearTimelineHover()}
 
 const fullJst=t=>new Date(t*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 function chartTime(t,broker){const o=researchData?.clock_offset;return broker?(Number.isFinite(o)?fullJst(t-o)+' JST推定':new Date(t*1000).toISOString().slice(0,16).replace('T',' ')+' srv'):fullJst(t)+' JST'}
@@ -118,13 +156,13 @@ function candleDetailText(bar,price,symbol,values,visible){
  if(extra.length)lines.push(extra.join('  '));
  return lines.join('\n');
 }
-function clearPriceHover(){hover=null;hideChartTooltip('priceCursorLabel')}
+function clearPriceHover(){clearLinkedTime('pricechart');hover=null;hideChartTooltip('priceCursorLabel')}
 function redrawPrice(){if(pricePlotArgs)plot(...pricePlotArgs)}
 function plot(id,series,bars=[],markers=[],times=[],broker=false,options={}){
- const c=el(id),ctx=c.getContext('2d'),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);
+ const c=el(id),ctx=c.getContext('2d'),w=c.width,h=c.height;forgetLinkedAxis(id);ctx.clearRect(0,0,w,h);
  if(id==='pricechart'){priceGeometry=null;hideChartTooltip('priceCursorLabel')}else{graphGeometry.delete(id);hideChartTooltip(graphLabel(id))}
  const vals=series.flatMap(s=>s.values).concat(bars.flatMap(b=>[b.h,b.l])).filter(Number.isFinite);
- if(!vals.length&&!(id==='totalpnlchart'&&times.length)){ctx.fillStyle='#8d9bb0';ctx.fillText(id==='tickchart'?'ティックボリューム未取得':'データ蓄積待ち',20,30);return}
+ if(!vals.length&&!(id==='totalpnlchart'&&times.length)){clearLinkedTime(id);ctx.fillStyle='#8d9bb0';ctx.fillText(id==='tickchart'?'ティックボリューム未取得':'データ蓄積待ち',20,30);return}
  let lo=vals.length?vals.reduce((a,b)=>Math.min(a,b),Infinity):0,hi=vals.length?vals.reduce((a,b)=>Math.max(a,b),-Infinity):0;
  if(series.some(s=>s.hist)||id==='totalpnlchart'){lo=Math.min(lo,0);hi=Math.max(hi,0)}
  if(id==='resourceChart'){lo=0;hi=100}
@@ -146,14 +184,16 @@ function plot(id,series,bars=[],markers=[],times=[],broker=false,options={}){
  }
  if(id==='totalpnlchart'){ctx.save();ctx.strokeStyle='#7586a0';ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(left,y(0));ctx.lineTo(right,y(0));ctx.stroke();ctx.restore();if(!vals.length){ctx.fillStyle='#8d9bb0';ctx.fillText('4通貨がそろった観測なし',left+10,top+16)}}
  if(ts.length){ctx.font='11px sans-serif';ctx.fillStyle='#9babc0';for(const i of [...new Set([0,Math.floor((ts.length-1)/2),ts.length-1])]){ctx.textAlign=i===ts.length-1?'right':'left';ctx.fillText(chartTime(ts[i],bars.length>0||broker),x(i),h-5)}ctx.textAlign='left'}
+ if(ts.length)registerLinkedAxis(id,{times:ts,x,left,right,top,bottom,elapsed,from,to,broker:id==='pricechart'||broker,frame:linkedCandleIds.has(id)?el('frame').value:null});
+ else clearLinkedTime(id);
  if(id==='pricechart'){
    priceGeometry={x,y,n,w,h,lo,hi,bars};
    const hit=cursorAt(hover,priceGeometry);
    if(hit){
-     const {i,bar:b,price}=hit,py=hover.y;
+     const {i,bar:b,price}=hit,py=hover.y;setLinkedTime(id,b.t,true);
      ctx.strokeStyle='#aab8ca';ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(x(i),30);ctx.lineTo(x(i),h-25);ctx.moveTo(105,py);ctx.lineTo(w-20,py);ctx.stroke();ctx.setLineDash([]);
      showChartTooltip('priceCursorLabel',c,hover,candleDetailText(b,price,researchData?.symbol,options.cursorValues?.[i],options.visible||{}));
-   }
+   }else clearLinkedTime(id);
  }else if(ts.length){
    const g={times:ts,series,x,left,right,top,bottom,elapsed,from,to,maxGap,broker,symbol:researchData?.symbol,image:ctx.getImageData(0,0,w,h)};
    graphGeometry.set(id,g);if(graphHover.has(id))drawGraphCursor(id,graphHover.get(id));
@@ -176,7 +216,7 @@ function nearestDecision(p,points,sx=1,sy=1){
  return best;
 }
 function clearDecisionTimeline(message){
- timelinePoints=[];timelineGeometry=null;timelineImage=null;hideChartTooltip('decisionCursorLabel');
+ forgetLinkedAxis('decisionchart');timelinePoints=[];timelineGeometry=null;timelineImage=null;hideChartTooltip('decisionCursorLabel');
  const c=el('decisionchart');c.getContext('2d').clearRect(0,0,c.width,c.height);
  el('decisionTimelineStatus').textContent=message;
  el('decisionPointDetail').textContent='判断点にカーソルを置くと判断日時・信頼度・理由を表示します。';
@@ -184,7 +224,7 @@ function clearDecisionTimeline(message){
 }
 function drawDecisionTimeline(){
  const d=researchData,source=d?.decision_timeline;
- if(!d||d.symbol!==el('pairSelect').value||!source||!Number.isFinite(source.as_of)){clearDecisionTimeline('判断履歴未取得');return}
+ if(!d||d.symbol!==el('pairSelect').value||!source||!Number.isFinite(source.as_of)){clearTimelineHover();clearDecisionTimeline('判断履歴未取得');return}
  const win=decisionWindow(source,Number(el('decisionRange').value)),c=el('decisionchart'),ctx=c.getContext('2d'),w=c.width,h=c.height;
  clearDecisionTimeline('');
  const g=decisionPoints(win.rows,win.from,win.to,w,h);timelinePoints=g.points;
@@ -218,9 +258,10 @@ function drawDecisionTimeline(){
    row.children[2].style.color=DECISION_COLORS[r.signal];body.append(row);
  }
  if(!win.rows.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=5;cell.textContent='対象期間の判断記録なし';row.append(cell);body.append(row)}
- timelineGeometry={...g,from:win.from,to:win.to,bottom:h-25};timelineImage=ctx.getImageData(0,0,w,h);
+ timelineGeometry={...g,from:win.from,to:win.to,bottom:h-25};timelineImage=ctx.getImageData(0,0,w,h);registerLinkedAxis('decisionchart',{...timelineGeometry,elapsed:true,broker:false});if(timelineHoverPoint)drawTimelineCursor(timelineHoverPoint);
 }
-function clearTimelineHover(){hideChartTooltip('decisionCursorLabel');if(timelineImage)el('decisionchart').getContext('2d').putImageData(timelineImage,0,0)}
+let timelineHoverPoint=null;
+function clearTimelineHover(){timelineHoverPoint=null;clearLinkedTime('decisionchart');hideChartTooltip('decisionCursorLabel');if(timelineImage)el('decisionchart').getContext('2d').putImageData(timelineImage,0,0)}
 function decisionCursorAt(p,g){if(!p||!g||p.x<g.left||p.x>g.right||p.y<g.top||p.y>g.bottom)return null;return g.from+(p.x-g.left)/(g.right-g.left)*(g.to-g.from)}
 function moving(b,n){let v=b[0]?.c||0;return b.map(x=>v+=(x.c-v)*2/(n+1))}
 function tickCount(b){return Number.isSafeInteger(b.v)&&b.v>=0?b.v:null}
@@ -236,7 +277,7 @@ function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect')
  pricePlotArgs=['pricechart',series,b,markers,[],false,{cursorValues:values,visible}];redrawPrice();
  plot('tickchart',[{name:'ティックボリューム（回）',color:'#68b4ff',hist:true,values:b.map(tickCount)}],[],[],b.map(bar=>bar.t),true);
  drawDecisionTimeline();
- function sub(id,check,ss){const visible=el(check).checked;el(id).hidden=!visible;el(id+'Wrap').hidden=!visible;if(visible)plot(id,ss,[],[],b.map(x=>x.t),true);else clearGraphHover(id)}
+ function sub(id,check,ss){const visible=el(check).checked;el(id).hidden=!visible;el(id+'Wrap').hidden=!visible;if(visible)plot(id,ss,[],[],b.map(x=>x.t),true);else{clearGraphHover(id);forgetLinkedAxis(id)}}
  sub('macdchart','showMACD',[line('macd','MACD','#68b4ff'),line('macd_signal','Signal','#f9c876'),{name:'Histogram',color:'#47d6b3',hist:true,values:values.map(v=>Number.isFinite(v?.macd)&&Number.isFinite(v?.macd_signal)?v.macd-v.macd_signal:null)}]);
  sub('rsichart','showRSI',[line('rsi','RSI14','#bd9af5'),{name:'70',color:'#ff838a',values:b.map(()=>70)},{name:'30',color:'#47d6b3',values:b.map(()=>30)}]);
  sub('atrchart','showATR',[line('atr','ATR14','#68b4ff')]);
@@ -285,15 +326,16 @@ el('pricechart').addEventListener('pointerleave',()=>{clearPriceHover();redrawPr
 el('pricechart').addEventListener('pointercancel',()=>{clearPriceHover();redrawPrice()});
 for(const id of GRAPH_IDS){el(id).addEventListener('pointermove',e=>{const p=pointerPoint(el(id),e);graphHover.set(id,p);drawGraphCursor(id,p)});for(const event of ['pointerleave','pointercancel'])el(id).addEventListener(event,()=>clearGraphHover(id))}
 el('decisionRange').onchange=()=>{clearTimelineHover();drawDecisionTimeline()};
-el('decisionchart').addEventListener('pointermove',e=>{
- const c=el('decisionchart'),p=pointerPoint(c,e),rect=c.getBoundingClientRect(),hit=p?nearestDecision(p,timelinePoints,rect.width/c.width,rect.height/c.height):null;
- clearTimelineHover();const t=decisionCursorAt(p,timelineGeometry);if(t===null||!timelineImage)return;
+function drawTimelineCursor(p){
+ const c=el('decisionchart'),rect=c.getBoundingClientRect(),hit=p?nearestDecision(p,timelinePoints,rect.width/c.width,rect.height/c.height):null;
+ hideChartTooltip('decisionCursorLabel');if(timelineImage)c.getContext('2d').putImageData(timelineImage,0,0);const t=decisionCursorAt(p,timelineGeometry);if(t===null||!timelineImage){clearLinkedTime('decisionchart');return}setLinkedTime('decisionchart',hit?hit.row.at:t,false);
  const g=timelineGeometry;crosshair(c.getContext('2d'),hit?hit.x:p.x,p.y,g.left,g.right,g.top,g.bottom);
  if(!hit){showChartTooltip('decisionCursorLabel',c,p,fullJst(t)+' JST\n判断点なし');return}
  const d=hit.row;
  showChartTooltip('decisionCursorLabel',c,p,fullJst(d.at)+' JST\n'+decisionName(d.kind)+' '+d.signal+' '+Math.round(d.confidence*100)+'%');
  el('decisionPointDetail').textContent=fullJst(d.at)+' JST ｜ '+decisionName(d.kind)+' '+d.signal+' '+Math.round(d.confidence*100)+'% ｜ '+d.explanation;
-});
+}
+el('decisionchart').addEventListener('pointermove',e=>{timelineHoverPoint=pointerPoint(el('decisionchart'),e);drawTimelineCursor(timelineHoverPoint)});
 for(const event of ['pointerleave','pointercancel'])el('decisionchart').addEventListener(event,clearTimelineHover);
 
 el('pairSelect').onchange=()=>{renderFutures();clearAllGraphHover();pricePlotArgs=null;clearDecisionTimeline('取得中');const symbol=el('pairSelect').value;el('swaps').textContent='Swap 取得中';el('chartTitle').textContent=symbol+' チャート / 指標マップ';el('assetPairTitle').textContent=symbol+' 通貨別損益';for(const id of ['pricechart','tickchart','macdchart','rsichart','atrchart','adxchart','pnlchart','realizedchart','lotchart'])plot(id,[]);for(const id of ['indicatorMap','carryView','triggerView','pairAssetSummary','pairAssetStatus','performance','technical','fundamental','technicalReason','fundamentalReason'])el(id).textContent='取得中';el('positions').innerHTML='<tr><td colspan="7">取得中</td></tr>';el('closedtrades').innerHTML='<tr><td colspan="7">取得中</td></tr>';void refreshAll();};

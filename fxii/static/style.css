@@ -42,3 +42,6 @@
 
 /* Strategy name hover help: separate from graph selection. */
 .sh-legend-item{display:flex;align-items:center;gap:5px;min-width:0}.sh-legend-item input{flex:none;margin:0}.strategy-history .sh-help-name{font:inherit;font-size:12px;font-weight:600;color:inherit;background:transparent;border:0;border-radius:3px;padding:3px 2px;min-width:0;white-space:normal;text-align:left;text-decoration:underline dotted;text-underline-offset:3px;cursor:help;box-shadow:none}.strategy-history .sh-help-name:hover,.strategy-history .sh-help-name:focus-visible{background:#26364c;color:inherit;outline:1px solid #9bb5d4}.sh-help-tooltip{position:fixed;z-index:1000;width:360px;max-width:calc(100vw - 16px);padding:12px 14px;background:#1c2b40;color:#f1f5fb;border:1px solid #6884a6;border-radius:8px;box-shadow:0 8px 24px #0008;pointer-events:none;font-size:13px;line-height:1.6;overflow-wrap:anywhere}.sh-help-tooltip[hidden]{display:none}.sh-help-tooltip strong{display:block;font-size:14px}.sh-help-tooltip p{margin:6px 0}.sh-help-tooltip small{display:block;color:#b7c6da;font-size:11px}
+
+.linked-chart-cursor{position:absolute;z-index:1;pointer-events:none;width:0;border-left:1px dashed #aab8ca}
+.linked-chart-cursor[hidden]{display:none}
