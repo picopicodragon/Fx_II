@@ -279,7 +279,7 @@ def report(path,source,key):
                     ai_status=state(db,key,'ai_status','disabled'),execution_enabled=False,
                     samples=db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=?',key).fetchone()[0],
                     rules=rules,legacy=legacy(src,key),factors=factors,predictions=predictions,proposals=[dict(r) for r in db.execute('SELECT at,source,status,detail FROM proposals WHERE account=? AND server=? ORDER BY at DESC LIMIT 10',key)],
-                    polymarket=dict(pm.snapshot(Path(path).parent,time.time()),comparison=pm.compare(db,key)),
+                    polymarket=dict(pm.snapshot(Path(path).parent,time.time()),comparison=pm.compare(db,key),retrospective=pm.retrospective(db,key,Path(path).parent)),
                     models=models.summary(db,key,path),policy='prospective_v1; price-only, no swap, research screening not proof')
 
 class Worker:
