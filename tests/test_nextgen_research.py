@@ -2,6 +2,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from fxii.nextgen_research import (connect,seed,add_rule,capture,mature,report,evaluate,features,evolve,STRATEGIES)
 
@@ -11,7 +12,7 @@ class ResearchTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.path=Path(self.tmp.name)/'r.sqlite';self.source=Path(self.tmp.name)/'prod.sqlite'
-        with sqlite3.connect(self.source) as db:
+        with closing(sqlite3.connect(self.source)) as db, db:
             db.executescript('''
             CREATE TABLE strategy_cycles(account,server,at,data);
             CREATE TABLE ai_quality_quotes(account,server,symbol,at,bid,ask);
