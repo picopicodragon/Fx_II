@@ -10,7 +10,7 @@ MONTH_CAP=400
 CLOUD_MONTHLY_BUDGET_JPY=1000
 CLOUD_JOB_ALLOWANCE_JPY=2.5  # operational reservation, not actual billing
 MAX_AGE=300
-INDICATORS={'talib_rsi':(0,100),'talib_adx':(0,100),'talib_macd_bp':(-2000,2000),'talib_ema_gap_bp':(-2000,2000),'talib_atr_bp':(0,2000),'talib_bb_position':(-10,10),'talib_stoch':(0,100),'timesfm_bp':(-2000,2000),'timesfm3_bp':(-2000,2000)}
+INDICATORS={'talib_rsi':(0,100),'talib_adx':(0,100),'talib_macd_bp':(-2000,2000),'talib_ema_gap_bp':(-2000,2000),'talib_atr_bp':(0,2000),'talib_bb_position':(-10,10),'talib_stoch':(0,100),'timesfm_bp':(-2000,2000),'timesfm3_bp':(-2000,2000),'timesfm_h4_bp':(-2000,2000),'timesfm3_h4_bp':(-2000,2000)}
 SCHEMA='''
 CREATE TABLE IF NOT EXISTS model_cloud_jobs(id TEXT PRIMARY KEY,account INTEGER,server TEXT,at REAL,project TEXT,model TEXT,status TEXT,bytes_billed INTEGER);
 CREATE TABLE IF NOT EXISTS model_forecasts(account INTEGER,server TEXT,symbol TEXT,origin INTEGER,model TEXT,issued REAL,target INTEGER,base REAL,predicted REAL,lo REAL,hi REAL,momentum REAL,status TEXT,actual REAL,PRIMARY KEY(account,server,symbol,origin,model));
@@ -22,7 +22,7 @@ FROM AI.FORECAST(
  JOIN UNNEST(@indices) i WITH OFFSET j ON k=j
  JOIN UNNEST(@prices) p WITH OFFSET l ON k=l),
  data_col=>'price',timestamp_col=>'ts',id_cols=>['symbol'],model=>@model,
- context_window=>128,horizon=>1,confidence_level=>0.90)"""
+ context_window=>128,horizon=>4,confidence_level=>0.90)"""
 
 PROJECT_ENV='GOOGLE_CLOUD_PROJECT_ID'
 
@@ -131,15 +131,16 @@ def cloud(c,bars,job_id):
         return [dict(r) for r in rows],job.total_bytes_billed
     finally:client.close()
 
-def parse(rows,bars):
+def parse(rows,bars,horizon=1):
     out={};seen=set()
     for r in rows:
         s=r.get('symbol')
         if s not in bars:continue
-        if s in seen:out.pop(s,None);continue
-        seen.add(s)
         try:
-            if r.get('ai_forecast_status')!='' or r['forecast_timestamp'].timestamp()!=(min(CONTEXT,len(bars[s][1]))+1)*3600:continue
+            if r['forecast_timestamp'].timestamp()!=(min(CONTEXT,len(bars[s][1]))+horizon)*3600:continue
+            if s in seen:out.pop(s,None);continue
+            seen.add(s)
+            if r.get('ai_forecast_status')!='':continue
             pred,lo,hi=(float(r[k]) for k in ('forecast_value','prediction_interval_lower_bound','prediction_interval_upper_bound'))
             if not all(map(math.isfinite,(pred,lo,hi))) or not lo<=pred<=hi or pred<=0:continue
             if not -2000<=(pred/bars[s][1][-1]['c']-1)*10000<=2000:continue
@@ -165,16 +166,16 @@ def prepare(path,engine,primary,key,now):
             if job:
                 try:
                     rows,billed=cloud(c,eligible,job)
-                    parsed=parse(rows,eligible);issued=time.time()
+                    parsed=[(h,s,v) for h in (1,4) for s,v in parse(rows,eligible,h).items()];issued=time.time()
                     current=cfg(path)
                     with connect(path) as db:
                         accepted=0
-                        for s,(pred,lo,hi) in parsed.items():
+                        for h,s,(pred,lo,hi) in parsed:
                             origin,seq=eligible[s]
                             if not 0<=issued-origin<=MAX_AGE or current!=c:continue
                             base=seq[-1]['c'];momentum=(base/seq[-2]['c']-1)*10000
                             accepted+=db.execute("INSERT OR IGNORE INTO model_forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'pending',NULL)",
-                                (*key,s,origin,c['model'],issued,origin+3600,base,pred,lo,hi,momentum)).rowcount
+                                (*key,s,origin,c['model'] if h==1 else c['model']+' / 4h',issued,origin+h*3600,base,pred,lo,hi,momentum*h)).rowcount
                         status='received' if accepted else 'no valid forecast'
                         db.execute('UPDATE model_cloud_jobs SET status=?,bytes_billed=? WHERE id=?',(status,billed,job))
                 except Exception as exc:
@@ -182,9 +183,12 @@ def prepare(path,engine,primary,key,now):
                     with connect(path) as db:db.execute('UPDATE model_cloud_jobs SET status=? WHERE id=?',(status,job))
         with connect(path) as db:
             for s,(origin,_) in eligible.items():
-                r=db.execute('SELECT * FROM model_forecasts WHERE account=? AND server=? AND symbol=? AND origin=? AND model=?',(*key,s,origin,c['model'])).fetchone()
-                if r and cfg(path)==c and 0<=time.time()-origin<=MAX_AGE and r['issued']<=time.time():
-                    out[s]['timesfm_bp' if c['model']==MODELS[0] else 'timesfm3_bp']=(r['predicted']/r['base']-1)*10000
+                for h in (1,4):
+                    label=c['model'] if h==1 else c['model']+' / 4h'
+                    r=db.execute('SELECT * FROM model_forecasts WHERE account=? AND server=? AND symbol=? AND origin=? AND model=?',(*key,s,origin,label)).fetchone()
+                    if r and cfg(path)==c and 0<=time.time()-origin<=MAX_AGE and r['issued']<=time.time():
+                        feature=('timesfm' if c['model']==MODELS[0] else 'timesfm3')+('_bp' if h==1 else '_h4_bp')
+                        out[s][feature]=(r['predicted']/r['base']-1)*10000
     with connect(path) as db:
         set_state(db,key,'model_status',dict(talib='ready' if any(any(v.get(k) is not None for k in INDICATORS if k.startswith('talib_')) for v in out.values()) else 'TA-Lib unavailable / waiting for H1',timesfm=status,at=time.time(),latest_indicators=out))
     return out
@@ -206,7 +210,7 @@ def summary(db,key,path):
         group=[r for r in records if r['symbol']==s and r['model']==model]
         valid=[r for r in group if r['status']=='closed']
         vals=[((r['predicted']/r['base']-1)*10000,(r['actual']/r['base']-1)*10000,r) for r in valid]
-        metrics.append(dict(symbol=s,model=model,n=len(vals),missing=sum(r['status']=='missing' for r in group),pending=sum(r['status']=='pending' for r in group),
+        metrics.append(dict(symbol=s,model=model,horizon_hours=(group[0]['target']-group[0]['origin'])//3600,n=len(vals),missing=sum(r['status']=='missing' for r in group),pending=sum(r['status']=='pending' for r in group),
             mae=statistics.mean(abs(x-y) for x,y,r in vals) if vals else None,
             zero_mae=statistics.mean(abs(y) for x,y,r in vals) if vals else None,
             momentum_mae=statistics.mean(abs(r['momentum']-y) for x,y,r in vals) if vals else None,
