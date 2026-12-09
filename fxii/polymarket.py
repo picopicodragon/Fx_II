@@ -134,7 +134,7 @@ def collect(root,fetch=get_json,clock=time.time):
         with db:state('retry_at',now+INTERVAL);state('attempt',now)
         try:
             markets=[]
-            for offset in (0,100,200,300):
+            for offset in range(0,1000,100):
                 rows=fetch('gamma-api.polymarket.com','/markets',dict(active='true',closed='false',limit=100,offset=offset,order='volume24hr',ascending='false'))
                 if not isinstance(rows,list):raise ValueError('market schema')
                 markets.extend(x for m in rows if (x:=normalize(m,clock())))
@@ -175,12 +175,13 @@ def collect(root,fetch=get_json,clock=time.time):
                 db.executemany('INSERT OR REPLACE INTO pm_backfill VALUES(?,?,?)',backfills)
                 db.executemany('INSERT OR IGNORE INTO pm_observation VALUES(?,?,?,?,?,?,?,?,?,?,?)',observations)
                 state('status','received' if observations else 'no qualified markets');state('success',clock())
+                state('coverage',json.dumps({c:sum(m['currency']==c for m in markets) for c in (*BANKS,'GLOBAL')}))
             return 'received' if observations else 'no qualified markets'
         except Exception as e:
             code=e.code if isinstance(e,HTTPError) else None
             with db:
                 state('status','HTTP '+str(code) if code else type(e).__name__)
-                state('retry_at',clock()+(86400 if code in (401,403,451) else 1800))
+                state('retry_at',clock()+(86400 if code in (401,403,451) else 1800 if code==429 else 300))
             return 'failed'
 
 def history_points(response,now,expiry):
@@ -200,7 +201,7 @@ def snapshot(root,now):
         with closing(sqlite3.connect((Path(root)/'polymarket.sqlite3').resolve().as_uri()+'?mode=ro',uri=True)) as db:
             db.row_factory=sqlite3.Row
             st=dict(db.execute('SELECT name,value FROM pm_state'))
-            result.update(status=st.get('status','waiting'),last_success=number(st.get('success')))
+            result.update(status=st.get('status','waiting'),last_success=number(st.get('success')),market_coverage=json.loads(st.get('coverage','{}')))
             rows=db.execute('SELECT * FROM pm_observation WHERE at BETWEEN ? AND ? AND source_at BETWEEN ? AND ? AND expiry>? ORDER BY at DESC',(now-MAX_AGE,now,now-MAX_AGE,now,now)).fetchall()
             latest={}
             for r in rows:latest.setdefault(r['token'],dict(r))
@@ -215,14 +216,14 @@ def snapshot(root,now):
                     target=r['at']-seconds
                     old=db.execute('SELECT prob FROM pm_observation WHERE token=? AND at BETWEEN ? AND ? AND source_at<=? ORDER BY at DESC LIMIT 1',(r['token'],target-min(seconds,900),target,target)).fetchone()
                     r['change_'+label]=None if not old else round((r['prob']-old[0])*100,3)
-                if r['direction'] and r['change_1h'] is not None:scores[r['currency']].append(r['direction']*r['change_1h'])
+                if r['currency'] in scores and r['direction'] and r['change_1h'] is not None:scores[r['currency']].append(r['direction']*r['change_1h'])
             result['history_points']=db.execute('SELECT count(*) FROM pm_history').fetchone()[0]
             result['backfilled_markets']=db.execute("SELECT count(*) FROM pm_backfill WHERE status='received'").fetchone()[0]
             result['markets']=list(latest.values())
             for sym in SYMBOLS:
                 a,b=scores[sym[:3]],scores[sym[3:]]
                 result['pairs'][sym]=dict(score=statistics.mean(a)-statistics.mean(b) if a and b else None,
-                    risk=max([abs(x) for x in a+b]+[abs(r['change_1h']) for r in latest.values() if r['category']!='policy' and r['currency'] in (sym[:3],sym[3:],'GLOBAL') and r['change_1h'] is not None]) if a and b else None,coverage=len(a)+len(b))
+                    risk=max([abs(x) for x in a+b]+[abs(r['change_1h']) for r in latest.values() if r['category']!='policy' and r['currency'] in (sym[:3],sym[3:],'GLOBAL') and r['change_1h'] is not None],default=None),coverage=len(a)+len(b),base_coverage=len(a),quote_coverage=len(b))
     except sqlite3.Error:result['status']='waiting for collector'
     return result
 
