@@ -299,7 +299,7 @@ def legacy_backtest(src,key,now,quote):
     """
     import sqlite3
     try:
-        observations=src.execute("SELECT at,data FROM strategy_evaluations WHERE account=? AND server=? AND at BETWEEN ? AND ? ORDER BY at",(*key,now-90*DAY,now-7*DAY)).fetchall()
+        observations=src.execute("SELECT at,data FROM strategy_evaluations WHERE account=? AND server=? AND at BETWEEN ? AND ? ORDER BY at",(*key,now-90*DAY,now-120)).fetchall()
     except sqlite3.OperationalError:return []
     groups=defaultdict(list);until={}
     for e in observations:
@@ -315,6 +315,7 @@ def legacy_backtest(src,key,now,quote):
             if not valid(deadline):
                 pred=x.get('prediction') or {};end=pred.get('close_utc')
                 deadline=end+3600 if valid(end) else at+x['hours']*3600 if valid(x.get('hours')) else None
+            if valid(deadline) and deadline+120>now:continue
             if not all(valid(v) for v in (sl,tp,deadline)) or not at<deadline<=at+7*DAY:
                 groups[strategy].append(dict(at=at,status='missing'));continue
             a=quote(src,key,sym,at+.001,now)
