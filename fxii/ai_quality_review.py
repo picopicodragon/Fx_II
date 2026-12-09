@@ -4,7 +4,7 @@ from datetime import datetime
 from .official_swap import JST
 from .manual_swap import identity
 from .ai_quality import POLICY,SYMBOLS
-from .budget import allocation
+from .budget import permitted, available
 MODEL='gpt-5.4-mini'
 INPUT_USD=0.75
 OUTPUT_USD=4.50
@@ -37,9 +37,8 @@ def review(store,primary,settings,symbol,client=None,now=None):
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         if db.execute('SELECT 1 FROM ai_quality_reviews WHERE decision_id=?',(row['id'],)).fetchone():raise ValueError('Already reviewed')
-        if db.execute("SELECT 1 FROM ai_quality_reviews WHERE strftime('%Y-%m-%d',at,'unixepoch','+9 hours')=?",(day,)).fetchone():raise ValueError('One review per JST day')
-        spent=store._spend_by_kind(db,month);a=allocation(settings.monthly_api_budget_jpy,spent)
-        if spent.get('quality_review',0)+reserve>min(300.,settings.monthly_api_budget_jpy*.1) or min(a['remaining'],a['shared_remaining'])<reserve:raise ValueError('Review budget exhausted; normal budget protected')
+        if not available(db,'quality_review',now) or not permitted('quality_review',reserve,settings.monthly_api_budget_jpy,store._spend_by_kind(db,month)):
+            raise ValueError('Quality review purpose quota or budget exhausted')
         ident=db.execute('INSERT INTO ledger(at,kind,reserve_jpy,status) VALUES(?,?,?,?)',(now,'quality_review',reserve,'reserved')).lastrowid
         db.execute('INSERT INTO ai_quality_reviews VALUES(?,?,?,?,?,?,?,?,?,?,?)',(row['id'],account,server,symbol,now,'reserved',reserve,meta['market_direction'],None,None,ident))
         db.execute('INSERT INTO ai_quality_review_models VALUES(?,?)',(row['id'],model))
