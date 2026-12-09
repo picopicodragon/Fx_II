@@ -101,10 +101,10 @@ class AIProposalTests(unittest.TestCase):
                 propose(path,store,{'bid':150},KEY,[parent],client,NOW+50)
                 self.assertEqual(client.count,1)
             with connect(path) as db:
-                self.assertEqual(state(db,KEY,'ai_status'),'completed')
+                self.assertEqual(state(db,KEY,'proposal_status'),'completed')
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM rules WHERE source='ai'").fetchone()[0],1)
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM proposals").fetchone()[0],1)
             with store.connect() as db:
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM ledger WHERE kind='nextgen_research' AND status='completed'").fetchone()[0],1)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM ledger WHERE kind='nextgen_proposal' AND status='completed'").fetchone()[0],1)
 
 if __name__=='__main__':unittest.main()
