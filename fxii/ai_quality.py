@@ -237,10 +237,10 @@ def report(store,primary,settings,now=None):
             base_hits=sum(x['base_hit'] is True for x in rs),review_hits=sum(x['review_hit'] is True for x in rs)) for model in sorted({x['model'] for x in compare}) for h in HORIZONS if (rs:=[x for x in compare if x['model']==model and x['horizon_minutes']==h])}
     from .quality_comparison import report as phase2_report
     out['phase2']=phase2_report(verified,quotes,now,cycle.get('models',[]))
-    out['evaluation']=out['phase2']['phase1'];out['quote_counts']={s:len(q) for s,q in quotes.items()}
+    out['evaluation']=evaluate_rows(verified,quotes,now);out['quote_counts']={s:len(q) for s,q in quotes.items()}
     total=sum(r['jpy'] or 0 for r in out['api_72h']);normal=sum(r['jpy'] or 0 for r in out['api_72h'] if r['kind']!='quality_review')
     # Projection only; startup/quiet market periods are not representative.
-    out['budget_projection']=dict(total_30d_jpy=round(total*10,2),normal_30d_jpy=round(normal*10,2),review_cap_jpy=min(300,settings.monthly_api_budget_jpy*.1),
+    out['budget_projection']=dict(total_30d_jpy=round(total*10,2),normal_30d_jpy=round(normal*10,2),review_cap_jpy=settings.monthly_api_budget_jpy*.05,
         increase_consideration=total*10>settings.monthly_api_budget_jpy,basis='72h linear projection; reservations included, not invoice or automatic increase')
     return dict(out,status='ok')
 
