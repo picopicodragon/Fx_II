@@ -9,7 +9,8 @@ function ngRows(id,rows){
 function ngRender(){
  if(!ngData)return;
  const d=ngData, filter=el('ngFilter').value;
- el('ngStatus').textContent='状態：'+d.status+' ／ 観測 '+(d.samples||0)+' 件 ／ AI '+(d.ai_enabled?'ON':'OFF')+'（'+(d.ai_status||'―')+'）';
+ if(el('ngInterimAudit'))el('ngInterimAudit').textContent=JSON.stringify(d.interim_audit||{},null,2);
+ el('ngStatus').textContent='状態：'+d.status+' ／ 観測 '+(d.samples||0)+' 件 ／ AI '+(d.ai_enabled?'ON':'OFF')+'（'+('立案 '+(d.proposal_status||'―')+' / 反証 '+(d.review_status||'―'))+'）';
  el('ngAI').disabled=d.status==='demo feed unavailable';el('ngAI').textContent=d.ai_enabled?'AI提案を停止':'AI提案を許可';
  ngRows('ngLegacy',(d.legacy||[]).map(r=>[r.strategy,r.n,ngFmt(r.pnl),r.winners]));
  const metric=g=>g.n+' / '+ngFmt(g.mean);
