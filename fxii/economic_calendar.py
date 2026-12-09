@@ -46,7 +46,8 @@ def update(store,now=None):
     from .news import ApprovedRedirect
     now=time.time() if now is None else now
     old=json.loads(store.get('economic_calendar_v1','{}'))
-    if now-old.get('attempt',0)<21600:return old
+    delay=21600 if not old.get('error') else 21600 if old.get('http_status') in (401,403,429,451) else 900
+    if now-old.get('attempt',0)<delay:return old
     old['attempt']=now
     try:
         req=urllib.request.Request(URL,headers={'User-Agent':'Fx_II-Demo-Research/0.1'})
@@ -66,4 +67,4 @@ def update(store,now=None):
 def upcoming(store,now=None):
     now=time.time() if now is None else now
     x=json.loads(store.get('economic_calendar_v1','{}'))
-    return dict(success=x.get('success'),error=x.get('error'),http_status=x.get('http_status'),source=x.get('source'),local_error=x.get('local_error'),stale=now-x.get('success',0)>86400,events=[e for e in x.get('events',[]) if now<=e['at']<=now+7*86400][:20])
+    return dict(attempt=x.get('attempt'),success=x.get('success'),error=x.get('error'),http_status=x.get('http_status'),source=x.get('source'),local_error=x.get('local_error'),stale=now-x.get('success',0)>86400,events=[e for e in x.get('events',[]) if now<=e['at']<=now+7*86400][:20])
