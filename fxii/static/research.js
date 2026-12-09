@@ -298,7 +298,8 @@ function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect')
  const bv=d.budget_view||{},daily=bv.daily||[];
  el('budgetForecast').textContent='月末推定 ¥'+num(bv.month_end_estimate)+'（月初からの単純日割り、実請求額ではありません）';
  const bp=d.budget_breakdown||{},bs=bp.spent||{},bc=bp.caps||{};
- el('budgetForecast').textContent+=' ｜ 技術 ¥'+num(bs.technical||0)+' / '+num(bc.technical||0)+' ｜ 基本 ¥'+num(bs.fundamental||0)+' / '+num(bc.fundamental||0)+' ｜ 共通予備費残 ¥'+num(bp.shared_remaining||0)+' / '+num(bp.shared||0);
+ const budgetLabels={technical:'技術',fundamental:'基本',nextgen_proposal:'戦略立案',nextgen_review:'独立反証',quality_review:'品質検証'};
+ el('budgetForecast').textContent+=' ｜ '+Object.entries(budgetLabels).map(([k,label])=>{const c=(bp.purpose_calls||{})[k]||{};return label+' ¥'+num(bs[k]||0)+' / '+num(bc[k]||0)+' 日 '+(c.day??0)+'/'+(c.day_cap??'―')+' 月 '+(c.month??0)+'/'+(c.month_cap??'―');}).join(' ｜ ');
  plot('budgetchart',[{name:'日別推定円',color:'#68b4ff',values:daily.map(r=>r.jpy)}],[],[],daily.map(r=>Date.parse(r.day+'T00:00:00+09:00')/1000),false,{elapsed:true,maxGap:172800});
  el('nextFund').textContent='次回定期ファンダメンタル枠：'+fullJst(d.next_fundamental)+' JST（2時間・平日・相場・予算条件付き）';
  const fm=d.fundamental_monitor||{},pnews=Object.values(fm.pending||{}),labelsF={periodic:'定期',event:'重要ニュース',manual:'手動'};
