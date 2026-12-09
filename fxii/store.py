@@ -350,10 +350,12 @@ class Store:
             return float(row['total'])
 
     def budget_breakdown(self,month_prefix,budget):
-        from .budget import allocation
+        from .budget import allocation, counts, LIMITS
         with self.connect() as db:
             spent=self._spend_by_kind(db,month_prefix)
-        return allocation(budget,spent)
+            result=allocation(budget,spent)
+            result["purpose_calls"]={k:dict(zip(("day","month","day_cap","month_cap"),(*counts(db,k,time.time()),*v))) for k,v in LIMITS.items()}
+        return result
 
     @staticmethod
     def _spend_by_kind(db,month_prefix):
@@ -367,7 +369,8 @@ class Store:
             if used + amount > budget:
                 return None
             if partitioned:
-                from .budget import permitted
+                from .budget import permitted, available
+                if not available(db,kind,time.time()):return None
                 if not permitted(kind,amount,budget,self._spend_by_kind(db,month_prefix)):return None
             return db.execute('INSERT INTO ledger(at,kind,reserve_jpy,status) VALUES(?,?,?,?)', (time.time(), kind, amount, 'reserved')).lastrowid
 
