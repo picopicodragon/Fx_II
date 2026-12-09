@@ -19,7 +19,7 @@ Bridge USDJPY、Observer MXNJPY/AUDJPY/AUDUSD、別USDJPYチャートに Fx_II_D
 ## 08 ファンダメンタル
 公式RSS/承認済み集約RSS、通貨別関連性・鮮度・カバレッジ、経済カレンダー、許可済み構造化マクロ。4通貨共通batch、通常/重要イベントと予算・cooldown制御。休場はニュースpoll1800秒、テクニカル停止、ファンダメンタルは条件付き（休場中のAPIゼロを保証しない）。情報欠損はUNKNOWN、推測値の捏造禁止。BLS 403 は許可されたローカル公式ICSのみ代替可能、アクセス制限回避禁止。外部データ利用権・時刻・改訂・遅延の確認を要す。
 ## 09 AI分析
-モデル gpt-4.1-mini、ローカル固定料金表入力0.40/出力1.60 USD/百万tokens、為替下限180円、安全係数1.5、予約15円/回、max_input_chars12500（設定既定、最新外部価格ではない）。予算配分 technical60%, fundamental30%, shared10%、総額・共有枠超過不可。追加精密レビューは別枠検証で現在OFF。Phase II追加は既存リクエスト内、呼出頻度は増やさずtoken増はあり得る。既存action BUY/SELL/HOLD/KEEP/CLOSEと独立したmarket_direction/assessmentを区別。矛盾した既知enumはHOLD/UNKNOWN, confidence0等に安全側正規化。risk_codes_v2: Lv1明示記述観測、Lv2未解決/未知、Lv3重大。未知コードはOTHER_UNRESOLVED、勝手な部分一致禁止。5予測 horizon 15,60,240,1440,10080分、BUY/SELL/NEUTRAL/UNKNOWN と0–1 confidence、無効/欠損はUNKNOWN0。confidenceは未校正方向正解推定で勝率ではない。phase2 metadata ai_quality_phase2_v1、旧 quality_policy を互換維持。optional enrichは制限内で削減しcore JSONを切断しない。通貨biasは同一batchのペア方向からの派生投票で独立検証済み強弱指標ではない。
+モデル gpt-4.1-mini、ローカル固定料金表入力0.40/出力1.60 USD/百万tokens、為替下限180円、安全係数1.5、予約15円/回、max_input_chars12500（設定既定、最新外部価格ではない）。予算配分 technical50%, fundamental25%, 戦略立案10%, 独立反証10%, 品質比較5%、総額・用途別上限超過不可。追加精密レビューは別枠検証で現在OFF。Phase II追加は既存リクエスト内、呼出頻度は増やさずtoken増はあり得る。既存action BUY/SELL/HOLD/KEEP/CLOSEと独立したmarket_direction/assessmentを区別。矛盾した既知enumはHOLD/UNKNOWN, confidence0等に安全側正規化。risk_codes_v2: Lv1明示記述観測、Lv2未解決/未知、Lv3重大。未知コードはOTHER_UNRESOLVED、勝手な部分一致禁止。5予測 horizon 15,60,240,1440,10080分、BUY/SELL/NEUTRAL/UNKNOWN と0–1 confidence、無効/欠損はUNKNOWN0。confidenceは未校正方向正解推定で勝率ではない。phase2 metadata ai_quality_phase2_v1、旧 quality_policy を互換維持。optional enrichは制限内で削減しcore JSONを切断しない。通貨biasは同一batchのペア方向からの派生投票で独立検証済み強弱指標ではない。
 ## 10 先行予測
 H1時刻完全一致のlead/lag、1/4/24/168h、chronological split、重複ラベルpurge、holdout非重複、基準zero/学習meanへのMAE5%改善、方向55%以上等の実験ゲート。local_model_qualityはlogistic/boosted stumps/ensemble/cross-FXと固定momentum/reversion baseline比較、accuracy/Brierを満たさないモデルは利用不可。鮮度と利用可否を区別。外部H1観測は許可された正確なcloseと時刻のみ、遡及入力・補間禁止。Twelve Data collectorは任意・未稼働、権利/設定/単一scheduler必要。相関は因果証明ではない。
 ## 11 売買研究
@@ -147,3 +147,7 @@ TimesFM 2.5（BigQuery AI.FORECAST、3.0選択可）と TA-Lib 0.6.8 の実ラ�
 
 ### 自律戦略研究ラボ v1（2026-12-08）
 DSR、固定6区間・学習限定walk-forward、別モデル反証、全試行記録、研究Champion/Challenger、保存時点の実Bid/Askによる再現、HAC・多重検定・ブロックbootstrap、相場環境別・名目Swap・品質評価、縮小volatility/Kelly研究、段階管理、日次API/UIを追加。既存12戦略・予算・発注制御を維持。制約、全16機能、検証基準、運用は docs/autonomous-research-lab.md 参照。統計的優位性・実決済・Windows配置は別途確認。
+
+
+### 2026-12-09 途中監査改修
+詳細・制約・未確認事項は [interim-audit-20261209.md](interim-audit-20261209.md) を参照。既存発注制御は維持。Windows配置前に全回帰を実施。
