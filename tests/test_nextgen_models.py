@@ -119,7 +119,12 @@ class TestModels(unittest.TestCase):
     def test_seed_and_missing(self):
         with r.connect(self.path) as db:
             r.seed(db,self.key,self.now);r.seed_models(db,self.key,self.now);r.seed_models(db,self.key,self.now)
-            self.assertEqual(db.execute('SELECT COUNT(*) FROM rules').fetchone()[0],112)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM rules').fetchone()[0],116)
+            rows=db.execute("SELECT feature,side,op,threshold,horizon,strategy FROM rules WHERE feature IN ('timesfm_h4_bp','timesfm3_h4_bp')").fetchall()
+            self.assertEqual({tuple(x) for x in rows},{
+                (feature,side,op,threshold,4,'I_HORIZON')
+                for feature in ('timesfm_h4_bp','timesfm3_h4_bp')
+                for side,op,threshold in [('BUY','ge',5),('SELL','le',-5)]})
         self.assertIsNone(r.features({},'USDJPY')['talib_rsi'])
         self.assertEqual(r.features({},'USDJPY',{'talib_rsi':60})['talib_rsi'],60)
     def test_talib_actual(self):
