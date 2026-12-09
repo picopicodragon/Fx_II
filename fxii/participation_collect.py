@@ -26,7 +26,7 @@ def download(url):
     return body
 
 
-def bulletin(text):
+def bulletin(text,partial=False):
     text = '\n'.join(' '.join(line.split()) for line in text.splitlines())
     if 'PRELIMINARY' in text or not re.search(r'\bFINAL\b', text):
         raise ValueError('Awaiting final CME bulletin')
@@ -40,11 +40,14 @@ def bulletin(text):
         # Read combined volume and OI immediately before the signed daily OI change.
         match = re.search(r'^'+prefix+r' FUTURES?\s+([\d, R]+?)\s+([+-])\s*([\d,]+)(?:\s|$)', text, re.M)
         if not match:
+            if partial:continue
             raise ValueError('Unrecognized CME row for '+currency)
         nums = [int(s.replace(',', '')) for s in re.findall(r'[\d,]+', match[1])]
         if len(nums) < 3 or sum(nums[:-2]) != nums[-2]:
+            if partial:continue
             raise ValueError('Invalid combined CME volume')
         result.append(('CME',currency,day,nums[-2],nums[-1],int(match[2]+match[3].replace(',','')),None))
+    if not result:raise ValueError('No valid CME rows')
     return result
 
 
@@ -53,11 +56,11 @@ def futures():
     local = home() / 'cme-fx-final.pdf'
     try:
         body = download(CME)
-        return bulletin(PdfReader(io.BytesIO(body)).pages[0].extract_text(extraction_mode='layout'))
+        return bulletin('\n'.join(p.extract_text(extraction_mode='layout') for p in PdfReader(io.BytesIO(body)).pages),partial=True)
     except Exception:
         if not local.is_file():
             raise
-        return bulletin(PdfReader(local).pages[0].extract_text(extraction_mode='layout'))
+        return bulletin('\n'.join(p.extract_text(extraction_mode='layout') for p in PdfReader(local).pages),partial=True)
 
 
 def licensed_csv():
@@ -98,15 +101,18 @@ def main():
     failures = 0
     with closing(sqlite3.connect(home()/'participation.sqlite3')) as db:
         db.execute('CREATE TABLE IF NOT EXISTS measurement(kind TEXT,currency TEXT,day TEXT,volume INTEGER,oi INTEGER,oi_change INTEGER,net_share REAL,seen REAL,PRIMARY KEY(kind,currency,day))')
+        db.execute('CREATE TABLE IF NOT EXISTS provider_status(provider TEXT PRIMARY KEY,at REAL,status TEXT,detail TEXT)')
         for provider in (licensed_csv, futures, cot):
             try:
                 rows = provider()
                 seen = time.time()
                 with db:
                     db.executemany('INSERT OR IGNORE INTO measurement VALUES(?,?,?,?,?,?,?,?)', [(*r,seen) for r in rows])
+                    db.execute('INSERT OR REPLACE INTO provider_status VALUES(?,?,?,?)',(provider.__name__,seen,'received' if rows else 'empty',json.dumps({'currencies':sorted({r[1] for r in rows}), 'rows':len(rows)})))
                 print(provider.__name__, 'received', len(rows))
             except Exception as exc:
                 print(provider.__name__, type(exc).__name__, str(exc))
+                with db:db.execute('INSERT OR REPLACE INTO provider_status VALUES(?,?,?,?)',(provider.__name__,time.time(),'failed',type(exc).__name__+' '+str(getattr(exc,'code',''))))
                 failures += 1
     return int(failures > 0)
 
