@@ -118,6 +118,11 @@ def seed(db,key,now):
         for side in ('BUY','SELL'):add_rule(db,key,now,'seed','DISCOVERY',feature,'ge',threshold,side,4)
 
 def seed_models(db,key,now):
+    if not state(db,key,'model_h4_seed_v1'):
+        for feature in ('timesfm_h4_bp','timesfm3_h4_bp'):
+            for side,op,threshold in [('BUY','ge',5),('SELL','le',-5)]:
+                add_rule(db,key,now,'model_seed','I_HORIZON',feature,op,threshold,side,4)
+        set_state(db,key,'model_h4_seed_v1',True)
     if state(db,key,'model_seed_v1'):return
     for name,buy,sell in [('talib_rsi',55,45),('talib_adx',25,25),('talib_macd_bp',1,-1),('talib_ema_gap_bp',5,-5),('talib_atr_bp',10,10),('talib_bb_position',.8,.2),('talib_stoch',70,30),('timesfm_bp',5,-5),('timesfm3_bp',5,-5)]:
         for side,op,threshold in [('BUY','ge',buy),('SELL','ge' if name in ('talib_adx','talib_atr_bp') else 'le',sell)]:
@@ -303,7 +308,8 @@ def report(path,source,key):
     with connect(path) as db,connect(source,True) as src:
         rules=rules_report(db,key)
         factors,predictions=factor_report(db,key)
-        return dict(status=state(db,key,'status','waiting for observations'),updated=state(db,key,'updated'),ai_enabled=state(db,key,'ai_enabled',False),
+        from .interim_audit import report as audit_report
+        return dict(interim_audit=audit_report(src,key,Path(path).parent),proposal_status=state(db,key,'proposal_status','waiting'),review_status=state(db,key,'review_status','waiting'),status=state(db,key,'status','waiting for observations'),updated=state(db,key,'updated'),ai_enabled=state(db,key,'ai_enabled',False),
                     ai_status=state(db,key,'ai_status','disabled'),execution_enabled=False,
                     samples=db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=?',key).fetchone()[0],
                     rules=rules,legacy=legacy(src,key),factors=factors,predictions=predictions,proposals=[dict(r) for r in db.execute('SELECT at,source,status,detail FROM proposals WHERE account=? AND server=? ORDER BY at DESC LIMIT 10',key)],
@@ -349,8 +355,8 @@ class Worker:
                     enabled=state(db,key,'ai_enabled',False)
                 if enabled and not self.stop_event.is_set():
                     from .nextgen_ai import propose,validate_candidate
-                    if int(time.time()//86400)%2==0 or not validate_candidate(self.path,self.engine.store,primary,key,ranking):
-                        propose(self.path,self.engine.store,primary,key,ranking)
+                    validate_candidate(self.path,self.engine.store,primary,key,ranking)
+                    propose(self.path,self.engine.store,primary,key,ranking)
             except Exception as exc:
                 # Failure is isolated from existing engine; don't expose secrets.
                 try:
