@@ -1,5 +1,5 @@
 """Optional budgeted AI proposal only. No code execution, tools, or trade commands."""
-import json, math, os, time
+import json, math, os, time, hashlib
 from datetime import datetime
 from .nextgen_research import (FEATURES,HORIZONS,STRATEGIES,JST,MAX_RULES,MIN_GROUP,connect,
                                add_rule,dump,state,set_state)
@@ -28,13 +28,15 @@ def propose(path,store,primary,key,ranking,client=None,now=None):
         if not state(db,key,'ai_enabled',False):return
         if db.execute('SELECT COUNT(*) FROM rules r WHERE account=? AND server=? AND NOT EXISTS (SELECT 1 FROM lab_retired x WHERE x.account=r.account AND x.server=r.server AND x.rule=r.id)',key).fetchone()[0]>=MAX_RULES:
             set_state(db,key,'proposal_status','rule limit');return
-        if state(db,key,'proposal_attempt_day')==day:return
+        if now-state(db,key,'proposal_attempt_at',0)<3600:return
         allowed_pm=pm.ai_payload(pm.snapshot(Path(path).parent,now),Path(path).parent)
         rows=[dict(strategy=r['strategy'],feature=r['feature'],op=r['op'],threshold=r['threshold'],side=r['side'],horizon=r['horizon'],train=r['train']) for r in ranking if r['train']['n']>=MIN_GROUP and (allowed_pm or not r['feature'].startswith('pm_'))]
         if not rows:set_state(db,key,'proposal_status','waiting for 30 training results');return
         if client is None and not os.environ.get('OPENAI_API_KEY'):set_state(db,key,'proposal_status','API key unavailable');return
         feedback=dict(retired=db.execute('SELECT COUNT(*) FROM lab_retired WHERE account=? AND server=?',key).fetchone()[0],review_rejected=db.execute("SELECT COUNT(*) FROM lab_reviews WHERE account=? AND server=? AND status='reject'",key).fetchone()[0])
         data=dump(dict(feedback=feedback,features={k:v for k,v in FEATURES.items() if allowed_pm or not k.startswith('pm_')},training=sorted(rows,key=lambda r:r['train']['stress'],reverse=True)[:12],market_context=allowed_pm))
+        digest=hashlib.sha256(data.encode()).hexdigest()
+        if state(db,key,'proposal_digest')==digest:return
         if len(data)>settings.max_input_chars:set_state(db,key,'proposal_status','input limit');return
         inp,out=PRICES[model];fx=max(settings.fx_conversion_floor_usd_jpy,primary['bid'])
         reserve=max(RESERVE,math.ceil(((len(data.encode())+3000)*inp+1000*out)/1e6*fx*settings.api_cost_safety_factor))
@@ -43,7 +45,7 @@ def propose(path,store,primary,key,ranking,client=None,now=None):
             if not available(ledger,'nextgen_proposal',now) or not permitted('nextgen_proposal',reserve,settings.monthly_api_budget_jpy,store._spend_by_kind(ledger,month)):
                 set_state(db,key,'proposal_status','purpose quota or budget exhausted');return
             ident=ledger.execute('INSERT INTO ledger(at,kind,reserve_jpy,status) VALUES(?,?,?,?)',(now,'nextgen_proposal',reserve,'reserved')).lastrowid
-        set_state(db,key,'proposal_attempt_day',day);set_state(db,key,'proposal_status','reserved')
+        set_state(db,key,'proposal_attempt_at',now);set_state(db,key,'proposal_digest',digest);set_state(db,key,'proposal_status','reserved')
     try:
         if client is None:
             from openai import OpenAI
@@ -98,7 +100,7 @@ def validate_candidate(path,store,primary,key,ranking,client=None,now=None):
         existing={r[0] for r in db.execute('SELECT rule FROM lab_reviews WHERE account=? AND server=?',key)} | {r[0] for r in db.execute('SELECT rule FROM lab_retired WHERE account=? AND server=?',key)}
         allowed_pm=bool(pm.ai_payload(pm.snapshot(Path(path).parent,now),Path(path).parent))
         eligible=[r for r in ranking if r['id'] not in existing and r['feature']!='baseline' and (allowed_pm or not r['feature'].startswith('pm_')) and r['train']['n']>=MIN_GROUP and r['train']['stress']>0]
-        if not eligible:return False
+        if not eligible:set_state(db,key,'review_status','waiting for eligible unreviewed training candidate');return False
         r=max(eligible,key=lambda v:(v['source']=='ai',v['train']['stress']))
         if r['source']=='ai' and r.get('note','').startswith('author_model='):
             author=r['note'].split(';',1)[0].split('=',1)[1]
