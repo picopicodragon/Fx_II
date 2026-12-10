@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $ValidateOnly -and -not $PositionSafe -and -not $UnattendedFlat) { throw 'Use -PositionSafe or -UnattendedFlat for nextgen rollout' }
 $env:GIT_PAGER = 'cat'
 $production = 'develop/v0.4.0'
-$branch = 'develop/v0.4.0-day12'
+$branch = 'develop/v0.5.0-research'
 $url = 'http://127.0.0.1:8765'
 Set-Location $Root
 $python = Join-Path $Root '.venv\Scripts\python.exe'
@@ -52,7 +52,7 @@ if (-not (Test-Path $python)) { throw 'Fx_II Python environment missing' }
 if ((git branch --show-current).Trim() -ne $production) { throw 'Unexpected production branch' }
 Assert-Clean
 $current = Get-Revision 'HEAD'
-if ($current -ne $Expected -and $current -notin @('b3667a5779b282eba40f9adf0da645d04d11ed57','e56665424c525e710b6a6b50cc18257a11a03c70','b235c2f8b5ba48c94a7d8ef7bd90bebc72ccd7fc','d3633179f25e5fda2e8f99500ad6a78bb99b5d67','ecf7592b6772e0f0f87741efb39d3d325e480a81','3eb41485755e07ac9727a0fd4e4289e1fa03be03','dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e','e91688c54e46f04f0ce608771fb187ef06f24738','a1c5ffce71a4ddf320f9863e525e47ead1888b7a','a726b656b7097192e3c2cf7ab8af8718e11450c4','a1e4b46e8c8fcdaa033449339a477c465e70626c','ad33a620becd922bfcf234943662072db31ee49a','d3b655d23321c9fb435ad2dccc4abc2aa21cfc72','b279c289c73a8313e5a3ac9c7960ce88d0924258','46c408a20e6f2b88bd2f5fdfe718654f048c97ce','69dcf8ccc565c8565e48c94765752165a436d35b','8258a826f5ede1fb0c7215153b9c005c79d0ea06','8613f26759bf2e82eb71214fe681f9b2c727a168','0c1c25fb61c4169f9de35cb5b51b72afbd101e83')) { throw 'Unexpected installed version; inspect before deploying' }
+if ($current -ne $Expected -and $current -notin @('5c5608b12f4f42070030d4120e017cc30f431fb9','b3667a5779b282eba40f9adf0da645d04d11ed57','e56665424c525e710b6a6b50cc18257a11a03c70','b235c2f8b5ba48c94a7d8ef7bd90bebc72ccd7fc','d3633179f25e5fda2e8f99500ad6a78bb99b5d67','ecf7592b6772e0f0f87741efb39d3d325e480a81','3eb41485755e07ac9727a0fd4e4289e1fa03be03','dc6db5c90b255fd267ccfdce1ad63c94b8f3895b','126aa46215b9cae5bb525b96ebb4d97f9afa53ac','51aa88e3aa7d8ace01665364ca6777a847965a5b','5a8af465e2b52cccf3eaa3c1c5d0df7260ad5ae0','9e2a8a04ccf08473633b3cc4889b6f787bcfb7ae','bb696d7039746cbbead194e570230be07fa53278','0e5c533d40f7d23c4c6e655e6af9ed0db2df165e','e91688c54e46f04f0ce608771fb187ef06f24738','a1c5ffce71a4ddf320f9863e525e47ead1888b7a','a726b656b7097192e3c2cf7ab8af8718e11450c4','a1e4b46e8c8fcdaa033449339a477c465e70626c','ad33a620becd922bfcf234943662072db31ee49a','d3b655d23321c9fb435ad2dccc4abc2aa21cfc72','b279c289c73a8313e5a3ac9c7960ce88d0924258','46c408a20e6f2b88bd2f5fdfe718654f048c97ce','69dcf8ccc565c8565e48c94765752165a436d35b','8258a826f5ede1fb0c7215153b9c005c79d0ea06','8613f26759bf2e82eb71214fe681f9b2c727a168','0c1c25fb61c4169f9de35cb5b51b72afbd101e83')) { throw 'Unexpected installed version; inspect before deploying' }
 git --no-pager fetch origin "refs/heads/${branch}:refs/remotes/origin/${branch}" "refs/heads/${production}:refs/remotes/origin/${production}"
 Check-Exit 'Fetch failed'
 if ((Get-Revision "origin/$branch") -ne $Expected) { throw 'Unexpected research commit' }
@@ -311,6 +311,12 @@ with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True,timeo
     with closing(sqlite3.connect(target/'fxii.sqlite3')) as dst:
         src.backup(dst)
         if dst.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise SystemExit('Backup integrity failed')
+for filename in ('market-research.sqlite3','participation.sqlite3','polymarket.sqlite3'):
+    p=home()/filename
+    if p.is_file():
+        with closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as a, closing(sqlite3.connect(target/filename)) as b:
+            a.backup(b)
+            if b.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise SystemExit('Additional DB backup failed')
 research=home()/'nextgen-research.sqlite3'
 if research.is_file():
     with closing(sqlite3.connect(research.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as src:
