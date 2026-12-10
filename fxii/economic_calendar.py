@@ -75,9 +75,11 @@ def upcoming(store,now=None):
     now=time.time() if now is None else now
     x=json.loads(store.get('economic_calendar_v1','{}'))
     b=json.loads(store.get('economic_calendar_bea_v1','{}'))
-    events=[e for p in (x,b) if now-p.get('success',0)<=86400 for e in p.get('events',[]) if now<=e['at']<=now+7*86400]
+    from .config import home
+    extra=supplied_calendars(home(),now)
+    events=[e for p in (x,b,*extra.values()) if now-p.get('success',0)<=86400 for e in p.get('events',[]) if now<=e['at']<=now+7*86400]
     events=sorted({(e['source'],e['title'],e['at']):e for e in events}.values(),key=lambda e:e['at'])
-    return dict(attempt=x.get('attempt'),success=x.get('success'),error=x.get('error'),http_status=x.get('http_status'),source=x.get('source'),local_error=x.get('local_error'),stale=now-x.get('success',0)>86400,events=events[:20],providers={'BLS':{k:x.get(k) for k in ('attempt','success','error','http_status')},'BEA':{k:b.get(k) for k in ('attempt','success','error','http_status')}})
+    return dict(attempt=x.get('attempt'),success=x.get('success'),error=x.get('error'),http_status=x.get('http_status'),source=x.get('source'),local_error=x.get('local_error'),stale=now-x.get('success',0)>86400,events=events[:20],providers={'BLS':{k:x.get(k) for k in ('attempt','success','error','http_status')},'BEA':{k:b.get(k) for k in ('attempt','success','error','http_status')},**{name:{k:p.get(k) for k in ('success','error')} for name,p in extra.items()}})
 
 BEA_URL='https://apps.bea.gov/API/signup/release_dates.json'
 def bea_events(payload,now):
@@ -110,3 +112,26 @@ def update_bea(store,now):
     except Exception as exc:old.update(error=type(exc).__name__,http_status=getattr(exc,'code',None))
     store.set('economic_calendar_bea_v1',json.dumps(old))
     return old
+
+def supplied_calendars(root,now):
+    """Explicitly opted-in, operator supplied official event files; never infer release time."""
+    import csv
+    root=Path(root)
+    result={};sources={'FRB':'USD','BOJ':'JPY','STAT_JP':'JPY','RBA':'AUD','ABS':'AUD','BANXICO':'MXN','INEGI':'MXN'}
+    for source,currency in sources.items():
+        path=root/'calendar'/ (source+'.csv')
+        if not path.is_file():continue
+        try:
+            age=now-path.stat().st_mtime
+            if not 0<=age<=86400 or path.stat().st_size>1000000:raise ValueError('stale or oversize')
+            events=[]
+            with path.open(encoding='utf-8-sig',newline='') as f:
+                for row in csv.DictReader(f):
+                    if row['permission']!='confirmed':raise ValueError('permission')
+                    d=datetime.fromisoformat(row['at'])
+                    if d.tzinfo is None:raise ValueError('timezone')
+                    if now-86400<=d.timestamp()<=now+90*86400:
+                        events.append(dict(at=d.timestamp(),title=row['title'][:200],source=source,currencies=[currency]))
+            result[source]=dict(success=now-age,events=events)
+        except (OSError,ValueError,KeyError,TypeError) as exc:result[source]=dict(error=type(exc).__name__,events=[])
+    return result
