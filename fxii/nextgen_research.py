@@ -373,7 +373,7 @@ class Worker:
                     if due:
                         try:
                             from .research_v5 import migrate_samples
-                            migrate_samples(Path(self.path).parent,db)
+                            migrate_samples(Path(self.path).parent,db,src)
                         except (sqlite3.Error,OSError,ValueError):
                             self.engine.store.event('WARN','research_v5_archive','Market observation migration unavailable')
                     ranking=rules_report(db,key);evolve(db,key,now,ranking)
