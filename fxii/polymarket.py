@@ -98,7 +98,7 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 
 def get_json(host,path,params):
-    if (host,path) not in {('gamma-api.polymarket.com','/markets'),('clob.polymarket.com','/book'),('clob.polymarket.com','/prices-history'),('data-api.polymarket.com','/oi')}:
+    if (host,path) not in {('gamma-api.polymarket.com','/markets'),('gamma-api.polymarket.com','/tags'),('gamma-api.polymarket.com','/events'),('clob.polymarket.com','/book'),('clob.polymarket.com','/prices-history'),('data-api.polymarket.com','/oi')}:
         raise ValueError('Unsupported public endpoint')
     url='https://'+host+path+'?'+urlencode(params)
     with build_opener(NoRedirect()).open(Request(url,headers={'User-Agent':'Fx-II-local-research/1.0','Accept':'application/json'}),timeout=8) as r:
@@ -150,6 +150,30 @@ def collect(root,fetch=get_json,clock=time.time):
                     state(path+'_error',str(e.code));return None
                 except (ValueError,OSError) as e:
                     state(path+'_error',type(e).__name__);return None
+            # Discover relevant tag IDs instead of assuming fixed provider IDs.
+            tags=optional('gamma-api.polymarket.com','/tags',{'limit':100})
+            targeted=[]
+            if isinstance(tags,list):
+                for tag in tags:
+                    label=str(tag.get('label','')) if isinstance(tag,dict) else ''
+                    if not re.search(r'econom|finance|fed|inflation|interest rate|japan|australia|mexico|central bank',label,re.I):continue
+                    ident=str(tag.get('id',''))
+                    if not ident.isdigit():continue
+                    targeted.append(ident)
+                    if len(targeted)>=8:break
+            extra=[]
+            for ident in targeted:
+                events=optional('gamma-api.polymarket.com','/events',dict(tag_id=ident,active='true',closed='false',limit=50))
+                if not isinstance(events,list):continue
+                for event in events:
+                    for raw in event.get('markets',[]) if isinstance(event,dict) else []:
+                        if (m:=normalize(raw,clock())):extra.append(m)
+            markets=list({m['token']:m for m in markets+extra}.values())
+            selected=[]
+            for currency in (*BANKS,'GLOBAL'):
+                selected.extend(sorted((m for m in markets if m['currency']==currency and m['category']=='policy'),key=lambda m:(m['expiry'],-m['volume']))[:4])
+                selected.extend(sorted((m for m in markets if m['currency']==currency and m['category']!='policy'),key=lambda m:-m['volume'])[:2])
+            state('targeted_tags',len(targeted));state('targeted_markets',len(extra))
             observations=[]; metadata=[]; oi=[]; history=[]; backfills=[]
             for m in {m['token']:m for m in selected}.values():
                 if not enabled(root):return 'permission disabled'
@@ -201,7 +225,7 @@ def snapshot(root,now):
         with closing(sqlite3.connect((Path(root)/'polymarket.sqlite3').resolve().as_uri()+'?mode=ro',uri=True)) as db:
             db.row_factory=sqlite3.Row
             st=dict(db.execute('SELECT name,value FROM pm_state'))
-            result.update(status=st.get('status','waiting'),last_success=number(st.get('success')),market_coverage=json.loads(st.get('coverage','{}')))
+            result.update(status=st.get('status','waiting'),last_success=number(st.get('success')),market_coverage=json.loads(st.get('coverage','{}')),targeted_tags=number(st.get('targeted_tags')),targeted_markets=number(st.get('targeted_markets')))
             rows=db.execute('SELECT * FROM pm_observation WHERE at BETWEEN ? AND ? AND source_at BETWEEN ? AND ? AND expiry>? ORDER BY at DESC',(now-MAX_AGE,now,now-MAX_AGE,now,now)).fetchall()
             latest={}
             for r in rows:latest.setdefault(r['token'],dict(r))
