@@ -334,7 +334,7 @@ def offline_cycle(path,source,now):
 
 class Worker:
     def __init__(self,engine,path):
-        self.engine=engine;self.path=path;self.stop_event=threading.Event()
+        self.engine=engine;self.path=path;self.stop_event=threading.Event();self.archive_at=0
         self.thread=threading.Thread(target=self.run,name='nextgen-research',daemon=True)
     def start(self):self.thread.start()
     def stop(self):self.stop_event.set();self.thread.join(timeout=2)
@@ -352,10 +352,18 @@ class Worker:
                     row=src.execute('SELECT at,data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
                     due=row and 0<=now-row['at']<=180 and json.loads(row['data']).get('market')=='open' and db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=? AND hour=?',(*key,int(now//3600))).fetchone()[0]<len(SYMBOLS)
                 inputs=models.prepare(self.path,self.engine,primary,key,now) if due else {}
-                if due:
+                archive_due=now-self.archive_at>=300
+                if archive_due:
                     try:
                         from .research_v5 import collect
                         collect(Path(self.path).parent,self.engine,primary,now)
+                        from .research_v5 import connect as archive_connect
+                        from contextlib import closing
+                        from .research_completion import quality
+                        with closing(archive_connect(Path(self.path).parent)) as archive_db:
+                            bad=[r for r in quality(archive_db,now) if not r['healthy'] and r['frame']!='M1']
+                        if bad:
+                            self.engine.store.event('WARN','research_data_quality', 'Market archive unavailable: '+str(len(bad))+' groups')
                         from .economic_calendar import update_bea
                         update_bea(self.engine.store,now)
                     except (sqlite3.Error,OSError,ValueError,TypeError):
@@ -370,10 +378,11 @@ class Worker:
                     for archived in db.execute("SELECT DISTINCT account,server FROM rules WHERE server=? AND account<>?",(key[1],key[0])).fetchall():
                         old_key=tuple(archived);mature(db,src,old_key,now);models.settle(db,src,old_key,now)
                     set_state(db,key,'status',capture(db,src,key,now,inputs,pm.snapshot(Path(self.path).parent,now)));set_state(db,key,'updated',now)
-                    if due:
+                    if archive_due:
                         try:
                             from .research_v5 import migrate_samples
                             migrate_samples(Path(self.path).parent,db,src)
+                            self.archive_at=now
                         except (sqlite3.Error,OSError,ValueError):
                             self.engine.store.event('WARN','research_v5_archive','Market observation migration unavailable')
                     ranking=rules_report(db,key);evolve(db,key,now,ranking)
