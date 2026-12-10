@@ -34,6 +34,8 @@ def replay_exits(src,key,now):
 
 def report(src,key,root):
     groups=defaultdict(list)
+    columns={r[1] for r in src.execute("PRAGMA table_info(strategy_trades)")}
+    if not {"symbol","reason","opened"}<=columns:return dict(execution_enabled=False,scope="insufficient schema")
     for r in src.execute("SELECT * FROM strategy_trades WHERE account=? AND server=? AND closed IS NOT NULL AND pnl IS NOT NULL",key):
         r=dict(r);groups[(r['symbol'],r['reason'] or 'unknown')].append(r)
     exits=[]
@@ -58,6 +60,12 @@ def report(src,key,root):
     blockers=Counter(str(b) for x in cycle.get('candidates',[]) for b in x.get('context_blockers',[]))
     columns={r[1] for r in src.execute('PRAGMA table_info(strategy_trades)')}
     replay=replay_exits(src,key,time.time()) if {'deadline','sl','tp','entry','opened','side'}<=columns else []
-    return dict(execution_enabled=False,exit_replay=replay,exit_by_currency_reason=exits,paired_exit_variants=variants,provider_status=providers,
+    gaps=[]
+    for symbol in ('USDJPY','MXNJPY','AUDJPY','AUDUSD') if src.execute("SELECT 1 FROM sqlite_master WHERE name='pair_samples'").fetchone() else ():
+        stamps=[r[0] for r in src.execute('SELECT at FROM pair_samples WHERE account=? AND server=? AND symbol=? ORDER BY at',(*key,symbol))]
+        intervals=[b-a for a,b in zip(stamps,stamps[1:])]
+        gaps.append(dict(symbol=symbol,observations=len(stamps),gaps_over_180s=sum(x>180 for x in intervals),longest_seconds=max(intervals,default=None),scope='includes market closures; not a network-outage count'))
+    delays=[dict(r) for r in src.execute("SELECT symbol,COUNT(*) n,AVG(closed-deadline) mean_seconds,MAX(closed-deadline) max_seconds FROM strategy_trades WHERE account=? AND server=? AND closed>deadline AND deadline>opened GROUP BY symbol",key)] if 'deadline' in columns else []
+    return dict(observation_gaps=gaps,exit_delays=delays,execution_enabled=False,exit_replay=replay,exit_by_currency_reason=exits,paired_exit_variants=variants,provider_status=providers,
                 cycle_at=row['at'] if row else None,excluded_reasons=dict(reasons),context_blockers=dict(blockers),
                 scope='observed paper trades only; exploratory paired exits, no live optimization')
