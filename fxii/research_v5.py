@@ -100,7 +100,7 @@ def compare(db,key):
 
 def report(root,db,key):
     p=Path(root)/'market-research.sqlite3'
-    quality=[];count=0
+    quality=[];count=0;historical=[]
     if p.exists():
         with closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as a:
             a.row_factory=sqlite3.Row
@@ -113,8 +113,9 @@ def report(root,db,key):
                 item['unobserved_slots_including_closures']=sum(max(0,(y-x)//step-1) for x,y in zip(stamps,stamps[1:]))
                 quality.append(item)
             statuses=[dict(r) for r in a.execute('SELECT * FROM feed_status')]
+            historical=historical_screen(a)
     else:statuses=[]
-    return dict(execution_enabled=False,market_observations=count,bars=quality,feed_status=statuses,**compare(db,key),
+    return dict(execution_enabled=False,market_observations=count,bars=quality,feed_status=statuses,historical_screen=historical,**compare(db,key),
                 timestamp_basis='raw broker timestamps; historical DST not inferred; never forward fills')
 
 def exit_comparison(src,key,now):
@@ -136,3 +137,20 @@ def exit_comparison(src,key,now):
                 if last>=end:
                     groups[(r['symbol'],hours)].append((path[-1]-1,max(path),min(path)));break
     return [dict(symbol=k[0],hours=k[1],**stats([x[0] for x in v]),mean_mfe_bp=sum(x[1] for x in v)/len(v),mean_mae_bp=sum(x[2] for x in v)/len(v),scope='fixed time, spread observed, 1bp friction, no swap; horizons have different coverage') for k,v in sorted(groups.items())]
+
+def historical_screen(db):
+    """Predeclared H1 trend test, next bar open, never joins live trials."""
+    results=[]
+    for symbol in SYMBOLS:
+        rows=list(db.execute("SELECT broker_time,o,c FROM bars WHERE source='RakutenSecurities-Demo' AND symbol=? AND frame='H1' ORDER BY broker_time",(symbol,)))
+        values=[]
+        for i in range(20,len(rows)-5):
+            window=rows[i-20:i+6]
+            if any(b['broker_time']-a['broker_time']!=3600 for a,b in zip(window,window[1:])):continue
+            sign=1 if rows[i]['c']>sum(r['c'] for r in rows[i-19:i+1])/20 else -1
+            entry=rows[i+1]['o'];exit=rows[i+5]['o']
+            # Nonoverlapping entry buckets, conservative assumed cost, independent from live.
+            if i%4==0:values.append((rows[i]['broker_time'],sign*(exit-entry)/entry*10000-3))
+        cut=int(len(values)*.7)
+        results.append(dict(symbol=symbol,training=stats([v for _,v in values[:cut]]),holdout=stats([v for _,v in values[cut:]]),assumed_cost_bp=3,scope='exploratory H1 SMA20; time ordered 70/30 split; raw broker time; no swap'))
+    return results
