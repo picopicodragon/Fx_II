@@ -47,7 +47,14 @@ def update(store,now=None):
     now=time.time() if now is None else now
     old=json.loads(store.get('economic_calendar_v1','{}'))
     delay=21600 if not old.get('error') else 21600 if old.get('http_status') in (401,403,429,451) else 900
-    if now-old.get('attempt',0)<delay:return old
+    if now-old.get('attempt',0)<delay:
+        try:
+            local=local_calendar(now)
+            if local and local['source_mtime']>old.get('success',0):
+                old.update(**local,success=local['source_mtime'],local_error=None)
+                store.set('economic_calendar_v1',json.dumps(old))
+        except (OSError,ValueError,TypeError,ArithmeticError):pass
+        return old
     old['attempt']=now
     try:
         req=urllib.request.Request(URL,headers={'User-Agent':'Fx_II-Demo-Research/0.1'})
