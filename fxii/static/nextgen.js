@@ -9,6 +9,7 @@ function ngRows(id,rows){
 function ngRender(){
  if(!ngData)return;
  const d=ngData, filter=el('ngFilter').value;
+ if(el('ngV5'))el('ngV5').textContent=JSON.stringify(d.v5||{},null,2);
  if(el('ngArchive'))el('ngArchive').textContent=JSON.stringify({accounts:d.account_archive||[],strategies:d.strategy_archive||[]},null,2);
  if(el('ngInterimAudit'))el('ngInterimAudit').textContent=JSON.stringify(d.interim_audit||{},null,2);
  el('ngStatus').textContent='状態：'+d.status+' ／ 観測 '+(d.samples||0)+' 件 ／ AI '+(d.ai_enabled?'ON':'OFF')+'（'+('立案 '+(d.proposal_status||'―')+' / 反証 '+(d.review_status||'―'))+'）';
