@@ -85,10 +85,12 @@ REVIEW_SCHEMA={'type':'object','additionalProperties':False,'properties':{
     'reason':{'type':'string'},'counterexample':{'type':'string'},'risk':{'type':'string'}},
     'required':['verdict','reason','counterexample','risk']}
 
-def validate_candidate(path,store,primary,key,ranking,client=None,now=None):
+def validate_candidate(path,store,primary,key,ranking,client=None,now=None,early=False):
     """Separate model, request, context, ledger and verdict. No test-set disclosure."""
     from .config import load_settings
     from . import research_lab as lab
+    table='lab_early_reviews' if early else 'lab_reviews'
+    status_key='early_review_status' if early else 'review_status'
     now=time.time() if now is None else now
     settings=load_settings()
     author=settings.ai_quality_review_model
@@ -97,11 +99,11 @@ def validate_candidate(path,store,primary,key,ranking,client=None,now=None):
     with connect(path) as db:
         if not state(db,key,'ai_enabled',False):return False
         if client is None and not os.environ.get('OPENAI_API_KEY'):return False
-        existing={r[0] for r in db.execute('SELECT rule FROM lab_reviews WHERE account=? AND server=?',key)} | {r[0] for r in db.execute('SELECT rule FROM lab_retired WHERE account=? AND server=?',key)}
+        existing={r[0] for r in db.execute(f'SELECT rule FROM {table} WHERE account=? AND server=?',key)} | {r[0] for r in db.execute('SELECT rule FROM lab_retired WHERE account=? AND server=?',key)}
         allowed_pm=bool(pm.ai_payload(pm.snapshot(Path(path).parent,now),Path(path).parent))
-        eligible=[r for r in ranking if r['id'] not in existing and r['feature']!='baseline' and (allowed_pm or not r['feature'].startswith('pm_')) and r['train']['n']>=MIN_GROUP and r['train']['stress']>0]
-        if not eligible:set_state(db,key,'review_status','waiting for eligible unreviewed training candidate');return False
-        r=max(eligible,key=lambda v:(v['source']=='ai',v['train']['stress']))
+        eligible=[r for r in ranking if r['id'] not in existing and r['feature']!='baseline' and (allowed_pm or not r['feature'].startswith('pm_')) and (r['source']=='ai' if early else r['train']['n']>=MIN_GROUP and r['train']['stress']>0)]
+        if not eligible:set_state(db,key,status_key,'waiting for eligible unreviewed training candidate');return False
+        r=max(eligible,key=lambda v:(v['source']=='ai',v['train']['stress'] or 0))
         if r['source']=='ai' and r.get('note','').startswith('author_model='):
             author=r['note'].split(';',1)[0].split('=',1)[1]
             model='gpt-6-luna' if author!='gpt-6-luna' else 'gpt-5.4-mini'
@@ -110,17 +112,17 @@ def validate_candidate(path,store,primary,key,ranking,client=None,now=None):
             # Do not claim independent model lineage unless provable.
             author='legacy unknown'
         # Do not include AI author narrative or holdout/forward data.
-        data=dump({k:r[k] for k in ('strategy','feature','op','threshold','side','horizon','train')})
+        data=dump({k:r[k] for k in ('strategy','feature','op','threshold','side','horizon')+(() if early else ('train',))})
         if len(data)>settings.max_input_chars:return False
         inp,out=PRICES[model];fx=max(settings.fx_conversion_floor_usd_jpy,primary['bid'])
         reserve=max(RESERVE,math.ceil(((len(data.encode())+3000)*inp+700*out)/1e6*fx*settings.api_cost_safety_factor))
         with store.connect() as ledger:
             ledger.execute('BEGIN IMMEDIATE')
             if not available(ledger,'nextgen_review',now) or not permitted('nextgen_review',reserve,settings.monthly_api_budget_jpy,store._spend_by_kind(ledger,month)):
-                set_state(db,key,'review_status','purpose quota or budget exhausted');return False
+                set_state(db,key,status_key,'purpose quota or budget exhausted');return False
             ident=ledger.execute('INSERT INTO ledger(at,kind,reserve_jpy,status) VALUES(?,?,?,?)',(now,'nextgen_review',reserve,'reserved')).lastrowid
-        db.execute('INSERT INTO lab_reviews VALUES(?,?,?,?,?,?,?)',(*key,r['id'],now,model,'reserved','{}'))
-        set_state(db,key,'review_status','reserved')
+        db.execute(f'INSERT INTO {table} VALUES(?,?,?,?,?,?,?)',(*key,r['id'],now,model,'reserved','{}'))
+        set_state(db,key,status_key,'reserved')
     try:
         if client is None:
             from openai import OpenAI
@@ -137,13 +139,13 @@ def validate_candidate(path,store,primary,key,ranking,client=None,now=None):
             enabled=state(db,key,'ai_enabled',False)
             verdict=x['verdict'] if enabled and author!='legacy unknown' else 'insufficient'
             detail={k:v[:600] for k,v in x.items()};detail.update(cost_jpy=cost,author_model=author)
-            db.execute('UPDATE lab_reviews SET status=?,detail=? WHERE account=? AND server=? AND rule=?',(verdict,dump(detail),*key,r['id']))
-            lab.audit(db,key,now,'independent_ai',r['id'],'review',detail)
-            set_state(db,key,'review_status','independent review '+verdict)
+            db.execute(f'UPDATE {table} SET status=?,detail=? WHERE account=? AND server=? AND rule=?',(verdict,dump(detail),*key,r['id']))
+            lab.audit(db,key,now,'early_independent_ai' if early else 'independent_ai',r['id'],'review',detail)
+            set_state(db,key,status_key,'independent review '+verdict)
     except Exception as exc:
         with store.connect() as ledger:
             ledger.execute("UPDATE ledger SET actual_jpy=?,status='unknown' WHERE id=? AND status='reserved'",(reserve,ident))
         with connect(path) as db:
-            db.execute('UPDATE lab_reviews SET status=?,detail=? WHERE account=? AND server=? AND rule=?',('unknown',dump({'reason':type(exc).__name__}),*key,r['id']))
-            set_state(db,key,'review_status','review failed: '+type(exc).__name__)
+            db.execute(f'UPDATE {table} SET status=?,detail=? WHERE account=? AND server=? AND rule=?',('unknown',dump({'reason':type(exc).__name__}),*key,r['id']))
+            set_state(db,key,status_key,'review failed: '+type(exc).__name__)
     return True
