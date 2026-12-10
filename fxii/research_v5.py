@@ -7,7 +7,7 @@ from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
 
-FRAMES={'M5':300,'M15':900,'H1':3600,'H4':14400,'D1':86400}
+FRAMES={'M1':60,'M5':300,'M15':900,'H1':3600,'H4':14400,'D1':86400}
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS bars(source TEXT,symbol TEXT,frame TEXT,broker_time INTEGER,
@@ -50,7 +50,7 @@ def collect(root,engine,primary,now):
                 q=bridge.snapshot()
                 if q['account']!=primary['account'] or q['server']!=primary['server'] or q['symbol']!=symbol or not 0<=q['age_seconds']<=35 or not 0<=q['quote_age_seconds']<=120:continue
                 for frame in FRAMES:
-                    try:ingest_bars(db,q['server'],symbol,frame,bridge.bars(frame),now)
+                    try:ingest_bars(db,q['server'],symbol,frame,(bridge.bars('research_'+frame) or bridge.bars(frame)),now)
                     except (ValueError,OSError,KeyError,TypeError):
                         db.execute('INSERT OR REPLACE INTO feed_status VALUES(?,?,?,?,?)',(q['server'],symbol,frame,now,'invalid/unavailable'))
             except (ValueError,OSError,KeyError,TypeError):continue
@@ -130,15 +130,18 @@ def report(root,db,key):
                 quality.append(item)
             statuses=[dict(r) for r in a.execute('SELECT * FROM feed_status')]
             historical=historical_screen(a)
-    else:statuses=[]
-    return dict(execution_enabled=False,market_observations=count,archive_counts=archive_counts,bars=quality,feed_status=statuses,historical_screen=historical,**compare(db,key),
+            from .research_completion import report as completion_report
+            completion=completion_report(a,time.time())
+    else:statuses=[];completion={}
+    return dict(execution_enabled=False,market_observations=count,archive_counts=archive_counts,completion=completion,bars=quality,feed_status=statuses,historical_screen=historical,**compare(db,key),
                 timestamp_basis='raw broker timestamps; historical DST not inferred; never forward fills')
 
 def exit_comparison(src,key,now):
     """Same entry and continuous sampled executable quote path, not tick-exact execution."""
     cols={r[1] for r in src.execute('PRAGMA table_info(strategy_trades)')}
     if not {'deadline','sl','tp','entry','opened','side','symbol'}<=cols:return []
-    groups=defaultdict(list)
+    groups=defaultdict(list); paired=defaultdict(list)
+    from .research_completion import exit_variants
     for r in src.execute('SELECT * FROM strategy_trades WHERE account=? AND server=? AND closed IS NOT NULL AND opened>=? ORDER BY opened LIMIT 200',(*key,now-90*86400)):
         if r['side'] not in ('BUY','SELL') or not r['entry'] or r['entry']<=0:continue
         start=r['opened'];entry=r['entry'];sign=1 if r['side']=='BUY' else -1
@@ -146,13 +149,16 @@ def exit_comparison(src,key,now):
             end=start+hours*3600
             if now<end+120:continue
             quotes=src.execute('SELECT at,bid,ask FROM ai_quality_quotes WHERE account=? AND server=? AND symbol=? AND at BETWEEN ? AND ? ORDER BY at',(*key,r['symbol'],start,end+120)).fetchall()
-            last=start;path=[]
+            last=start;path=[];prices=[]
             for q in quotes:
                 if q['at']-last>180 or not 0<q['bid']<=q['ask']:break
-                last=q['at'];path.append(sign*((q['bid'] if sign>0 else q['ask'])-entry)/entry*10000)
+                last=q['at'];prices.append((last,q['bid'] if sign>0 else q['ask']));path.append(sign*((q['bid'] if sign>0 else q['ask'])-entry)/entry*10000)
                 if last>=end:
-                    groups[(r['symbol'],hours)].append((path[-1]-1,max(path),min(path)));break
-    return [dict(symbol=k[0],hours=k[1],**stats([x[0] for x in v]),mean_mfe_bp=sum(x[1] for x in v)/len(v),mean_mae_bp=sum(x[2] for x in v)/len(v),scope='fixed time, spread observed, 1bp friction, no swap; horizons have different coverage') for k,v in sorted(groups.items())]
+                    groups[(r['symbol'],hours)].append((path[-1]-1,max(path),min(path)))
+                    if hours==24 and r['sl'] and r['tp']:
+                        for name,val in exit_variants(prices,entry,r['side'],r['sl'],r['tp']).items():paired[(r['symbol'],name)].append(val)
+                    break
+    return [dict(symbol=k[0],hours=k[1],**stats([x[0] for x in v]),mean_mfe_bp=sum(x[1] for x in v)/len(v),mean_mae_bp=sum(x[2] for x in v)/len(v),scope='fixed time, spread observed, 1bp friction, no swap; horizons have different coverage') for k,v in sorted(groups.items())]+[dict(symbol=k[0],method=k[1],hours=24,**stats(v),scope='matched 24h sampled path, price only') for k,v in sorted(paired.items())]
 
 def historical_screen(db):
     """Predeclared H1 trend test, next bar open, never joins live trials."""
