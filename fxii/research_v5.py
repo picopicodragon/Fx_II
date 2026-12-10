@@ -50,7 +50,7 @@ def collect(root,engine,primary,now):
                 q=bridge.snapshot()
                 if q['account']!=primary['account'] or q['server']!=primary['server'] or q['symbol']!=symbol or not 0<=q['age_seconds']<=35 or not 0<=q['quote_age_seconds']<=120:continue
                 for frame in FRAMES:
-                    try:ingest_bars(db,q['server'],symbol,frame,(bridge.bars('research_'+frame) or bridge.bars(frame)),now)
+                    try:ingest_bars(db,q['server'],symbol,frame,(bridge.bars('research_'+frame) or (bridge.bars(frame) if frame != 'M1' else [])),now)
                     except (ValueError,OSError,KeyError,TypeError):
                         db.execute('INSERT OR REPLACE INTO feed_status VALUES(?,?,?,?,?)',(q['server'],symbol,frame,now,'invalid/unavailable'))
             except (ValueError,OSError,KeyError,TypeError):continue
