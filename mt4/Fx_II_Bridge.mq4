@@ -143,11 +143,11 @@ void WriteAdjustments()
    }
    FileClose(f);
 }
-void ExportOne(string suffix,int timeframe)
+void ExportOne(string suffix,int timeframe,int limit=150)
 {
    int f=FileOpen(ROOT+"bars_"+suffix+".csv",FILE_WRITE|FILE_CSV|FILE_COMMON|FILE_ANSI,'|');
    if(f==INVALID_HANDLE)return;
-   int n=MathMin(150,iBars(Symbol(),timeframe)-1);
+   int n=MathMin(limit,iBars(Symbol(),timeframe)-1);
    // Exclude shift=0: the current candle is not closed and must not enter an AI analysis.
    for(int shift=n;shift>=1;shift--)
    {
@@ -159,7 +159,12 @@ void ExportOne(string suffix,int timeframe)
    }
    FileClose(f);
 }
-void ExportBars(){ExportOne("M5",PERIOD_M5);ExportOne("M15",PERIOD_M15);ExportOne("H1",PERIOD_H1);ExportOne("H4",PERIOD_H4);ExportOne("D1",PERIOD_D1);ExportOne("W1",PERIOD_W1);ExportOne("MN1",PERIOD_MN1);}
+void ExportBars(){ExportOne("M5",PERIOD_M5);ExportOne("M15",PERIOD_M15);ExportOne("H1",PERIOD_H1);ExportOne("H4",PERIOD_H4);ExportOne("D1",PERIOD_D1);ExportOne("W1",PERIOD_W1);ExportOne("MN1",PERIOD_MN1);
+   static datetime lastResearch=0;
+   if(TimeLocal()-lastResearch>=900){
+      ExportOne("research_M1",PERIOD_M1,5000);ExportOne("research_M5",PERIOD_M5,5000);ExportOne("research_M15",PERIOD_M15,5000);ExportOne("research_H1",PERIOD_H1,5000);ExportOne("research_H4",PERIOD_H4,5000);ExportOne("research_D1",PERIOD_D1,5000);lastResearch=TimeLocal();
+   }
+}
 
 void Ack(long cmd,bool ok,string code,int ticket)
 {
