@@ -311,7 +311,8 @@ def report(path,source,key):
         factors,predictions=factor_report(db,key)
         from .interim_audit import report as audit_report
         from .research_continuity import archive,research_archive
-        return dict(early_reviews=[dict(r) for r in db.execute('SELECT rule,at,model,status,detail FROM lab_early_reviews WHERE account=? AND server=? ORDER BY at DESC',key)],account_archive=research_archive(db,path,key),strategy_archive=archive(src),interim_audit=audit_report(src,key,Path(path).parent),proposal_status=state(db,key,'proposal_status','waiting'),review_status=state(db,key,'review_status','waiting'),status=state(db,key,'status','waiting for observations'),updated=state(db,key,'updated'),ai_enabled=state(db,key,'ai_enabled',False),
+        from .research_v5 import report as v5_report, exit_comparison
+        return dict(v5=dict(v5_report(Path(path).parent,db,key),exit_comparison=exit_comparison(src,key,time.time())),early_reviews=[dict(r) for r in db.execute('SELECT rule,at,model,status,detail FROM lab_early_reviews WHERE account=? AND server=? ORDER BY at DESC',key)],account_archive=research_archive(db,path,key),strategy_archive=archive(src),interim_audit=audit_report(src,key,Path(path).parent),proposal_status=state(db,key,'proposal_status','waiting'),review_status=state(db,key,'review_status','waiting'),status=state(db,key,'status','waiting for observations'),updated=state(db,key,'updated'),ai_enabled=state(db,key,'ai_enabled',False),
                     ai_status=state(db,key,'ai_status','disabled'),execution_enabled=False,
                     samples=db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=?',key).fetchone()[0],
                     rules=rules,legacy=legacy(src,key),factors=factors,predictions=predictions,proposals=[dict(r) for r in db.execute('SELECT at,source,status,detail FROM proposals WHERE account=? AND server=? ORDER BY at DESC LIMIT 10',key)],
@@ -351,6 +352,14 @@ class Worker:
                     row=src.execute('SELECT at,data FROM strategy_cycles WHERE account=? AND server=?',key).fetchone()
                     due=row and 0<=now-row['at']<=180 and json.loads(row['data']).get('market')=='open' and db.execute('SELECT COUNT(*) FROM samples WHERE account=? AND server=? AND hour=?',(*key,int(now//3600))).fetchone()[0]<len(SYMBOLS)
                 inputs=models.prepare(self.path,self.engine,primary,key,now) if due else {}
+                if due:
+                    try:
+                        from .research_v5 import collect
+                        collect(Path(self.path).parent,self.engine,primary,now)
+                        from .economic_calendar import update_bea
+                        update_bea(self.engine.store,now)
+                    except (sqlite3.Error,OSError,ValueError,TypeError):
+                        self.engine.store.event('WARN','research_v5_archive','Market archive or calendar unavailable')
                 now=time.time()
                 if self.stop_event.is_set():break
                 if key_for(self.engine.bridge.snapshot())!=key:continue
@@ -361,6 +370,12 @@ class Worker:
                     for archived in db.execute("SELECT DISTINCT account,server FROM rules WHERE server=? AND account<>?",(key[1],key[0])).fetchall():
                         old_key=tuple(archived);mature(db,src,old_key,now);models.settle(db,src,old_key,now)
                     set_state(db,key,'status',capture(db,src,key,now,inputs,pm.snapshot(Path(self.path).parent,now)));set_state(db,key,'updated',now)
+                    if due:
+                        try:
+                            from .research_v5 import migrate_samples
+                            migrate_samples(Path(self.path).parent,db)
+                        except (sqlite3.Error,OSError,ValueError):
+                            self.engine.store.event('WARN','research_v5_archive','Market observation migration unavailable')
                     ranking=rules_report(db,key);evolve(db,key,now,ranking)
                     lab.daily_cycle(db,src,key,ranking,now,quote)
                     enabled=state(db,key,'ai_enabled',False)
