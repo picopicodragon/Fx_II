@@ -20,7 +20,13 @@ INTS = {'epoch','account','demo','digits','swap_type','trade_allowed','quote_epo
 
 
 def rows(p: Path):
-    data = p.read_text(encoding='utf-8-sig')
+    for delay in (.03,.06,.12,.24,None):
+        try:
+            data = p.read_text(encoding='utf-8-sig')
+            break
+        except PermissionError as exc:
+            if delay is None or getattr(exc,'winerror',None) not in (None,32,33):raise
+            time.sleep(delay)
     if len(data) > 2_000_000: raise ValueError('File too large')
     return list(csv.reader(io.StringIO(data), delimiter='|'))
 
