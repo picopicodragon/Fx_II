@@ -41,6 +41,10 @@ def observations(now):
                     if kind == 'CME':
                         base = median(x['volume'] for x in rows[1:]) if len(rows) == 21 else 0
                         r['volume_ratio'] = r['volume']/base if base else None
+                        r['volume_mean_5'] = sum(x['volume'] for x in rows[:5])/5 if len(rows)>=5 else None
+                        r['volume_mean_20'] = sum(x['volume'] for x in rows[:20])/20 if len(rows)>=20 else None
+                        previous=r['oi']-r['oi_change'] if r['oi_change'] is not None else None
+                        r['oi_change_pct']=100*r['oi_change']/previous if previous and previous>0 else None
                     result.setdefault(currency, {})[kind] = r
     except (sqlite3.Error, ValueError):
         return {}
