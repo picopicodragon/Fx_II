@@ -17,6 +17,12 @@ CREATE TABLE IF NOT EXISTS feed_status(source TEXT,symbol TEXT,frame TEXT,at REA
  PRIMARY KEY(source,symbol,frame));
 CREATE TABLE IF NOT EXISTS observations(source TEXT,symbol TEXT,hour INTEGER,at REAL,features TEXT,
  PRIMARY KEY(source,symbol,hour));
+CREATE TABLE IF NOT EXISTS quote_archive(source TEXT,symbol TEXT,at REAL,bid REAL,ask REAL,
+ PRIMARY KEY(source,symbol,at));
+CREATE TABLE IF NOT EXISTS forecast_archive(source TEXT,symbol TEXT,origin INTEGER,model TEXT,issued REAL,target INTEGER,base REAL,predicted REAL,lo REAL,hi REAL,
+ PRIMARY KEY(source,symbol,origin,model,issued));
+CREATE TABLE IF NOT EXISTS hypothesis_archive(source TEXT,id TEXT,created REAL,strategy TEXT,feature TEXT,op TEXT,threshold REAL,side TEXT,horizon INTEGER,
+ PRIMARY KEY(source,id));
 """
 def connect(root):
     db=sqlite3.connect(Path(root)/'market-research.sqlite3',timeout=5)
@@ -49,11 +55,20 @@ def collect(root,engine,primary,now):
                         db.execute('INSERT OR REPLACE INTO feed_status VALUES(?,?,?,?,?)',(q['server'],symbol,frame,now,'invalid/unavailable'))
             except (ValueError,OSError,KeyError,TypeError):continue
 
-def migrate_samples(root,db):
+def migrate_samples(root,db,src=None):
     """Preserve first point-in-time feature set; account-specific results remain separate."""
     with closing(connect(root)) as dest,dest:
         dest.executemany('INSERT OR IGNORE INTO observations VALUES(?,?,?,?,?)',
           (tuple(r) for r in db.execute("SELECT server,symbol,hour,at,features FROM samples WHERE server='RakutenSecurities-Demo' ORDER BY at,account")))
+        dest.executemany('INSERT OR IGNORE INTO forecast_archive VALUES(?,?,?,?,?,?,?,?,?,?)',
+          (tuple(r) for r in db.execute("SELECT server,symbol,origin,model,issued,target,base,predicted,lo,hi FROM model_forecasts WHERE server='RakutenSecurities-Demo' ORDER BY issued,account")))
+        # Exclude data-restricted hypotheses; no historical permission or outcomes copied.
+        dest.executemany('INSERT OR IGNORE INTO hypothesis_archive VALUES(?,?,?,?,?,?,?,?,?)',
+          (tuple(r) for r in db.execute("SELECT server,id,created,strategy,feature,op,threshold,side,horizon FROM rules WHERE server='RakutenSecurities-Demo' AND feature NOT LIKE 'pm_%' ORDER BY created,account")))
+        if src is not None:
+            dest.executemany('INSERT OR IGNORE INTO quote_archive VALUES(?,?,?,?,?)',
+              (tuple(r) for r in src.execute("SELECT server,symbol,at,bid,ask FROM ai_quality_quotes WHERE server='RakutenSecurities-Demo' AND bid>0 AND ask>=bid ORDER BY at,account")))
+
 
 def regime(f):
     adx=f.get('adx');trend=f.get('trend');atr=f.get('talib_atr_bp')
@@ -100,11 +115,12 @@ def compare(db,key):
 
 def report(root,db,key):
     p=Path(root)/'market-research.sqlite3'
-    quality=[];count=0;historical=[]
+    quality=[];count=0;historical=[];archive_counts={}
     if p.exists():
         with closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as a:
             a.row_factory=sqlite3.Row
             count=a.execute('SELECT COUNT(*) FROM observations').fetchone()[0]
+            archive_counts={table:a.execute('SELECT COUNT(*) FROM '+table).fetchone()[0] for table in ('quote_archive','forecast_archive','hypothesis_archive') if a.execute('SELECT 1 FROM sqlite_master WHERE name=?',(table,)).fetchone()}
             for r in a.execute('SELECT symbol,frame,COUNT(*) n,MIN(broker_time) earliest,MAX(broker_time) latest,MAX(received) received FROM bars GROUP BY symbol,frame'):
                 item=dict(r)
                 stamps=[v[0] for v in a.execute('SELECT broker_time FROM bars WHERE symbol=? AND frame=? ORDER BY broker_time',(r['symbol'],r['frame']))]
@@ -115,7 +131,7 @@ def report(root,db,key):
             statuses=[dict(r) for r in a.execute('SELECT * FROM feed_status')]
             historical=historical_screen(a)
     else:statuses=[]
-    return dict(execution_enabled=False,market_observations=count,bars=quality,feed_status=statuses,historical_screen=historical,**compare(db,key),
+    return dict(execution_enabled=False,market_observations=count,archive_counts=archive_counts,bars=quality,feed_status=statuses,historical_screen=historical,**compare(db,key),
                 timestamp_basis='raw broker timestamps; historical DST not inferred; never forward fills')
 
 def exit_comparison(src,key,now):
