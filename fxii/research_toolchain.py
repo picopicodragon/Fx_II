@@ -30,6 +30,7 @@ def run(source,output):
     with duckdb.connect(':memory:') as db:
         counts=db.execute("SELECT symbol,count(*) FROM read_parquet(?) GROUP BY symbol",[str(parquet)]).fetchall()
     result={'counts':counts,'execution_enabled':False,'symbols':{}}
+    factors=[]
     for symbol,frame in data.groupby('symbol'):
         frame=frame.sort_values('broker_time').reset_index(drop=True)
         if len(frame)<300:continue
@@ -63,10 +64,17 @@ def run(source,output):
         factor=frame.c.pct_change(5).iloc[cut+1:-1].to_numpy();future=frame.c.pct_change().shift(-1).iloc[cut+1:-1].to_numpy()
         idx=pd.MultiIndex.from_arrays([pd.to_datetime(frame.broker_time.iloc[cut+1:-1],unit='s',utc=True),[symbol]*len(factor)],names=['date','asset'])
         fd=pd.DataFrame({'factor':factor,'1D':future},index=idx).dropna()
-        ic=alphalens.performance.factor_information_coefficient(fd)['1D'].mean()
+        factors.append(fd)
+        ic=float('nan')
         sr=qs.stats.sharpe(pd.Series(ret[cut:],index=pd.to_datetime(frame.broker_time.iloc[cut+1:],unit='s',utc=True)),periods=1)
         def finite(v):return float(v) if math.isfinite(float(v)) else None
-        result['symbols'][symbol]={'cluster_holdout_counts':np.bincount(cluster.predict(z[cut:]),minlength=3).tolist(),'hmm_training_states':np.bincount(hmm.predict(z[:cut]),minlength=3).tolist(),'training_breaks':breaks,'window':n,'backtest_return_pct':finite(bt['Return [%]']),'factor_ic':finite(ic),'underlying_unannualized_sharpe':finite(sr),'scope':'descriptive; not promotion; factor IC single asset may be undefined'}
+        result['symbols'][symbol]={'cluster_holdout_counts':np.bincount(cluster.predict(z[cut:]),minlength=3).tolist(),'hmm_training_states':np.bincount(hmm.predict(z[:cut]),minlength=3).tolist(),'training_breaks':breaks,'window':n,'backtest_return_pct':finite(bt['Return [%]']),'factor_ic':None,'underlying_unannualized_sharpe':finite(sr),'scope':'descriptive; not promotion; factor IC single asset may be undefined'}
+    if factors:
+        fd=pd.concat(factors).sort_index()
+        fd=fd[fd.groupby(level='date')['factor'].transform('size')>=3]
+        if len(fd):
+            ic=alphalens.performance.factor_information_coefficient(fd)['1D'].dropna()
+            result['cross_sectional_ic']=float(ic.mean()) if len(ic) else None
     (output/'summary.json').write_text(json.dumps(result,allow_nan=False),encoding='utf-8')
     return result
 
