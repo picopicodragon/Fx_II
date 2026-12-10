@@ -74,4 +74,39 @@ def update(store,now=None):
 def upcoming(store,now=None):
     now=time.time() if now is None else now
     x=json.loads(store.get('economic_calendar_v1','{}'))
-    return dict(attempt=x.get('attempt'),success=x.get('success'),error=x.get('error'),http_status=x.get('http_status'),source=x.get('source'),local_error=x.get('local_error'),stale=now-x.get('success',0)>86400,events=[e for e in x.get('events',[]) if now<=e['at']<=now+7*86400][:20])
+    b=json.loads(store.get('economic_calendar_bea_v1','{}'))
+    events=[e for p in (x,b) if now-p.get('success',0)<=86400 for e in p.get('events',[]) if now<=e['at']<=now+7*86400]
+    events=sorted({(e['source'],e['title'],e['at']):e for e in events}.values(),key=lambda e:e['at'])
+    return dict(attempt=x.get('attempt'),success=x.get('success'),error=x.get('error'),http_status=x.get('http_status'),source=x.get('source'),local_error=x.get('local_error'),stale=now-x.get('success',0)>86400,events=events[:20],providers={'BLS':{k:x.get(k) for k in ('attempt','success','error','http_status')},'BEA':{k:b.get(k) for k in ('attempt','success','error','http_status')}})
+
+BEA_URL='https://apps.bea.gov/API/signup/release_dates.json'
+def bea_events(payload,now):
+    result={}
+    for title,body in payload.items():
+        if not isinstance(title,str) or not isinstance(body,dict):continue
+        for raw in body.get('release_dates',[]):
+            try:
+                d=datetime.fromisoformat(raw)
+                if d.tzinfo is None:continue
+                at=d.timestamp()
+            except (ValueError,TypeError):continue
+            if now-86400<=at<=now+90*86400:
+                result[(title,at)]=dict(at=at,title=title[:200],source='BEA',currencies=['USD','JPY','MXN','AUD'])
+    return sorted(result.values(),key=lambda x:x['at'])
+
+def update_bea(store,now):
+    """Independent provider status; never pretend BEA replaces missing BLS releases."""
+    old=json.loads(store.get('economic_calendar_bea_v1','{}'))
+    if now-old.get('attempt',0)<21600:return old
+    old['attempt']=now
+    try:
+        from .polymarket import NoRedirect
+        req=urllib.request.Request(BEA_URL,headers={'User-Agent':'Fx_II-Demo-Research/0.1'})
+        with urllib.request.build_opener(NoRedirect()).open(req,timeout=8) as response:raw=response.read(1000001)
+        if len(raw)>1000000:raise ValueError('Oversize BEA calendar')
+        events=bea_events(json.loads(raw),now)
+        if not events:raise ValueError('No current BEA releases')
+        old.update(success=now,events=events,error=None,http_status=None)
+    except Exception as exc:old.update(error=type(exc).__name__,http_status=getattr(exc,'code',None))
+    store.set('economic_calendar_bea_v1',json.dumps(old))
+    return old
