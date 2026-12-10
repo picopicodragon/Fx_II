@@ -50,7 +50,7 @@ def event_hook(db,level,kind,message):
             body=detail.warning(level,kind,message,row[0] if row else None)
         elif category=='復旧':body=detail.recovery(message)
         enqueue_mail(db,category,key,body)
-    elif kind in ('system','shutdown','multi_fundamental','multi_technical','settings','execution','demo_execution','feed_recovered'):
+    elif kind in ('system','shutdown','multi_fundamental','multi_technical','settings','execution','demo_execution','feed_recovered','research_account_changed'):
         enqueue_mail(db,'稼働・分析',kind+':'+line.safe_text(message),line.safe_text(message))
 
 def decision_hook(db,kind,signal,confidence,metadata):
