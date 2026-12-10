@@ -102,7 +102,7 @@ class Bridge:
         return out
 
     def bars(self, timeframe):
-        if timeframe not in CHART_FRAMES: raise ValueError('bad timeframe')
+        if timeframe not in (*CHART_FRAMES,'M1',*('research_'+x for x in ('M1','M5','M15','H1','H4','D1'))): raise ValueError('bad timeframe')
         path = self.path / f'bars_{timeframe}.csv'
         if not path.exists(): return []
         out=[]
