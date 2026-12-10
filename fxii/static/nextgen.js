@@ -9,6 +9,7 @@ function ngRows(id,rows){
 function ngRender(){
  if(!ngData)return;
  const d=ngData, filter=el('ngFilter').value;
+ if(el('ngV5Quality'))ngRows('ngV5Quality',(d.v5?.completion?.quality||[]).map(r=>[r.symbol,r.frame,r.status,ngFmt(r.age_seconds)]));
  if(el('ngV5'))el('ngV5').textContent=JSON.stringify(d.v5||{},null,2);
  if(el('ngArchive'))el('ngArchive').textContent=JSON.stringify({accounts:d.account_archive||[],strategies:d.strategy_archive||[]},null,2);
  if(el('ngInterimAudit'))el('ngInterimAudit').textContent=JSON.stringify(d.interim_audit||{},null,2);
