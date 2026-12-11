@@ -161,3 +161,7 @@ Windows deployment 0602ca0: 501 Python tests passed, UI tests passed, EA compile
 
 ## 2026-12-11 第13日追加改修
 詳細と制約は [day13-extension.md](day13-extension.md) を参照。研究専用・発注不可。全履歴再現・外部データ供給・実機ETWは未証明。
+
+
+## 2026-12-11 第13日残存研究改修
+詳細は [day13-completion.md](day13-completion.md)。H4変化率、重み探索、保存計画再評価。研究専用、実データ供給・ETW集計確認未完。
