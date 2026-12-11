@@ -25,3 +25,9 @@ def test_candidate_replay():
     r=candidate_replay(db,(1,'demo'),5000)[0]
     assert r['eligible']['mean_bp']==0 and r['before_participation']['mean_bp']>0
     assert r['blocked_reasons']=={'Participation filter':1}
+
+def test_matched_price_return():
+    r=dict(symbol='USDJPY',origin=0,target=3600,status='closed',actual=101,base=100,predicted=100,lo=99,hi=102,momentum=0)
+    rows=forecast_comparison([dict(r,model='TimesFM'),dict(r,model='TimesFM / return',predicted=101)])
+    p=next(x for x in rows if x.get('comparison'))
+    assert p['price_mae']==100 and p['return_mae']==0
