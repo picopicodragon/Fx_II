@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import math
 JST=timezone(timedelta(hours=9))
 WEIGHTS={'technical':.50,'fundamental':.25,'nextgen_proposal':.10,'nextgen_review':.10,'quality_review':.05}
-LIMITS={'technical':(160,3500),'fundamental':(32,700),'nextgen_proposal':(3,60),'nextgen_review':(5,100),'quality_review':(2,30)}
+LIMITS={'technical':(160,3500),'fundamental':(32,700),'nextgen_proposal':(12,300),'nextgen_review':(10,250),'quality_review':(4,60)}
 
 def allocation(budget,spent):
     caps={k:budget*v for k,v in WEIGHTS.items()}
