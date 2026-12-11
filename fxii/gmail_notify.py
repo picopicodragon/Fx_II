@@ -47,10 +47,11 @@ def status(store):
     with store.connect() as db:
         schema(db);d,m,t=counts(db,day);r=db.execute('SELECT status,detail,at FROM gmail_log ORDER BY id DESC LIMIT 1').fetchone()
         waiting=backoff(db,time.time())
-        queue={}
+        queue={}; queue_audit=[]
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='primary_mail_outbox'").fetchone():
             queue={row[0]:row[1] for row in db.execute('SELECT status,COUNT(*) FROM primary_mail_outbox GROUP BY status')}
-    return dict(configured=config() is not None,daily=d,monthly=m,last=(r[0]+' '+r[1]) if r else None,last_at=r[2] if r else None,local_count_limit=None,digest_minutes=DIGEST_SECONDS//60,backoff_seconds=waiting,queue=queue)
+            queue_audit=[dict(status=x[0],category=x[1],count=x[2],oldest_age_seconds=max(0,time.time()-x[3])) for x in db.execute("SELECT status,category,COUNT(*),MIN(created) FROM primary_mail_outbox WHERE status IN ('pending','unknown','failed') GROUP BY status,category")]
+    return dict(queue_audit=queue_audit,configured=config() is not None,daily=d,monthly=m,last=(r[0]+' '+r[1]) if r else None,last_at=r[2] if r else None,local_count_limit=None,digest_minutes=DIGEST_SECONDS//60,backoff_seconds=waiting,queue=queue)
 
 def deliver(store,kind,rows,reason,transport=send,now=None):
     cfg=config()
