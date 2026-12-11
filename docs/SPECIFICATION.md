@@ -182,3 +182,7 @@ DSR、固定6区間・学習限定walk-forward、別モデル反証、全試行�
 
 ### 2026-12-10 v0.5.0 deployment regression correction
 Windows candidate 4eebea1b: targeted 217 passed; full regression 498 passed / 1 failed (`test_month_not_minute`). Deployment stopped before production merge. Preserve public chart frame contract: `M1` rejected, `MN1` monthly unchanged; only `research_M1` accepted for minute research. Missing research M1 is empty, never substituted by another frame. New regression covers rejection, monthly separation, missing and received research feed. Local focused unittest 8/8 passed; full Windows regression and EA installation remain required. No order permission changes.
+
+
+### 2026-12-11: v0.5.1 feed resilience and network observation
+Research EA exports one due frame per minute, retries unavailable history after 120 seconds, stages complete closed-bar CSV and replaces only on successful FileMove. Normal chart exports unchanged. Research feed status transitions retained for 30 days and exposed in research report; counts and last ingest displayed. Host aggregate RX/TX rates from OS counter deltas (not process attribution); reset or missing intervals shown unknown. Polymarket slow request (>=3s) defers backfill, extends next cycle to 900s; normal 300s, at most two backfills per cycle, no new requests. No change to order permissions. Windows compile, reload and full regression required.
