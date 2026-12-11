@@ -165,7 +165,7 @@ def collect(root,fetch=get_json,clock=time.time):
             if isinstance(tags,list):
                 for tag in tags:
                     label=str(tag.get('label','')) if isinstance(tag,dict) else ''
-                    if not re.search(r'econom|finance|fed|inflation|interest rate|japan|australia|mexico|central bank',label,re.I):continue
+                    if not re.search(r'econom|finance|fed|fomc|inflation|interest rate|monetary policy|japan|boj|australia|rba|mexico|banxico|central bank',label,re.I):continue
                     ident=str(tag.get('id',''))
                     if not ident.isdigit():continue
                     targeted.append(ident)
@@ -183,6 +183,7 @@ def collect(root,fetch=get_json,clock=time.time):
                 selected.extend(sorted((m for m in markets if m['currency']==currency and m['category']=='policy'),key=lambda m:(m['expiry'],-m['volume']))[:4])
                 selected.extend(sorted((m for m in markets if m['currency']==currency and m['category']!='policy'),key=lambda m:-m['volume'])[:2])
             state('targeted_tags',len(targeted));state('targeted_markets',len(extra))
+            state('selected_policy_coverage',json.dumps({c:sum(m['currency']==c and m['category']=='policy' for m in selected) for c in BANKS}))
             observations=[]; metadata=[]; oi=[]; history=[]; backfills=[]
             for m in {m['token']:m for m in selected}.values():
                 if not enabled(root):return 'permission disabled'
@@ -236,6 +237,8 @@ def snapshot(root,now):
             db.row_factory=sqlite3.Row
             st=dict(db.execute('SELECT name,value FROM pm_state'))
             result.update(status=st.get('status','waiting'),last_success=number(st.get('success')),market_coverage=json.loads(st.get('coverage','{}')),targeted_tags=number(st.get('targeted_tags')),targeted_markets=number(st.get('targeted_markets')))
+            result['selected_policy_coverage']=json.loads(st.get('selected_policy_coverage','{}'))
+            result['oi_status']={'received_rows':db.execute('SELECT COUNT(*) FROM pm_oi').fetchone()[0],'last_error':st.get('/oi_error'),'coverage_unknown':True}
             rows=db.execute('SELECT * FROM pm_observation WHERE at BETWEEN ? AND ? AND source_at BETWEEN ? AND ? AND expiry>? ORDER BY at DESC',(now-MAX_AGE,now,now-MAX_AGE,now,now)).fetchall()
             latest={}
             for r in rows:latest.setdefault(r['token'],dict(r))
@@ -333,3 +336,4 @@ def ai_payload(pm,root):
     return {s:dict(direction='up' if p['score']>2 else 'down' if p['score']<-2 else 'neutral',
                    risk='high' if p['risk']>=10 else 'normal',coverage=p['coverage'])
             for s,p in pm.get('pairs',{}).items() if p.get('score') is not None}
+
