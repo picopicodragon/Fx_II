@@ -118,9 +118,10 @@ def cloud(c,bars,job_id):
         symbols.extend([s]*len(close));indices.extend(range(1,len(close)+1));prices.extend(close)
         # Alternate target in the same reserved job, no additional API call.
         from .day13_extended import return_series
-        changes=return_series(seq[-(CONTEXT+1):])
-        if len(changes)==CONTEXT:
-            symbols.extend([s+'__return']*CONTEXT);indices.extend(range(1,CONTEXT+1));prices.extend(changes)
+        for lag,suffix in ((1,'__return'),(4,'__return4')):
+            changes=return_series(seq[-(CONTEXT+lag):],lag)
+            if len(changes)==CONTEXT:
+                symbols.extend([s+suffix]*CONTEXT);indices.extend(range(1,CONTEXT+1));prices.extend(changes)
     if c['model'] not in MODELS:raise ValueError('Invalid model')
     sql=SQL.replace('@model',"'"+c['model']+"'")
     config=bigquery.QueryJobConfig(use_query_cache=False,maximum_bytes_billed=MAX_BYTES,job_timeout_ms=45000,
@@ -173,18 +174,19 @@ def prepare(path,engine,primary,key,now):
                     rows,billed=cloud(c,eligible,job)
                     parsed=[(h,s,v) for h in (1,4) for s,v in parse(rows,eligible,h).items()];issued=time.time()
                     # Convert one-step change forecast and interval to price units for common settlement.
-                    return_rows=[]
-                    for raw in rows:
-                        sym=raw.get('symbol','')
-                        if not sym.endswith('__return') or sym[:-8] not in eligible:continue
-                        name=sym[:-8];base=eligible[name][1][-1]['c']
-                        try:
-                            converted=dict(raw,symbol=name)
-                            for field in ('forecast_value','prediction_interval_lower_bound','prediction_interval_upper_bound'):
-                                converted[field]=base*(1+float(raw[field])/10000)
-                            return_rows.append(converted)
-                        except (ValueError,TypeError,KeyError):continue
-                    parsed.extend((0,ss,v) for ss,v in parse(return_rows,eligible,1).items())
+                    for suffix,h,code in (('__return',1,-1),('__return4',4,-4)):
+                        return_rows=[]
+                        for raw in rows:
+                            sym=raw.get('symbol','')
+                            if not sym.endswith(suffix) or sym[:-len(suffix)] not in eligible:continue
+                            name=sym[:-len(suffix)];base=eligible[name][1][-1]['c']
+                            try:
+                                converted=dict(raw,symbol=name)
+                                for field in ('forecast_value','prediction_interval_lower_bound','prediction_interval_upper_bound'):
+                                    converted[field]=base*(1+float(raw[field])/10000)
+                                return_rows.append(converted)
+                            except (ValueError,TypeError,KeyError):continue
+                        parsed.extend((code,ss,v) for ss,v in parse(return_rows,eligible,h).items())
                     current=cfg(path)
                     with connect(path) as db:
                         accepted=0
@@ -193,7 +195,7 @@ def prepare(path,engine,primary,key,now):
                             if not 0<=issued-origin<=MAX_AGE or current!=c:continue
                             base=seq[-1]['c'];momentum=(base/seq[-2]['c']-1)*10000
                             accepted+=db.execute("INSERT OR IGNORE INTO model_forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'pending',NULL)",
-                                (*key,s,origin,c['model']+' / return' if h==0 else c['model'] if h==1 else c['model']+' / 4h',issued,origin+max(1,h)*3600,base,pred,lo,hi,momentum*max(1,h))).rowcount
+                                (*key,s,origin,c['model']+' / return'+(' / 4h' if h==-4 else '') if h<0 else c['model'] if h==1 else c['model']+' / 4h',issued,origin+abs(h)*3600,base,pred,lo,hi,momentum*abs(h))).rowcount
                         status='received' if accepted else 'no valid forecast'
                         db.execute('UPDATE model_cloud_jobs SET status=?,bytes_billed=? WHERE id=?',(status,billed,job))
                 except Exception as exc:
