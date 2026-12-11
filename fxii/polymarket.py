@@ -256,6 +256,7 @@ def snapshot(root,now):
                 if r['currency'] in scores and r['direction'] and r['change_1h'] is not None:scores[r['currency']].append(r['direction']*r['change_1h'])
             result['history_points']=db.execute('SELECT count(*) FROM pm_history').fetchone()[0]
             result['backfilled_markets']=db.execute("SELECT count(*) FROM pm_backfill WHERE status='received'").fetchone()[0]
+            result['oi_status'].update(current_markets=len(latest),current_received=sum(r['oi'] is not None for r in latest.values()),coverage_unknown=False)
             result['markets']=list(latest.values())
             for sym in SYMBOLS:
                 a,b=scores[sym[:3]],scores[sym[3:]]
@@ -284,15 +285,15 @@ def retrospective(db,key,root):
     if not enabled(root) or not path.exists():return []
     with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as h:
         try:
-            metas=h.execute("SELECT token,currency,direction,expiry FROM pm_meta WHERE category='policy'").fetchall()
+            metas=h.execute("SELECT token,currency,direction,expiry,first_seen FROM pm_meta WHERE category='policy'").fetchall()
             rows=db.execute("""SELECT r.strategy,t.symbol,t.side,t.at,t.net_bp,t.stress_bp
               FROM trials t JOIN rules r ON r.account=t.account AND r.server=t.server AND r.id=t.rule
               WHERE t.account=? AND t.server=? AND r.feature='baseline' AND t.status='closed' ORDER BY t.at""",key).fetchall()
             groups={}
             for r in rows:
                 scores={r['symbol'][:3]:[],r['symbol'][3:]:[]}
-                for token,currency,direction,expiry in metas:
-                    if currency not in scores or expiry<=r['at']:continue
+                for token,currency,direction,expiry,first_seen in metas:
+                    if currency not in scores or expiry<=r['at'] or first_seen>r['at']:continue
                     values=[]
                     for target in (r['at']-3600,r['at']):
                         v=h.execute("SELECT prob FROM pm_history WHERE token=? AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 1",(token,target-3600,target)).fetchone()
