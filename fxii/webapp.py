@@ -443,7 +443,15 @@ def resource_history():
     from .day13_monitor import traffic
     with engine.store.connect() as db:
         history=[json.loads(r[0]) for r in db.execute('SELECT data FROM resource_samples WHERE at>=? ORDER BY at',(time.time()-32*86400,))]
-    return {'samples':rows,'traffic':traffic(history,time.time())}
+    from .config import home
+    etw={'status':'not measured'}
+    try:
+        path=home()/'network-etw-summary.json'
+        if path.stat().st_size<=1000000:
+            report=json.loads(path.read_text(encoding='utf-8-sig'))
+            etw={k:report.get(k) for k in ('status','scope','start','end','events','unmapped','groups')}
+    except (OSError,ValueError,TypeError):pass
+    return {'samples':rows,'traffic':traffic(history,time.time()),'etw':etw}
 
 
 @app.get('/api/research',dependencies=[Depends(auth)])
