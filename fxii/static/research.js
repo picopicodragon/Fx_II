@@ -48,7 +48,7 @@ function checkPositionOverviewAge(){
 
 
 let hover=null,priceGeometry=null,pricePlotArgs=null,timelinePoints=[];
-const GRAPH_IDS=['tickchart','macdchart','rsichart','atrchart','adxchart','equitychart','totalpnlchart','totalrealizedchart','totallotchart','budgetchart','pnlchart','realizedchart','lotchart','resourceChart'];
+const GRAPH_IDS=['tickchart','macdchart','rsichart','atrchart','adxchart','equitychart','totalpnlchart','totalrealizedchart','totallotchart','budgetchart','pnlchart','realizedchart','lotchart','resourceChart','networkChart'];
 const graphGeometry=new Map(),graphHover=new Map();
 let timelineGeometry=null,timelineImage=null;
 // A vertical cursor is shared by time, not by the canvas pixel coordinate.
@@ -94,6 +94,7 @@ function graphFormat(id,v,symbol){
  if(!Number.isFinite(v))return '未取得';
  if(id==='tickchart')return v.toLocaleString('ja-JP')+'回';
  if(id==='resourceChart')return v.toFixed(1)+'%';
+ if(id==='networkChart')return v.toFixed(1)+' kbps';
  if(id==='lotchart'||id==='totallotchart')return v.toFixed(2)+' Lot';
  if(['equitychart','totalpnlchart','totalrealizedchart','pnlchart','realizedchart','budgetchart'].includes(id))return v.toLocaleString('ja-JP',{minimumFractionDigits:2,maximumFractionDigits:2})+'円';
  if(['macdchart','atrchart'].includes(id))return v.toFixed(symbol==='AUDUSD'?5:3);
@@ -129,7 +130,7 @@ function tooltipPosition(x,y,w,h,tw,th){
  return {left:Math.max(margin,Math.min(w-tw-margin,x+gap+tw>w-margin?x-gap-tw:x+gap)),
  top:Math.max(margin,Math.min(h-th-margin,y+gap+th>h-margin?y-gap-th:y+gap))};
 }
-function hideChartTooltip(id){el(id).hidden=true}
+function hideChartTooltip(id){const tip=el(id);if(tip)tip.hidden=true}
 function showChartTooltip(id,c,point,message){
  const tip=el(id),r=c.getBoundingClientRect(),p=c.parentElement.getBoundingClientRect();
  if(!r.width||!r.height){tip.hidden=true;return}
@@ -313,7 +314,7 @@ function drawResearch(){if(!researchData||researchData.symbol!==el('pairSelect')
  el('decisionHistory').innerHTML=d.decisions.filter(x=>JSON.stringify(x).toLowerCase().includes(q)).map(x=>{let m={};try{m=JSON.parse(x.metadata)}catch{}const u=m.usage||{};return '<details data-id="'+Number(x.id)+'" '+(oldOpen.has(String(x.id))?'open':'')+'><summary>'+esc(fullJst(x.at)+' '+(x.kind.startsWith('technical')?'テクニカル':'ファンダメンタル')+' '+esc(m.symbol||'USDJPY')+' '+(names[x.signal]||x.signal)+' ('+x.signal+') '+Math.round(x.confidence*100)+'%')+'</summary><h3>判断理由</h3><p>'+esc(x.explanation)+'</p><h3>判断のきっかけ</h3>'+events(m.evidence?.triggers||[])+'<p>API推定費用：'+esc(u.estimated_jpy==null?'記録なし':'¥'+num(u.estimated_jpy))+'</p><p>リスク要因：'+esc((m.risk_flags||[]).join(' / ')||'記録なし')+'</p><details><summary>元の分析データ</summary><pre>'+esc(JSON.stringify(m,null,2))+'</pre></details></details>'}).join('');
 }
 let researchRequest=0;
-async function refreshResearch(){if(!token)return;const seq=++researchRequest;try{const d=await api('research?days='+encodeURIComponent(el('assetRange').value)+'&symbol='+encodeURIComponent(el('pairSelect').value));if(seq!==researchRequest||d.symbol!==el('pairSelect').value)return;researchData=d;drawResearch()}catch(e){if(seq===researchRequest){el('indicatorMap').textContent='データ取得エラー: '+e.message;clearDecisionTimeline('判断履歴取得失敗');clearAllGraphHover();pricePlotArgs=null;for(const id of ['pricechart',...GRAPH_IDS.filter(x=>x!=='resourceChart')])plot(id,[]);el('totalPnlStatus').textContent='取得失敗';el('totalRealizedStatus').textContent='取得失敗'}}}
+async function refreshResearch(){if(!token)return;const seq=++researchRequest;try{const d=await api('research?days='+encodeURIComponent(el('assetRange').value)+'&symbol='+encodeURIComponent(el('pairSelect').value));if(seq!==researchRequest||d.symbol!==el('pairSelect').value)return;researchData=d;drawResearch()}catch(e){if(seq===researchRequest){el('indicatorMap').textContent='データ取得エラー: '+e.message;clearDecisionTimeline('判断履歴取得失敗');clearAllGraphHover();pricePlotArgs=null;for(const id of ['pricechart',...GRAPH_IDS.filter(x=>!['resourceChart','networkChart'].includes(x))])plot(id,[]);el('totalPnlStatus').textContent='取得失敗';el('totalRealizedStatus').textContent='取得失敗'}}}
 el('frame').onchange=()=>{clearAllGraphHover();drawResearch()};el('decisionFilter').oninput=drawResearch;
 
 for(const id of ['showEma','showBB','showLevels','showMACD','showRSI','showATR','showADX','chartCount'])el(id).onchange=()=>{clearAllGraphHover();drawResearch()};
