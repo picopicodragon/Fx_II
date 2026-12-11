@@ -116,6 +116,17 @@ class TestModels(unittest.TestCase):
             x=m.summary(db,self.key,self.path)['metrics'][0]
             self.assertEqual(x['n'],1);self.assertAlmostEqual(x['mae'],0,places=8)
             self.assertGreater(x['zero_mae'],0);self.assertEqual(x['coverage'],1)
+    def test_h4_return_target(self):
+        m.configure(self.path,'US',m.MODELS[0],True)
+        row=dict(symbol='USDJPY__return4',forecast_timestamp=datetime.fromtimestamp(132*3600,timezone.utc),
+                 forecast_value=20,prediction_interval_lower_bound=-10,prediction_interval_upper_bound=40,ai_forecast_status='')
+        with patch.object(m,'closed_bars',return_value=self.bars),patch.object(m,'technical',return_value={}),patch.object(m,'cloud',return_value=([row],0)),patch.object(m.time,'time',return_value=self.now):
+            m.prepare(self.path,None,None,self.key,self.now)
+        with r.connect(self.path) as db:
+            x=db.execute('SELECT * FROM model_forecasts').fetchone()
+            self.assertEqual(x['model'],m.MODELS[0]+' / return / 4h')
+            self.assertEqual(x['target']-x['origin'],14400)
+            self.assertAlmostEqual(x['predicted']/x['base'],1.002)
     def test_seed_and_missing(self):
         with r.connect(self.path) as db:
             r.seed(db,self.key,self.now);r.seed_models(db,self.key,self.now);r.seed_models(db,self.key,self.now)
@@ -133,3 +144,4 @@ class TestModels(unittest.TestCase):
         self.assertEqual(len(result),7)
         self.assertTrue(all(v is not None for v in result.values()))
         self.assertAlmostEqual(result['talib_rsi'],100)
+
