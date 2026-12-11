@@ -56,8 +56,8 @@ def quality(db,now):
 def report(db,now):
     rows=common_outcomes(db,now)
     from .day13_research import compare
-    from .day13_extended import risk_comparison
-    return dict(execution_enabled=False,matched_observations=len(rows),ablation=compare(rows),risk_comparison=risk_comparison(rows),comparisons=evaluate(rows),quality=quality(db,now),scope='independent archive; sampled quotes; exploratory; no promotion')
+    from .day13_extended import risk_comparison, optimize_weights
+    return dict(execution_enabled=False,matched_observations=len(rows),ablation=compare(rows),risk_comparison=risk_comparison(rows),weight_optimization=optimize_weights(rows),comparisons=evaluate(rows),quality=quality(db,now),scope='independent archive; sampled quotes; exploratory; no promotion')
 
 def exit_variants(path,entry,side,sl,tp):
     """Common sampled path; fixed SL/TP, break-even and trailing use only prior/current prices."""
