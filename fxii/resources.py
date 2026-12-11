@@ -1,5 +1,6 @@
 """Local resource observation; missing sensors are unknown, never zero."""
 import time,threading,shutil
+from .network_health import sample_network
 from .windows_sensors import storage
 from .config import home
 class ResourceWorker:
@@ -14,7 +15,7 @@ class ResourceWorker:
         try:import psutil
         except ImportError:return
         psutil.cpu_percent();proc=psutil.Process();proc.cpu_percent()
-        sensors={};last_probe=0
+        sensors={};last_probe=0;previous_net=None
         while not self.stop_event.wait(60):
             try:
                 mem=psutil.virtual_memory();disk=shutil.disk_usage(home());net=psutil.net_io_counters()
@@ -22,6 +23,8 @@ class ResourceWorker:
                 if time.monotonic()-last_probe>=300 or not sensors:
                     sensors=storage();last_probe=time.monotonic()
                 x.update(sensors)
+                previous_net,network=sample_network(previous_net,time.monotonic(),net.bytes_sent,net.bytes_recv)
+                x.update(network)
                 x['processes']={}
                 for p in psutil.process_iter(['name','memory_info']):
                     name=(p.info['name'] or '').lower()
