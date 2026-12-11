@@ -10,6 +10,7 @@ from pathlib import Path
 FRAMES={'M1':60,'M5':300,'M15':900,'H1':3600,'H4':14400,'D1':86400}
 SYMBOLS=('USDJPY','MXNJPY','AUDJPY','AUDUSD')
 SCHEMA="""
+CREATE TABLE IF NOT EXISTS clock_evidence(source TEXT,symbol TEXT,at REAL,offset INTEGER,status TEXT,PRIMARY KEY(source,symbol,at));
 CREATE TABLE IF NOT EXISTS bars(source TEXT,symbol TEXT,frame TEXT,broker_time INTEGER,
  o REAL,h REAL,l REAL,c REAL,v INTEGER,received REAL,origin TEXT,
  PRIMARY KEY(source,symbol,frame,broker_time));
@@ -57,6 +58,9 @@ def collect(root,engine,primary,now):
             try:
                 q=bridge.snapshot()
                 if q['account']!=primary['account'] or q['server']!=primary['server'] or q['symbol']!=symbol or not 0<=q['age_seconds']<=35 or not 0<=q['quote_age_seconds']<=120:continue
+                from .day13_extended import clock_evidence
+                offset=bridge.clock_offset(primary['account']) if hasattr(bridge,'clock_offset') else None
+                db.execute('INSERT OR IGNORE INTO clock_evidence VALUES(?,?,?,?,?)',(q['server'],symbol,now,offset,clock_evidence(q.get('epoch',0),now,offset)))
                 for frame in FRAMES:
                     try:
                         path=bridge.path/('bars_research_'+frame+'.csv')
@@ -143,11 +147,12 @@ def report(root,db,key):
                 quality.append(item)
             statuses=[dict(r) for r in a.execute('SELECT * FROM feed_status')]
             if a.execute("SELECT 1 FROM sqlite_master WHERE name='feed_events'").fetchone():feed_events=[dict(r) for r in a.execute('SELECT * FROM feed_events ORDER BY at DESC LIMIT 100')]
+            clocks=[dict(r) for r in a.execute("SELECT * FROM clock_evidence ORDER BY at DESC LIMIT 100")] if a.execute("SELECT 1 FROM sqlite_master WHERE name='clock_evidence'").fetchone() else []
             historical=historical_screen(a)
             from .research_completion import report as completion_report
             completion=completion_report(a,time.time())
-    else:statuses=[];completion={}
-    return dict(execution_enabled=False,market_observations=count,archive_counts=archive_counts,completion=completion,bars=quality,feed_status=statuses,feed_events=feed_events,historical_screen=historical,**compare(db,key),
+    else:statuses=[];completion={};clocks=[]
+    return dict(execution_enabled=False,market_observations=count,archive_counts=archive_counts,completion=completion,bars=quality,feed_status=statuses,feed_events=feed_events,clock_evidence=clocks,historical_screen=historical,**compare(db,key),
                 timestamp_basis='raw broker timestamps; historical DST not inferred; never forward fills')
 
 def exit_comparison(src,key,now):
@@ -190,3 +195,4 @@ def historical_screen(db):
         cut=int(len(values)*.7)
         results.append(dict(symbol=symbol,training=stats([v for _,v in values[:cut]]),holdout=stats([v for _,v in values[cut:]]),assumed_cost_bp=3,scope='exploratory H1 SMA20; time ordered 70/30 split; raw broker time; no swap'))
     return results
+
