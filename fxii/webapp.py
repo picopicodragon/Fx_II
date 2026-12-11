@@ -107,7 +107,21 @@ async def stream(request:Request):
 
 
 @app.get('/api/status',dependencies=[Depends(auth)])
-def status():return engine.status()
+def status():
+    out=engine.status()
+    out['deployment_revision']=deployment_revision()
+    return out
+
+from functools import lru_cache
+@lru_cache(maxsize=1)
+def deployment_revision():
+    import subprocess
+    try:
+        result=subprocess.run(['git','rev-parse','HEAD'],cwd=Path(__file__).resolve().parent.parent,
+            capture_output=True,text=True,timeout=3,check=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        sha=result.stdout.strip()
+        return sha if len(sha)==40 and all(c in '0123456789abcdef' for c in sha) else None
+    except (OSError,subprocess.SubprocessError):return None
 
 
 @app.get('/api/gmail',dependencies=[Depends(auth)])
@@ -426,7 +440,10 @@ def resource_history():
     with engine.store.connect() as db:
         db.execute('CREATE TABLE IF NOT EXISTS resource_samples(at REAL PRIMARY KEY,data TEXT NOT NULL)')
         rows=[json.loads(r[0]) for r in db.execute('SELECT data FROM resource_samples WHERE at>=? ORDER BY at',(time.time()-86400,))]
-    return {'samples':rows}
+    from .day13_monitor import traffic
+    with engine.store.connect() as db:
+        history=[json.loads(r[0]) for r in db.execute('SELECT data FROM resource_samples WHERE at>=? ORDER BY at',(time.time()-32*86400,))]
+    return {'samples':rows,'traffic':traffic(history,time.time())}
 
 
 @app.get('/api/research',dependencies=[Depends(auth)])
