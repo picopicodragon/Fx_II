@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS bars(source TEXT,symbol TEXT,frame TEXT,broker_time I
  PRIMARY KEY(source,symbol,frame,broker_time));
 CREATE TABLE IF NOT EXISTS feed_status(source TEXT,symbol TEXT,frame TEXT,at REAL,status TEXT,
  PRIMARY KEY(source,symbol,frame));
+CREATE TABLE IF NOT EXISTS feed_events(source TEXT,symbol TEXT,frame TEXT,at REAL,status TEXT,previous TEXT);
 CREATE TABLE IF NOT EXISTS observations(source TEXT,symbol TEXT,hour INTEGER,at REAL,features TEXT,
  PRIMARY KEY(source,symbol,hour));
 CREATE TABLE IF NOT EXISTS quote_archive(source TEXT,symbol TEXT,at REAL,bid REAL,ask REAL,
@@ -30,6 +31,13 @@ def connect(root):
     db.executescript(SCHEMA)
     return db
 
+def record_feed(db,source,symbol,frame,now,status):
+    prev=db.execute('SELECT status FROM feed_status WHERE source=? AND symbol=? AND frame=?',(source,symbol,frame)).fetchone()
+    if not prev or prev[0]!=status:
+        db.execute('INSERT INTO feed_events VALUES(?,?,?,?,?,?)',(source,symbol,frame,now,status,prev[0] if prev else None))
+    db.execute('INSERT OR REPLACE INTO feed_status VALUES(?,?,?,?,?)',(source,symbol,frame,now,status))
+    db.execute('DELETE FROM feed_events WHERE at<?',(now-30*86400,))
+
 def ingest_bars(db,source,symbol,frame,rows,now):
     if source!='RakutenSecurities-Demo' or symbol not in SYMBOLS or frame not in FRAMES:
         raise ValueError('Unsupported source')
@@ -40,7 +48,7 @@ def ingest_bars(db,source,symbol,frame,rows,now):
             raise ValueError('Invalid bar')
         valid.append((source,symbol,frame,int(t),o,h,l,c,int(v),now,'BACKFILL'))
     db.executemany('INSERT OR IGNORE INTO bars VALUES(?,?,?,?,?,?,?,?,?,?,?)',valid)
-    db.execute('INSERT OR REPLACE INTO feed_status VALUES(?,?,?,?,?)',(source,symbol,frame,now,'received' if valid else 'empty'))
+    record_feed(db,source,symbol,frame,now,'received' if valid else 'empty')
 
 def collect(root,engine,primary,now):
     with closing(connect(root)) as db,db:
@@ -50,9 +58,14 @@ def collect(root,engine,primary,now):
                 q=bridge.snapshot()
                 if q['account']!=primary['account'] or q['server']!=primary['server'] or q['symbol']!=symbol or not 0<=q['age_seconds']<=35 or not 0<=q['quote_age_seconds']<=120:continue
                 for frame in FRAMES:
-                    try:ingest_bars(db,q['server'],symbol,frame,(bridge.bars('research_'+frame) or (bridge.bars(frame) if frame != 'M1' else [])),now)
+                    try:
+                        path=bridge.path/('bars_research_'+frame+'.csv')
+                        if path.exists() and time.time()-path.stat().st_mtime>1200:
+                            record_feed(db,q['server'],symbol,frame,now,'stale')
+                            continue
+                        ingest_bars(db,q['server'],symbol,frame,(bridge.bars('research_'+frame) or (bridge.bars(frame) if frame != 'M1' else [])),now)
                     except (ValueError,OSError,KeyError,TypeError):
-                        db.execute('INSERT OR REPLACE INTO feed_status VALUES(?,?,?,?,?)',(q['server'],symbol,frame,now,'invalid/unavailable'))
+                        record_feed(db,q['server'],symbol,frame,now,'invalid/unavailable')
             except (ValueError,OSError,KeyError,TypeError):continue
 
 def migrate_samples(root,db,src=None):
@@ -115,7 +128,7 @@ def compare(db,key):
 
 def report(root,db,key):
     p=Path(root)/'market-research.sqlite3'
-    quality=[];count=0;historical=[];archive_counts={}
+    quality=[];count=0;historical=[];archive_counts={};feed_events=[]
     if p.exists():
         with closing(sqlite3.connect(p.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as a:
             a.row_factory=sqlite3.Row
@@ -129,11 +142,12 @@ def report(root,db,key):
                 item['unobserved_slots_including_closures']=sum(max(0,(y-x)//step-1) for x,y in zip(stamps,stamps[1:]))
                 quality.append(item)
             statuses=[dict(r) for r in a.execute('SELECT * FROM feed_status')]
+            if a.execute("SELECT 1 FROM sqlite_master WHERE name='feed_events'").fetchone():feed_events=[dict(r) for r in a.execute('SELECT * FROM feed_events ORDER BY at DESC LIMIT 100')]
             historical=historical_screen(a)
             from .research_completion import report as completion_report
             completion=completion_report(a,time.time())
     else:statuses=[];completion={}
-    return dict(execution_enabled=False,market_observations=count,archive_counts=archive_counts,completion=completion,bars=quality,feed_status=statuses,historical_screen=historical,**compare(db,key),
+    return dict(execution_enabled=False,market_observations=count,archive_counts=archive_counts,completion=completion,bars=quality,feed_status=statuses,feed_events=feed_events,historical_screen=historical,**compare(db,key),
                 timestamp_basis='raw broker timestamps; historical DST not inferred; never forward fills')
 
 def exit_comparison(src,key,now):
