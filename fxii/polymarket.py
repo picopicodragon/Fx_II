@@ -132,6 +132,15 @@ def collect(root,fetch=get_json,clock=time.time):
         def state(name,value):
             db.execute('INSERT OR REPLACE INTO pm_state VALUES(?,?)',(name,str(value)))
         with db:state('retry_at',now+INTERVAL);state('attempt',now)
+        started=time.monotonic();slow=False
+        original_fetch=fetch
+        def measured_fetch(*args):
+            nonlocal slow
+            t=time.monotonic()
+            try:return original_fetch(*args)
+            finally:
+                if time.monotonic()-t>=3:slow=True
+        fetch=measured_fetch
         try:
             markets=[]
             for offset in range(0,1000,100):
@@ -187,7 +196,7 @@ def collect(root,fetch=get_json,clock=time.time):
                         for v in values:
                             if isinstance(v,dict) and str(v.get('market','')).lower()==m['condition_id'].lower() and (n:=number(v.get('value'))) is not None and n>=0:
                                 oi.append((m['token'],clock(),n));break
-                if len(backfills)<2 and not db.execute("SELECT 1 FROM pm_backfill WHERE token=? AND at>?",(m['token'],now-86400)).fetchone():
+                if not slow and time.monotonic()-started<30 and len(backfills)<2 and not db.execute("SELECT 1 FROM pm_backfill WHERE token=? AND at>?",(m['token'],now-86400)).fetchone():
                     response=optional('clob.polymarket.com','/prices-history',{'market':m['token'],'interval':'max','fidelity':60})
                     points=history_points(response,now,m['expiry'])
                     history.extend((m['token'],t,p,clock()) for t,p in points)
@@ -199,6 +208,7 @@ def collect(root,fetch=get_json,clock=time.time):
                 db.executemany('INSERT OR REPLACE INTO pm_backfill VALUES(?,?,?)',backfills)
                 db.executemany('INSERT OR IGNORE INTO pm_observation VALUES(?,?,?,?,?,?,?,?,?,?,?)',observations)
                 state('status','received' if observations else 'no qualified markets');state('success',clock())
+                state('network_slow',int(slow));state('cycle_seconds',round(time.monotonic()-started,2));state('retry_at',clock()+(900 if slow else INTERVAL))
                 state('coverage',json.dumps({c:sum(m['currency']==c for m in markets) for c in (*BANKS,'GLOBAL')}))
             return 'received' if observations else 'no qualified markets'
         except Exception as e:
