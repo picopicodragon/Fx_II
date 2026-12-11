@@ -210,7 +210,8 @@ def summary(db,key,path):
         group=[r for r in records if r['symbol']==s and r['model']==model]
         valid=[r for r in group if r['status']=='closed']
         vals=[((r['predicted']/r['base']-1)*10000,(r['actual']/r['base']-1)*10000,r) for r in valid]
-        metrics.append(dict(symbol=s,model=model,horizon_hours=(group[0]['target']-group[0]['origin'])//3600,n=len(vals),missing=sum(r['status']=='missing' for r in group),pending=sum(r['status']=='pending' for r in group),
+        from .day13_research import forecast_gate
+        metrics.append(dict(gate=forecast_gate([(x,y) for x,y,r in vals]),symbol=s,model=model,horizon_hours=(group[0]['target']-group[0]['origin'])//3600,n=len(vals),missing=sum(r['status']=='missing' for r in group),pending=sum(r['status']=='pending' for r in group),
             mae=statistics.mean(abs(x-y) for x,y,r in vals) if vals else None,
             zero_mae=statistics.mean(abs(y) for x,y,r in vals) if vals else None,
             momentum_mae=statistics.mean(abs(r['momentum']-y) for x,y,r in vals) if vals else None,
