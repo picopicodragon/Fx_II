@@ -79,7 +79,7 @@ def upcoming(store,now=None):
     extra=supplied_calendars(home(),now)
     events=[e for p in (x,b,*extra.values()) if now-p.get('success',0)<=86400 for e in p.get('events',[]) if now<=e['at']<=now+7*86400]
     events=sorted({(e['source'],e['title'],e['at']):e for e in events}.values(),key=lambda e:e['at'])
-    return dict(attempt=x.get('attempt'),success=x.get('success'),error=x.get('error'),http_status=x.get('http_status'),source=x.get('source'),local_error=x.get('local_error'),stale=now-x.get('success',0)>86400,events=events[:20],providers={'BLS':{k:x.get(k) for k in ('attempt','success','error','http_status')},'BEA':{k:b.get(k) for k in ('attempt','success','error','http_status')},**{name:{k:p.get(k) for k in ('success','error')} for name,p in extra.items()}})
+    return dict(coverage_complete=False,coverage_note='Partial sources; unsupported releases are unknown, not empty',attempt=x.get('attempt'),success=x.get('success'),error=x.get('error'),http_status=x.get('http_status'),source=x.get('source'),local_error=x.get('local_error'),stale=now-x.get('success',0)>86400,events=events[:20],providers={'BLS':{k:x.get(k) for k in ('attempt','success','error','http_status')},'BEA':{k:b.get(k) for k in ('attempt','success','error','http_status')},**{name:{k:p.get(k) for k in ('success','error')} for name,p in extra.items()}})
 
 BEA_URL='https://apps.bea.gov/API/signup/release_dates.json'
 def bea_events(payload,now):
