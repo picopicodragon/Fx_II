@@ -10,7 +10,7 @@ function ngRender(){
  if(!ngData)return;
  const d=ngData, filter=el('ngFilter').value;
  if(el('ngV5Quality'))ngRows('ngV5Quality',(d.v5?.completion?.quality||[]).map(r=>[r.symbol,r.frame,r.status,ngFmt(r.age_seconds),ngFmt((d.v5?.bars||[]).find(b=>b.symbol===r.symbol&&b.frame===r.frame)?.n),(()=>{const v=(d.v5?.bars||[]).find(b=>b.symbol===r.symbol&&b.frame===r.frame)?.received;return v?new Date(v*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'―'})()]));
- if(el('ngDay13'))el('ngDay13').textContent=JSON.stringify({trigger:d.proposal_trigger,evidence:d.proposal_evidence,ablation:d.v5?.completion?.ablation||[],model_gates:(d.models?.metrics||[]).map(r=>({symbol:r.symbol,model:r.model,gate:r.gate})),forecast_validation:d.models?.forecast_validation||[],risk_comparison:d.v5?.completion?.risk_comparison||[],early_reviews:d.early_reviews||[]},null,2);
+ if(el('ngDay13'))el('ngDay13').textContent=JSON.stringify({trigger:d.proposal_trigger,evidence:d.proposal_evidence,ablation:d.v5?.completion?.ablation||[],model_gates:(d.models?.metrics||[]).map(r=>({symbol:r.symbol,model:r.model,gate:r.gate})),forecast_validation:d.models?.forecast_validation||[],risk_comparison:d.v5?.completion?.risk_comparison||[],weight_optimization:d.v5?.completion?.weight_optimization||[],portfolio_replay:d.v5?.portfolio_replay||[],early_reviews:d.early_reviews||[]},null,2);
  if(el('ngV5'))el('ngV5').textContent=JSON.stringify(d.v5||{},null,2);
  if(el('ngArchive'))el('ngArchive').textContent=JSON.stringify({accounts:d.account_archive||[],strategies:d.strategy_archive||[]},null,2);
  if(el('ngInterimAudit'))el('ngInterimAudit').textContent=JSON.stringify(d.interim_audit||{},null,2);
