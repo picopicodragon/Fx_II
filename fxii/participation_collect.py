@@ -108,7 +108,7 @@ def main():
                 seen = time.time()
                 with db:
                     db.executemany('INSERT OR IGNORE INTO measurement VALUES(?,?,?,?,?,?,?,?)', [(*r,seen) for r in rows])
-                    db.execute('INSERT OR REPLACE INTO provider_status VALUES(?,?,?,?)',(provider.__name__,seen,'received' if rows else 'empty',json.dumps({'currencies':sorted({r[1] for r in rows}), 'rows':len(rows)})))
+                    db.execute('INSERT OR REPLACE INTO provider_status VALUES(?,?,?,?)',(provider.__name__,seen,'received' if rows else 'empty',json.dumps({'currencies':sorted({r[1] for r in rows}), 'rows':len(rows),'latest_trade_date':max((r[2] for r in rows),default=None)})))
                 print(provider.__name__, 'received', len(rows))
             except Exception as exc:
                 print(provider.__name__, type(exc).__name__, str(exc))
