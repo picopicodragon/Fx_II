@@ -150,3 +150,7 @@ Windows candidate 4eebea1b: targeted 217 passed; full regression 498 passed / 1 
 
 ### 2026-12-11: v0.5.1 feed resilience and network observation
 Research EA exports one due frame per minute, retries unavailable history after 120 seconds, stages complete closed-bar CSV and replaces only on successful FileMove. Normal chart exports unchanged. Research feed status transitions retained for 30 days and exposed in research report; counts and last ingest displayed. Host aggregate RX/TX rates from OS counter deltas (not process attribution); reset or missing intervals shown unknown. Polymarket slow request (>=3s) defers backfill, extends next cycle to 900s; normal 300s, at most two backfills per cycle, no new requests. No change to order permissions. Windows compile, reload and full regression required.
+
+
+### 2026-12-11 v0.5.1 chart correction
+Windows deployment 0602ca0: 501 Python tests passed, UI tests passed, EA compile and placement passed. Network counters returned valid rates; missing networkChartCursorLabel caused plot to throw and clear existing resource chart. Add matched wrapper/tooltip, linked cursor, kbps units, separate network draw failure handling, and markup regression. Research API initially unavailable after MT4 restart; later screenshots show four fresh pairs, archive status requires recheck. No EA or order changes in chart hotfix.
