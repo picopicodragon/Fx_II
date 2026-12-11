@@ -25,6 +25,17 @@ def forecast_comparison(records):
         z=1.96;den=1+z*z/n;center=(coverage+z*z/(2*n))/den
         radius=z*math.sqrt(coverage*(1-coverage)/n+z*z/(4*n*n))/den
         result.append(dict(symbol=symbol,model=model,hours=hours,n=n,model_mae=st.mean(x[1] for x in v),ensemble_mae=st.mean(x[2] for x in v),zero_mae=st.mean(x[3] for x in v),coverage=coverage,coverage_ci=[max(0,center-radius),min(1,center+radius)],width_bp=st.mean(x[5] for x in v),status='collecting' if n<30 else 'independent validation required',adoption_enabled=False))
+    # Pair return-target and price-target on identical observations.
+    paired=defaultdict(list)
+    for (symbol,origin,target),models in groups.items():
+        for name,r in models.items():
+            if not name.endswith(' / return'):continue
+            baseline=models.get(name[:-9])
+            if baseline and baseline['base']==r['base'] and baseline['actual']==r['actual']:
+                paired[(symbol,name)].append((origin,abs(baseline['predicted']-r['actual'])/r['base']*10000,abs(r['predicted']-r['actual'])/r['base']*10000))
+    for (symbol,model),v in sorted(paired.items()):
+        v.sort();v=v[int(len(v)*.7):]
+        if v:result.append(dict(symbol=symbol,model=model,hours=1,n=len(v),comparison='same target price vs return',price_mae=st.mean(x[1] for x in v),return_mae=st.mean(x[2] for x in v),status='collecting' if len(v)<30 else 'independent validation required',adoption_enabled=False))
     return result
 
 def risk_comparison(rows):
@@ -34,7 +45,7 @@ def risk_comparison(rows):
         f=r['features'];a=f.get('technical');b=f.get('fundamental');t=f.get('trend')
         if any(v not in (-1,0,1) for v in (a,b,t)):continue
         def pnl(d):return r['buy'] if d>0 else r['sell'] if d<0 else 0
-        for label,d in [('agreement',a if a==b else 0),('technical_only',a),('fundamental_only',b),('trend_only',t),('majority',1 if a+b+t>=1 else -1 if a+b+t<=-1 else 0)]:
+        for label,d in [('agreement',a if a==b else 0),('technical_only',a),('fundamental_only',b),('trend_only',t),('majority',1 if (a,b,t).count(1)>=2 else -1 if (a,b,t).count(-1)>=2 else 0)]:
             groups[(r['symbol'],label)].append((r['at'],pnl(d)))
     return [dict(symbol=s,policy=p,holdout=stats([v for _,v in sorted(g)[int(len(g)*.7):]]),status='exploratory',execution_enabled=False) for (s,p),g in sorted(groups.items())]
 
