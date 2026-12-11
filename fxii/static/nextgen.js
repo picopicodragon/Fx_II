@@ -10,6 +10,7 @@ function ngRender(){
  if(!ngData)return;
  const d=ngData, filter=el('ngFilter').value;
  if(el('ngV5Quality'))ngRows('ngV5Quality',(d.v5?.completion?.quality||[]).map(r=>[r.symbol,r.frame,r.status,ngFmt(r.age_seconds),ngFmt((d.v5?.bars||[]).find(b=>b.symbol===r.symbol&&b.frame===r.frame)?.n),(()=>{const v=(d.v5?.bars||[]).find(b=>b.symbol===r.symbol&&b.frame===r.frame)?.received;return v?new Date(v*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'―'})()]));
+ if(el('ngDay13'))el('ngDay13').textContent=JSON.stringify({trigger:d.proposal_trigger,evidence:d.proposal_evidence,ablation:d.v5?.completion?.ablation||[],model_gates:(d.models?.metrics||[]).map(r=>({symbol:r.symbol,model:r.model,gate:r.gate})),early_reviews:d.early_reviews||[]},null,2);
  if(el('ngV5'))el('ngV5').textContent=JSON.stringify(d.v5||{},null,2);
  if(el('ngArchive'))el('ngArchive').textContent=JSON.stringify({accounts:d.account_archive||[],strategies:d.strategy_archive||[]},null,2);
  if(el('ngInterimAudit'))el('ngInterimAudit').textContent=JSON.stringify(d.interim_audit||{},null,2);
@@ -33,7 +34,7 @@ function ngRender(){
  const lab=d.lab||{},labels={collecting:'収集中',failed:'基準未達',qualified:'研究合格',pass:'合格',fail:'不合格',waiting:'待機',not_applicable:'対象外',retain:'検証継続',reject:'棄却',insufficient:'証拠不足'};
  const ruleText=id=>{const r=(d.rules||[]).find(x=>x.id===id);return r?id+' '+r.feature+' '+r.op+' '+r.threshold:id};
  el('ngLabStatus').textContent='最終日次評価 '+jst(lab.at)+' / 収集中 '+(lab.counts?.collecting??0)+' / 基準未達 '+(lab.counts?.failed??0)+' / 研究合格 '+(lab.counts?.qualified??0)+' / 退役 '+(lab.retired||[]).length+' / 発注不可';
- ngRows('ngLabRegistry',(lab.registry||[]).map(r=>[r.group_id,ruleText(r.champion)+'（比較基準・合格とは限らない）',jst(r.at)]));
+ ngRows('ngLabRegistry',(lab.registry||[]).map(r=>[r.group_id,ruleText(r.champion)+((lab.diagnostics||[]).find(x=>x.id===r.champion)?.status==='qualified'?'（研究合格・発注不可）':'（初期比較基準・未合格）'),jst(r.at)]));
  ngRows('ngLabGates',(lab.diagnostics||[]).map(r=>[ruleText(r.id),r.strategy+' '+r.side+' '+r.horizon+'h',labels[r.status]||r.status,[r.train.n,r.holdout.n,r.forward.n].join(' / '),ngFmt(r.dsr),ngFmt(r.hac_t)+' / '+ngFmt(r.adjusted_p),r.bootstrap_ci?.map(ngFmt).join(' ～ ')||'―',r.windows.map(w=>ngFmt(w.mean)).join(' / '),pct(r.sizing.volatility),ngFmt(r.sizing.vol_scale),pct(r.sizing.quarter_kelly),Object.entries(r.gates).map(([k,v])=>k+':'+(labels[v]||v)).join(' / '),Object.entries(r.regimes).map(([k,v])=>k+':'+v.n+'件 '+ngFmt(v.mean)).join(' / ')]));
  ngRows('ngLabLegacy',(lab.legacy_backtest||[]).map(r=>[r.strategy,r.n,r.missing,ngFmt(r.mean),ngFmt(r.sharpe_annual_proxy)]));
  ngRows('ngLabReplay',(lab.replay||[]).map(r=>[ruleText(r.rule),r.n,r.missing,ngFmt(r.mean),r.swap_known,ngFmt(r.swap_stress_mean)]));
@@ -64,3 +65,4 @@ el('ngAI').addEventListener('click',async()=>{
  try{await api('nextgen-research/ai','POST',{enabled:enable,confirmation:'NEXTGEN RESEARCH ONLY'});await refreshNextgen()}catch(e){el('ngStatus').textContent='設定失敗: '+e.message;el('ngAI').disabled=false}
 });
 setInterval(()=>{const p=document.querySelector('[data-page="nextgen"]');if(p&&!p.hidden)void refreshNextgen()},60000);
+
