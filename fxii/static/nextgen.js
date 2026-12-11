@@ -10,7 +10,7 @@ function ngRender(){
  if(!ngData)return;
  const d=ngData, filter=el('ngFilter').value;
  if(el('ngV5Quality'))ngRows('ngV5Quality',(d.v5?.completion?.quality||[]).map(r=>[r.symbol,r.frame,r.status,ngFmt(r.age_seconds),ngFmt((d.v5?.bars||[]).find(b=>b.symbol===r.symbol&&b.frame===r.frame)?.n),(()=>{const v=(d.v5?.bars||[]).find(b=>b.symbol===r.symbol&&b.frame===r.frame)?.received;return v?new Date(v*1000).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}):'―'})()]));
- if(el('ngDay13'))el('ngDay13').textContent=JSON.stringify({trigger:d.proposal_trigger,evidence:d.proposal_evidence,ablation:d.v5?.completion?.ablation||[],model_gates:(d.models?.metrics||[]).map(r=>({symbol:r.symbol,model:r.model,gate:r.gate})),early_reviews:d.early_reviews||[]},null,2);
+ if(el('ngDay13'))el('ngDay13').textContent=JSON.stringify({trigger:d.proposal_trigger,evidence:d.proposal_evidence,ablation:d.v5?.completion?.ablation||[],model_gates:(d.models?.metrics||[]).map(r=>({symbol:r.symbol,model:r.model,gate:r.gate})),forecast_validation:d.models?.forecast_validation||[],risk_comparison:d.v5?.completion?.risk_comparison||[],early_reviews:d.early_reviews||[]},null,2);
  if(el('ngV5'))el('ngV5').textContent=JSON.stringify(d.v5||{},null,2);
  if(el('ngArchive'))el('ngArchive').textContent=JSON.stringify({accounts:d.account_archive||[],strategies:d.strategy_archive||[]},null,2);
  if(el('ngInterimAudit'))el('ngInterimAudit').textContent=JSON.stringify(d.interim_audit||{},null,2);
@@ -60,7 +60,7 @@ el('ngRefresh').addEventListener('click',refreshNextgen);
 el('ngFilter').addEventListener('change',ngRender);
 el('ngAI').addEventListener('click',async()=>{
  if(!ngData)return;const enable=!ngData.ai_enabled;
- if(enable&&!window.confirm('AI戦略提案・独立反証を許可しますか？ API費用はOpenAI月額予算の共有枠内（Google Cloudとは別枠）（立案300円・反証300円）、日次上限は立案3回・反証5回です。発注機能はありません。'))return;
+ if(enable&&!window.confirm('AI戦略提案・独立反証を許可しますか？ API費用はOpenAI月額予算の共有枠内（Google Cloudとは別枠）（立案300円・反証300円）、日次上限は立案12回・反証10回です。発注機能はありません。'))return;
  el('ngAI').disabled=true;
  try{await api('nextgen-research/ai','POST',{enabled:enable,confirmation:'NEXTGEN RESEARCH ONLY'});await refreshNextgen()}catch(e){el('ngStatus').textContent='設定失敗: '+e.message;el('ngAI').disabled=false}
 });
