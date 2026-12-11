@@ -25,11 +25,13 @@ class ResourceWorker:
                 x.update(sensors)
                 previous_net,network=sample_network(previous_net,time.monotonic(),net.bytes_sent,net.bytes_recv)
                 x.update(network)
-                x['processes']={}
+                x['processes']={}; top=[]
                 for p in psutil.process_iter(['name','memory_info']):
                     name=(p.info['name'] or '').lower()
                     group='MT4' if name in ('terminal.exe','terminal64.exe') else 'Browser' if name in ('chrome.exe','msedge.exe','firefox.exe') else None
+                    if mem.percent>=85 and p.info['memory_info']:top.append((p.info['memory_info'].rss,name))
                     if group and p.info['memory_info']:x['processes'][group]=x['processes'].get(group,0)+p.info['memory_info'].rss
+                if top:x['high_ram_processes']=[dict(name=name,rss_bytes=rss) for rss,name in sorted(top,reverse=True)[:8]]
                 try:
                     temps=psutil.sensors_temperatures()
                     values=[v.current for k,vs in temps.items() if k in ('coretemp','k10temp','cpu_thermal') for v in vs]
@@ -41,3 +43,4 @@ class ResourceWorker:
                     db.execute('DELETE FROM resource_samples WHERE at<?',(x['at']-30*86400,))
                 self.store.set('resource_latest_v1',json.dumps(x))
             except Exception:pass
+
