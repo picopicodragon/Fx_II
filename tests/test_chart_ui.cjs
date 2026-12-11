@@ -251,3 +251,9 @@ test('linked vertical lines follow the active graph in the same page and clear t
  assert.match(css,/\.linked-chart-cursor\{[^}]*pointer-events:none[^}]*dashed/);
  assert.match(css,/\.linked-chart-cursor\[hidden\]\{display:none\}/);
 });
+
+test('resource and network chart cursor markup exists and network units are kbps',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../fxii/static/index.html'),'utf8');
+ for(const id of ['resourceChart','networkChart']){assert.ok(html.includes('id="'+id+'CursorLabel"'));assert.ok(html.includes('id="'+id+'Wrap"'))}
+ assert.equal(h.graphFormat('networkChart',12.34),'12.3 kbps');
+});
