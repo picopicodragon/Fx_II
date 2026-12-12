@@ -394,6 +394,9 @@ class Worker:
                     validate_candidate(self.path,self.engine.store,primary,key,ranking,early=True)
                     validate_candidate(self.path,self.engine.store,primary,key,ranking)
                     propose(self.path,self.engine.store,primary,key,ranking)
+                    if not self.stop_event.is_set():
+                        from .ai_multiprovider import cycle as free_cycle
+                        free_cycle(Path(self.path).parent/'ai-multiprovider.sqlite3',self.path,key,ranking,now)
             except Exception as exc:
                 # Failure is isolated from existing engine; don't expose secrets.
                 try:
