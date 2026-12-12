@@ -551,3 +551,8 @@ def resolve(body:dict):
         return {'resolved':pending['id']}
 
 
+
+@app.get("/api/ai-multiprovider",dependencies=[Depends(auth)])
+def ai_multiprovider_report():
+    from .ai_multiprovider import report
+    return report(home()/"ai-multiprovider.sqlite3")
