@@ -135,3 +135,6 @@ DSR、固定6区間・学習限定walk-forward、別モデル反証、全試行�
 
 ## 2026-12-11 第13日残存研究改修
 詳細は [day13-completion.md](docs/day13-completion.md)。H4変化率、重み探索、保存計画再評価。研究専用、実データ供給・ETW集計確認未完。
+
+## 2026-12-12 Free AI research candidate
+See [free AI research specification](docs/free-ai-research.md). Optional research-only adapters, default OFF; no paid budget or execution changes. Live verification pending.
