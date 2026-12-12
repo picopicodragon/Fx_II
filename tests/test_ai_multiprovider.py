@@ -37,4 +37,16 @@ class FreeAITests(unittest.TestCase):
     def test_token_cap(self):
         c=m.config('groq')
         self.assertIsNone(m.reserve(self.path,c,'technical','s','a',6401,1000))
+    def test_paired_no_unmatched(self):
+        with m.connect(self.path) as db:
+            for i in range(80):
+                for provider,net in (('groq',1),('gemini',-1)):
+                    db.execute('INSERT INTO predictions VALUES(?,?,?,?,?,?,?,?,?)',('scope','USDJPY',i,provider,provider,1,.5,1,net))
+            db.execute('INSERT INTO predictions VALUES(?,?,?,?,?,?,?,?,?)',('other','USDJPY',999,'groq','groq',1,.5,1,100))
+            result=m.paired_evaluation(db)[0]
+            self.assertEqual(result['n'],80)
+            self.assertEqual(result['holdout_delta_bp'],2)
+    def test_openrouter_requires_free(self):
+        with patch.dict(os.environ,{'OPENROUTER_API_KEY':'test','FXII_OPENROUTER_FREE_VERIFIED':'1','FXII_OPENROUTER_MODEL':'paid','FXII_OPENROUTER_ROUTE':'route','FXII_OPENROUTER_FAMILY':'other'}):
+            self.assertFalse(m.config('openrouter')['enabled'])
 if __name__=='__main__':unittest.main()
