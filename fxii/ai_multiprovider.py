@@ -147,7 +147,7 @@ def report(path,now=None):
             providers.append(dict(c,calls=n,reserved_units=u,budget_jpy=0,health=dict(h) if h else None))
         metrics=[dict(r) for r in db.execute('SELECT provider,model,symbol,count(actual) n,avg(CASE WHEN actual IS NOT NULL THEN (direction>0 AND actual>0) OR (direction<0 AND actual<0) OR (direction=0 AND actual=0) END) hit,avg(net) mean_bp FROM predictions GROUP BY provider,model,symbol')]
         recent=[dict(r) for r in db.execute('SELECT provider,model,purpose,at,status,latency,units FROM calls ORDER BY at DESC LIMIT 100')]
-        return dict(providers=providers,metrics=metrics,recent=recent,execution_enabled=False)
+        return dict(providers=providers,metrics=metrics,recent=recent,paired=paired_evaluation(db),execution_enabled=False)
 
 def cycle(path, research_path, key, ranking, now):
     """Prospective only; use a separate worker ledger, not the paid API budget."""
@@ -212,3 +212,26 @@ def cycle(path, research_path, key, ranking, now):
     for p in active:
         x=call(path,p,'proposal',scope,{'task':'Return JSON rules array, 0-2 bounded single threshold hypotheses, keys strategy feature op threshold side horizon. Only permitted features. No orders.','features':allowed,'training':training},rulecheck,now)
         if x is not None:return
+
+def paired_evaluation(db):
+    """Matched decision origins only; chronological train/test isolation.
+    Scores are one-hour research proxies, not actual account returns.
+    """
+    from collections import defaultdict
+    groups=defaultdict(dict)
+    for r in db.execute('SELECT * FROM predictions WHERE actual IS NOT NULL ORDER BY origin'):
+        groups[(r['scope'],r['symbol'],r['origin'])][r['provider']+'/'+r['model']]=dict(r)
+    pairs=defaultdict(list)
+    from itertools import combinations
+    for (_,symbol,origin),g in groups.items():
+        for a,b in combinations(sorted(g),2):
+            pairs[(symbol,a,b)].append((origin,g[a]['net'],g[b]['net']))
+    results=[]
+    for (symbol,a,b),rows in pairs.items():
+        rows.sort()
+        n=len(rows);cut=int(n*.7)
+        train=rows[:cut];test=rows[cut:]
+        winner=a if sum(r[1]-r[2] for r in train)>0 else b
+        test_delta=sum((r[1]-r[2])*(1 if winner==a else -1) for r in test)/len(test) if test else None
+        results.append(dict(symbol=symbol,a=a,b=b,n=n,training=len(train),holdout=len(test),training_winner=winner if cut>=30 else None,holdout_delta_bp=test_delta if cut>=30 and len(test)>=20 else None,status='diagnostic_only'))
+    return results
