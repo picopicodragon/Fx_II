@@ -19,6 +19,7 @@ SCHEMA="""CREATE TABLE IF NOT EXISTS calls(
 CREATE INDEX IF NOT EXISTS calls_quota ON calls(provider,at);
 CREATE TABLE IF NOT EXISTS predictions(scope TEXT, symbol TEXT, origin REAL, provider TEXT,
  model TEXT, direction INTEGER, confidence REAL, actual REAL, net REAL, PRIMARY KEY(scope,symbol,origin,provider,model));
+CREATE TABLE IF NOT EXISTS ensemble(scope TEXT,symbol TEXT,origin REAL,method TEXT,direction INTEGER,actual REAL,net REAL,PRIMARY KEY(scope,symbol,origin,method));
 CREATE TABLE IF NOT EXISTS health(provider TEXT PRIMARY KEY, until REAL, reason TEXT);
 """
 @contextmanager
@@ -147,7 +148,7 @@ def report(path,now=None):
             providers.append(dict(c,calls=n,reserved_units=u,budget_jpy=0,health=dict(h) if h else None))
         metrics=[dict(r) for r in db.execute('SELECT provider,model,symbol,count(actual) n,avg(CASE WHEN actual IS NOT NULL THEN (direction>0 AND actual>0) OR (direction<0 AND actual<0) OR (direction=0 AND actual=0) END) hit,avg(net) mean_bp FROM predictions GROUP BY provider,model,symbol')]
         recent=[dict(r) for r in db.execute('SELECT provider,model,purpose,at,status,latency,units FROM calls ORDER BY at DESC LIMIT 100')]
-        return dict(providers=providers,metrics=metrics,recent=recent,paired=paired_evaluation(db),execution_enabled=False)
+        return dict(providers=providers,metrics=metrics,recent=recent,paired=paired_evaluation(db),ensemble=[dict(r) for r in db.execute('SELECT symbol,method,count(actual) n,avg(net) mean_bp FROM ensemble GROUP BY symbol,method')],execution_enabled=False)
 
 def cycle(path, research_path, key, ranking, now):
     """Prospective only; use a separate worker ledger, not the paid API budget."""
@@ -159,14 +160,25 @@ def cycle(path, research_path, key, ranking, now):
     with connect(path) as db:
         for r in outcomes:
             db.execute('UPDATE predictions SET actual=?,net=CASE direction WHEN 1 THEN ? WHEN -1 THEN ? ELSE 0 END WHERE scope=? AND symbol=? AND origin=? AND actual IS NULL',(r['return_bp'],r['buy_bp'],r['sell_bp'],scope,r['symbol'],r['at']))
+        for r in outcomes:
+            db.execute('UPDATE ensemble SET actual=?,net=CASE direction WHEN 1 THEN ? WHEN -1 THEN ? ELSE 0 END WHERE scope=? AND symbol=? AND origin=? AND actual IS NULL',(r['return_bp'],r['buy_bp'],r['sell_bp'],scope,r['symbol'],r['at']))
+        for row in rows:
+            if not 120<=now-row['at']<=360:continue
+            votes=list(db.execute('SELECT provider,model,direction FROM predictions WHERE scope=? AND symbol=? AND origin=? AND actual IS NULL',(scope,row['symbol'],row['at'])))
+            families={config(v['provider'])['family']:v['direction'] for v in votes if config(v['provider'])['model']==v['model'] and config(v['provider'])['family']!='unknown'}
+            if len(families)<2:continue
+            score=sum(families.values())/len(families)
+            d=1 if score>.3 else -1 if score<-.3 else 0
+            db.execute('INSERT OR IGNORE INTO ensemble VALUES(?,?,?,?,?,?,?)',(scope,row['symbol'],row['at'],'equal_family',d,None,None))
     active=[p for p in PROVIDERS if config(p)['enabled']]
     if not active:return
-    # Limit each cycle to one remote request to avoid blocking existing research.
+    # Same-origin provider comparisons, capped by the 120-second freshness window.
     for row in rows:
         if time.time()-row['at']>120:continue
         f=safe_features(json.loads(row['features']))
         if not f:continue
         for p in active:
+            if time.time()-row['at']>100:break
             c=config(p)
             job=scope+':'+row['symbol']+':'+str(row['at'])
             with connect(path) as db:
@@ -174,7 +186,6 @@ def cycle(path, research_path, key, ranking, now):
             x=call(path,p,'technical',job,{'task':'Predict one hour direction, JSON direction BUY SELL HOLD and confidence 0..1','symbol':row['symbol'],'features':f},prediction,now)
             if x and time.time()-row['at']<=120:
                 with connect(path) as db:db.execute('INSERT OR IGNORE INTO predictions VALUES(?,?,?,?,?,?,?,?,?)',(scope,row['symbol'],row['at'],p,c['model'],{'BUY':1,'SELL':-1,'HOLD':0}[x['direction']],x['confidence'],None,None))
-                return
     # Proposal and review use only explicitly approved derived training statistics.
     if os.getenv('FXII_FREE_TRAINING_APPROVED')!='1':return
     allowed={k:v for k,v in FEATURES.items() if k in safe_features({k:0 for k in FEATURES})}
