@@ -170,6 +170,18 @@ def cycle(path, research_path, key, ranking, now):
             score=sum(families.values())/len(families)
             d=1 if score>.3 else -1 if score<-.3 else 0
             db.execute('INSERT OR IGNORE INTO ensemble VALUES(?,?,?,?,?,?,?)',(scope,row['symbol'],row['at'],'equal_family',d,None,None))
+            # Only outcomes whose target was already past before this forecast origin.
+            weighted=[]
+            for v in votes:
+                family=config(v['provider'])['family']
+                if family=='unknown' or config(v['provider'])['model']!=v['model']:continue
+                n,mean=db.execute('SELECT count(net),avg(net) FROM predictions WHERE scope=? AND symbol=? AND provider=? AND model=? AND origin+3720<? AND actual IS NOT NULL',(scope,row['symbol'],v['provider'],v['model'],row['at'])).fetchone()
+                if n>=30:weighted.append((family,v['direction'],max(.1,min(2,1+(mean or 0)/10))))
+            unique={f:(direction,w) for f,direction,w in weighted}
+            if len(unique)>=2:
+                score=sum(direction*w for direction,w in unique.values())/sum(w for _,w in unique.values())
+                d=1 if score>.3 else -1 if score<-.3 else 0
+                db.execute('INSERT OR IGNORE INTO ensemble VALUES(?,?,?,?,?,?,?)',(scope,row['symbol'],row['at'],'past_weighted',d,None,None))
     active=[p for p in PROVIDERS if config(p)['enabled']]
     if not active:return
     # Same-origin provider comparisons, capped by the 120-second freshness window.
@@ -183,13 +195,13 @@ def cycle(path, research_path, key, ranking, now):
             job=scope+':'+row['symbol']+':'+str(row['at'])
             with connect(path) as db:
                 if db.execute('SELECT 1 FROM calls WHERE scope=? AND provider=? AND purpose=?',(job,p,'technical')).fetchone():continue
-            x=call(path,p,'technical',job,{'task':'Predict one hour direction, JSON direction BUY SELL HOLD and confidence 0..1','symbol':row['symbol'],'features':f},prediction,now)
+            x=call(path,p,'technical',job,{'task':'Predict one hour direction, JSON direction BUY SELL HOLD and confidence 0..1','symbol':row['symbol'],'features':f},prediction,time.time())
             if x and time.time()-row['at']<=120:
                 with connect(path) as db:db.execute('INSERT OR IGNORE INTO predictions VALUES(?,?,?,?,?,?,?,?,?)',(scope,row['symbol'],row['at'],p,c['model'],{'BUY':1,'SELL':-1,'HOLD':0}[x['direction']],x['confidence'],None,None))
     # Proposal and review use only explicitly approved derived training statistics.
     if os.getenv('FXII_FREE_TRAINING_APPROVED')!='1':return
     allowed={k:v for k,v in FEATURES.items() if k in safe_features({k:0 for k in FEATURES})}
-    training=[{k:r[k] for k in ('strategy','feature','op','threshold','side','horizon','train')} for r in ranking if r['feature'] in allowed and r['train']['n']>=30][:4]
+    training=[dict({k:r[k] for k in ('strategy','feature','op','threshold','side','horizon')},train={k:v for k,v in r['train'].items() if k in ('n','mean','stress','drawdown','winners') and type(v) in (int,float) and math.isfinite(v)}) for r in ranking if r['feature'] in allowed and r['train']['n']>=30][:4]
     if not training:return
     def rulecheck(x):
         if not isinstance(x,dict) or set(x)!={'rules'} or not isinstance(x['rules'],list) or len(x['rules'])>2:raise ValueError('rules')
@@ -211,7 +223,7 @@ def cycle(path, research_path, key, ranking, now):
             def verdict(x):
                 if not isinstance(x,dict) or set(x)!={'verdict','reason'} or x['verdict'] not in ('retain','reject','insufficient') or not isinstance(x['reason'],str):raise ValueError('verdict')
                 return {'verdict':x['verdict'],'reason':x['reason'][:500]}
-            x=call(path,p,'review',review_scope,{'task':'Adversarial review for leakage, costs, falsifiability; return verdict retain/reject/insufficient and reason. No statistical approval.','hypotheses':json.loads(r['result'])},verdict,now)
+            x=call(path,p,'review',review_scope,{'task':'Adversarial review for leakage, costs, falsifiability; return verdict retain/reject/insufficient and reason. No statistical approval.','hypotheses':json.loads(r['result'])},verdict,time.time())
             if x:
                 if x['verdict']=='retain':
                     with research(research_path) as db:
@@ -221,7 +233,7 @@ def cycle(path, research_path, key, ranking, now):
                             except (ValueError,TypeError):pass
                 return
     for p in active:
-        x=call(path,p,'proposal',scope,{'task':'Return JSON rules array, 0-2 bounded single threshold hypotheses, keys strategy feature op threshold side horizon. Only permitted features. No orders.','features':allowed,'training':training},rulecheck,now)
+        x=call(path,p,'proposal',scope,{'task':'Return JSON rules array, 0-2 bounded single threshold hypotheses, keys strategy feature op threshold side horizon. Only permitted features. No orders.','features':allowed,'training':training},rulecheck,time.time())
         if x is not None:return
 
 def paired_evaluation(db):
